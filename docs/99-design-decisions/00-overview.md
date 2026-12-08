@@ -17,4 +17,5 @@ when a dependency, schema, or cross-cutting design choice changes.
 <!-- AUTO-INDEX:START -->
 | Page | Universe | Summary |
 |---|---|---|
+| [ADR 001 — Zero-JSON-echoing CoalitionStore](./001-zero-json-coalition-store.md) | `live` | ADR 001 — the desk keeps peer offers in a CoalitionStore and solves from zero-JSON tool arguments, never echoing floors or mandate secrets. |
 <!-- AUTO-INDEX:END -->

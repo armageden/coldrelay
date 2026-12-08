@@ -28,7 +28,7 @@ test('renderAppTokens replaces every __ORIGIN_*__ token for local and prod', () 
   }
 
   const local = renderAppTokens(template, resolveOrigins('local'));
-  assert.ok(local.includes('http://127.0.0.1:8080'));
+  assert.ok(local.includes('http://127.0.0.2:8080'));
   assert.ok(local.includes('http://[::1]:8082'));
 });
 
@@ -114,10 +114,10 @@ test('buildClusterSpecs maps each role to exact serve_site.mjs args', () => {
   );
 
   const byRole = Object.fromEntries(specs.map((s) => [s.role, s]));
-  assert.deepEqual(byRole.desk.args, ['--host', '127.0.0.1', '--port', '8080']);
+  assert.deepEqual(byRole.desk.args, ['--host', '127.0.0.2', '--port', '8080']);
   assert.deepEqual(byRole.nordic.args, ['--host', '127.0.0.1', '--open-as', 'localhost', '--port', '8081']);
   assert.deepEqual(byRole.meridian.args, ['--host', '::1', '--port', '8082']);
-  assert.deepEqual(byRole.cryoroute.args, ['--host', '127.0.0.2', '--port', '8083']);
+  assert.deepEqual(byRole.cryoroute.args, ['--host', '127.0.0.1', '--port', '8083']);
 
   assert.equal(byRole.desk.dir, join('apps/coldrelay-desk', 'dist'));
 });

@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>ColdRelay Desk — coalition workbench</title>
+    <script type="module" src="/src/main.ts"></script>
+  </head>
+  <body>
+    <header class="topbar">
+      <span class="brand">ColdRelay Desk</span>
+      <nav id="presets" class="presets" aria-label="Scenario presets"></nav>
+      <span id="mode" class="mode-badge">Zero-Key Federated · Otari &amp; BYOK Ready</span>
+      <button id="reset" type="button" class="ghost">Reset Demo</button>
+    </header>
+
+    <main class="workbench">
+      <aside id="vault" class="rail vault" aria-label="Mandate Vault"></aside>
+
+      <section class="stage">
+        <div id="pareto" class="panel pareto"></div>
+        <div class="cta-row">
+          <button id="run-arbiter" type="button" class="primary">Run Coalition Arbiter (Zero-Key Live)</button>
+          <button id="commit-hold" type="button" class="secondary" disabled>Commit Coalition Hold</button>
+        </div>
+        <p id="status" role="status" class="status">Ready.</p>
+        <ul id="run-log" class="run-log" aria-label="Run log"></ul>
+      </section>
+
+      <aside class="drawer">
+        <div id="ledger" class="panel ledger"></div>
+        <section id="assistant" class="assistant panel" aria-labelledby="assistant-heading">
+          <h2 id="assistant-heading">Ask ColdRelay Desk</h2>
+          <p class="assistant-note">Your messages and this page's data go to the LLM provider you choose in the settings below. The private mandate never leaves this origin. You confirm anything that cannot be undone before it happens.</p>
+          <p id="assistant-status" role="status">Connecting the assistant… If this message stays, the assistant could not load. You can still use the workbench directly.</p>
+          <div id="agent-app">
+            <div data-ns-slot="header"></div>
+            <div class="assistant-panels">
+              <div data-ns-slot="chat"></div>
+              <div data-ns-slot="agents"></div>
+            </div>
+            <div data-ns-slot="settings"></div>
+          </div>
+        </section>
+      </aside>
+    </main>
+  </body>
+</html>

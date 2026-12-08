@@ -21,10 +21,16 @@ each origin's Cloudflare `_headers` rules.
 
 | Role key | Production origin | Local dev origin |
 |---|---|---|
-| `desk` | `https://coldrelay-desk.pages.dev` | `http://127.0.0.1:8080` |
+| `desk` | `https://coldrelay-desk.pages.dev` | `http://127.0.0.2:8080` |
 | `nordic` | `https://nordic-biovault.pages.dev` | `http://localhost:8081` |
 | `meridian` | `https://meridian-pharmahub.pages.dev` | `http://[::1]:8082` |
-| `cryoroute` | `https://cryoroute-carrier.pages.dev` | `http://127.0.0.2:8083` |
+| `cryoroute` | `https://cryoroute-carrier.pages.dev` | `http://127.0.0.1:8083` |
+
+The caller (`desk`) takes `127.0.0.2` and the `cryoroute` peer takes `127.0.0.1`,
+so every origin the desk lists as a partner tool hosts one the vendored
+`vendor/agentic-web/scripts/build_network.mjs` accepts over `http` (its loopback
+allowlist is `localhost`, `127.0.0.1` and `[::1]`; it rejects `127.0.0.2`). All
+four hostnames stay distinct, so cookie/localStorage isolation is preserved.
 
 ## Invariants & Behavior
 

@@ -64,6 +64,7 @@ COVERAGE_GLOBS: list[str] = [
     "apps/*/public/site-actions.js",
     "apps/*/public/js/*.js",
     "apps/*/public/bridge/bridge-actions.js",
+    "apps/coldrelay-desk/src/**/*.ts",
 ]
 
 # Real but intentionally undocumented paths (vendored/generated code).
@@ -74,6 +75,7 @@ COVERAGE_IGNORE = [
     "**/dist/**",
     "**/build/**",
     "vendor/**",
+    "apps/*/public/vendor/**",
 ]
 
 # Markdown files allowed at the docs root (outside an NN-*/ folder).

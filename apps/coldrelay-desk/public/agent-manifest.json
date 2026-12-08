@@ -1,0 +1,82 @@
+{
+  "brand": "ColdRelay Desk Assistant",
+  "networks": [
+    {
+      "name": "coldrelay_desk",
+      "front_man": "coldrelay_desk_orchestrator",
+      "hocon": "./coldrelay_desk.network.json",
+      "description": "Guide the ColdRelay desk: set the private mandate, read the supplier hubs and the carrier, solve the split-lot coalition, and commit the confirmed hold.",
+      "tags": [
+        "agentified-website"
+      ],
+      "sample_queries": [
+        "What is the desk's current mandate?",
+        "Ask the hubs for sealed offers and solve the coalition.",
+        "Which coalition wins, and what does it cost?",
+        "Commit the winning coalition and hold the stock."
+      ]
+    }
+  ],
+  "llm_router": {
+    "base_url": "https://api.otari.ai/api/v1",
+    "mock": false,
+    "byok_router": "https://api.otari.ai/api/v1"
+  },
+  "allowed_peers": [
+    "__ORIGIN_NORDIC__",
+    "__ORIGIN_MERIDIAN__",
+    "__ORIGIN_CRYOROUTE__"
+  ],
+  "peer_policy": {
+    "mode": "closed",
+    "deny_origins": [],
+    "note": "The desk calls only the three ColdRelay peer origins, once each, after the visitor's consent."
+  },
+  "agent_mcp": {
+    "protocol": "nsdeploy-agent-mcp/v1",
+    "network": "coldrelay_desk",
+    "front_man": "coldrelay_desk_orchestrator",
+    "available": false,
+    "reason": "This is a static bundle; a public MCP facade requires an application host."
+  },
+  "theme": {
+    "primary": "#0f766e"
+  },
+  "linking": {
+    "protocol": "nsdeploy-link/v1",
+    "exports": [
+      {
+        "network": "coldrelay_desk",
+        "front_man": "coldrelay_desk_orchestrator",
+        "aliases": [
+          "coldrelay_desk",
+          "coldrelay-desk"
+        ],
+        "url": "coldrelay_desk"
+      }
+    ],
+    "imports": [],
+    "link_updates": {
+      "mode": "browser-local"
+    }
+  },
+  "deployment": {
+    "mode": "static",
+    "self_contained_runtime": true,
+    "browser_mock": false,
+    "direct_byok": true,
+    "direct_mcp_requires_cors": true,
+    "public_mcp_facade": false
+  },
+  "actions": {
+    "version": 1,
+    "module": "./site-actions.js",
+    "bridge": "./bridge/action-bridge.html",
+    "agentTools": [
+      "get_desk_state",
+      "set_mandate",
+      "solve_coalition",
+      "commit_coalition_hold"
+    ]
+  }
+}

@@ -1,0 +1,12 @@
+{
+  "name": "coldrelay-desk",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "ColdRelay Desk: the buyer-side Pareto workbench, Zero-Key federated runner, and BYOK bridge.",
+  "scripts": {
+    "prebuild": "node scripts/prebuild.mjs",
+    "build": "vite build",
+    "test": "node --test tests/*.test.mjs"
+  }
+}

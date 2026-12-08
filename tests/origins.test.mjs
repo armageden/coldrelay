@@ -27,10 +27,10 @@ function blockFor(output, pathToFind) {
 test('resolveOrigins("local") returns the exact 4 distinct loopback origins', () => {
   const origins = resolveOrigins('local');
   assert.deepEqual(origins, {
-    desk: 'http://127.0.0.1:8080',
+    desk: 'http://127.0.0.2:8080',
     nordic: 'http://localhost:8081',
     meridian: 'http://[::1]:8082',
-    cryoroute: 'http://127.0.0.2:8083',
+    cryoroute: 'http://127.0.0.1:8083',
   });
 
   const distinct = new Set(Object.values(origins).map((u) => new URL(u).origin));

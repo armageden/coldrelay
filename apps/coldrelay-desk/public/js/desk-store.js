@@ -1,0 +1,412 @@
+// ColdRelay Desk state: the Mandate Vault (`sly_data`), the CoalitionStore of ingested
+// peer offers, and the ColdRelayDesk controller that settles and commits coalitions.
+//
+// One module, one instance. `public/site-actions.js`, `public/site.js`, and the bundled
+// workbench (`src/main.ts` via `/js/desk-store.js`) all import this exact URL, so the
+// assistant, the page, and the solver share one store and never a second copy.
+//
+// The buyer's mandate (`maxBudgetUsd`, `minRemainingShelfLifeDays`, weights,
+// `patientCohortNote`) is `sly_data`: it stays here. Peer-facing helpers emit only a
+// short, sanitized request string, and no public surface ever carries a sealed
+// `floorUnitPrice` or `freightFloorUsd`.
+
+import {
+  solveCoalitions,
+  sealCoalitionReceipt,
+  verifyCoalitionReceipt,
+  hashMandate,
+} from '../vendor/multi-arbiter/index.js';
+
+const STORAGE_KEY = 'coldrelay.desk.v1';
+
+/** The three clinical scenarios the workbench ships with. */
+export const SCENARIO_PRESETS = {
+  insulin400: {
+    sku: 'INS-GLAR-100', requiredUnits: 400, requiredTempBand: '2-8C',
+    maxBudgetUsd: 6000, minRemainingShelfLifeDays: 30, maxTransitHours: 72,
+    wCost: 0.4, wFreshness: 0.3, wSpeed: 0.15, wThermal: 0.15,
+  },
+  rabiesIg250: {
+    sku: 'RAB-IG-150', requiredUnits: 250, requiredTempBand: '2-8C',
+    maxBudgetUsd: 9000, minRemainingShelfLifeDays: 30, maxTransitHours: 72,
+    wCost: 0.35, wFreshness: 0.3, wSpeed: 0.2, wThermal: 0.15,
+  },
+  ultraCold180: {
+    sku: 'MRNA-RESP-20', requiredUnits: 180, requiredTempBand: '-20C',
+    maxBudgetUsd: 12000, minRemainingShelfLifeDays: 45, maxTransitHours: 96,
+    wCost: 0.3, wFreshness: 0.25, wSpeed: 0.2, wThermal: 0.25,
+  },
+};
+
+const WEIGHT_KEYS = ['wCost', 'wFreshness', 'wSpeed', 'wThermal'];
+
+/** Round a USD amount to whole cents. */
+export function round2(value) {
+  return Math.round((Number(value) + Number.EPSILON) * 100) / 100;
+}
+
+/** Clamp each weight to >= 0 and rescale the four to sum to exactly 1. */
+export function normalizeWeights(data) {
+  const raw = WEIGHT_KEYS.map((key) => Math.max(0, Number(data[key]) || 0));
+  const sum = raw.reduce((total, value) => total + value, 0);
+  if (!(sum > 0)) {
+    for (const key of WEIGHT_KEYS) data[key] = 0.25;
+    return data;
+  }
+  let accounted = 0;
+  WEIGHT_KEYS.forEach((key, index) => {
+    if (index === WEIGHT_KEYS.length - 1) return;
+    data[key] = Math.round((raw[index] / sum) * 1e6) / 1e6;
+    accounted += data[key];
+  });
+  data[WEIGHT_KEYS[WEIGHT_KEYS.length - 1]] = Math.round((1 - accounted) * 1e6) / 1e6;
+  return data;
+}
+
+/** The Mandate Vault: buyer `sly_data` plus the display-only clinic context. */
+export class MandateStore {
+  constructor(preset = SCENARIO_PRESETS.insulin400) {
+    this.data = normalizeWeights({
+      patientCohortNote: '',
+      clinicName: '',
+      ...JSON.parse(JSON.stringify(preset)),
+    });
+  }
+
+  /** Merge a partial mandate, normalizing the weights. */
+  set(partial) {
+    this.data = normalizeWeights({ ...this.data, ...partial });
+    return this.data;
+  }
+
+  /** The floor-free `BuyerMandate` the solver consumes (no clinic strings). */
+  toMandate() {
+    const d = this.data;
+    return {
+      sku: d.sku,
+      requiredUnits: d.requiredUnits,
+      requiredTempBand: d.requiredTempBand,
+      maxBudgetUsd: d.maxBudgetUsd,
+      minRemainingShelfLifeDays: d.minRemainingShelfLifeDays,
+      maxTransitHours: d.maxTransitHours,
+      wCost: d.wCost,
+      wFreshness: d.wFreshness,
+      wSpeed: d.wSpeed,
+      wThermal: d.wThermal,
+    };
+  }
+
+  snapshot() {
+    return JSON.parse(JSON.stringify(this.data));
+  }
+}
+
+/** The packed peer offers the desk has ingested this session. */
+export class CoalitionStore {
+  constructor() {
+    this.suppliers = new Map();
+    this.carriers = new Map();
+  }
+
+  /** Store one hub's sealed-offer bundle (kept whole; floors never leave the solver). */
+  ingestSupplierBundle(bundle) {
+    if (!bundle || typeof bundle.hubId !== 'string' || !Array.isArray(bundle.offers)) return false;
+    this.suppliers.set(bundle.hubId, {
+      hubId: bundle.hubId,
+      pickupHub: bundle.pickupHub,
+      version: Number.isInteger(bundle.version) ? bundle.version : 1,
+      offers: bundle.offers.map((offer) => ({ ...offer })),
+    });
+    return true;
+  }
+
+  /** Store carrier quotes, keyed by leg so a re-quote replaces the old leg. */
+  ingestCarrierQuotes(quotes) {
+    if (!Array.isArray(quotes) || quotes.length === 0) return false;
+    for (const quote of quotes) {
+      if (quote && typeof quote.legId === 'string') this.carriers.set(quote.legId, { ...quote });
+    }
+    return true;
+  }
+
+  supplierBundles() {
+    return [...this.suppliers.values()];
+  }
+
+  carrierQuotes() {
+    return [...this.carriers.values()].map((quote) => ({ ...quote }));
+  }
+
+  peerVersion(pickupHub) {
+    for (const bundle of this.suppliers.values()) {
+      if (bundle.pickupHub === pickupHub) return bundle.version;
+    }
+    return 1;
+  }
+
+  hasSuppliers() {
+    return this.suppliers.size > 0;
+  }
+
+  clear() {
+    this.suppliers.clear();
+    this.carriers.clear();
+  }
+}
+
+/**
+ * Build the short, sanitized query the desk sends to one peer origin. It names only the
+ * SKU, temperature band, and transit ceiling — never budget, shelf-life floor, weights,
+ * clinic, or cohort. Always shorter than the 140-character consent-card window.
+ */
+export function buildSanitizedPeerRequest(mandate, peerRole) {
+  if (peerRole === 'cryoroute') {
+    return `Quote ${mandate.requiredTempBand} cold route under ${mandate.maxTransitHours}h`;
+  }
+  return `Sealed offer for ${mandate.sku} in ${mandate.requiredTempBand}`;
+}
+
+/** hostname -> desk role, for the peer write buttons. */
+export const PEER_ROLES = ['nordic', 'meridian', 'cryoroute'];
+
+/**
+ * The desk controller: mandate vault, packed coalition, solver, and commit guard.
+ *
+ * Pass a storage object with getItem/setItem (like localStorage) to persist the mandate
+ * and receipts; otherwise everything stays in memory.
+ */
+export class ColdRelayDesk {
+  constructor(storage = null) {
+    this.storage = storage;
+    this.mandateStore = new MandateStore();
+    this.coalitionStore = new CoalitionStore();
+    this.version = 1;
+    this.lastResult = null;
+    this.receipts = [];
+    this.peerWrites = [];
+    this._load();
+  }
+
+  // --- reads -----------------------------------------------------------------
+
+  mandate() {
+    return this.mandateStore.toMandate();
+  }
+
+  /** The floor-free, secret-free desk state the assistant may read. */
+  getDeskState() {
+    const mandate = this.mandate();
+    return {
+      sku: mandate.sku,
+      requiredUnits: mandate.requiredUnits,
+      requiredTempBand: mandate.requiredTempBand,
+      maxTransitHours: mandate.maxTransitHours,
+      version: this.version,
+      peersConnected: this.coalitionStore.suppliers.size,
+      hasLastResult: this.lastResult !== null,
+      receiptCount: this.receipts.length,
+      lastSummary: this.lastResult ? this.lastResult.publicSummary : null,
+    };
+  }
+
+  getLastResult() {
+    return this.lastResult;
+  }
+
+  // --- writes ----------------------------------------------------------------
+
+  /** Update the Mandate Vault and bump the version so stale commits fail closed. */
+  setMandate(partial) {
+    this.mandateStore.set(partial);
+    this.version += 1;
+    this._persist();
+    const mandate = this.mandate();
+    return { ok: true, version: this.version, sku: mandate.sku, requiredUnits: mandate.requiredUnits };
+  }
+
+  ingestSupplierBundle(bundle) {
+    const added = this.coalitionStore.ingestSupplierBundle(bundle);
+    if (added) this.version += 1;
+    return added;
+  }
+
+  ingestCarrierQuotes(quotes) {
+    const added = this.coalitionStore.ingestCarrierQuotes(quotes);
+    if (added) this.version += 1;
+    return added;
+  }
+
+  /** Run the arbiter over the mandate and the packed peer data. */
+  solve() {
+    this.lastResult = solveCoalitions(
+      this.mandate(),
+      this.coalitionStore.supplierBundles(),
+      this.coalitionStore.carrierQuotes(),
+    );
+    return this.lastResult;
+  }
+
+  candidate(coalitionId) {
+    if (!this.lastResult) return null;
+    return this.lastResult.candidates.find((c) => c.coalitionId === coalitionId) ?? null;
+  }
+
+  /** Read-only commit guard: the checks `commitCoalitionHold` runs before any mutation. */
+  checkCommit({ coalitionId, expectedVersion, expectedTotalUsd } = {}) {
+    if (!this.lastResult) {
+      return { ok: false, reason: 'No coalition has been solved yet. Run the arbiter first.' };
+    }
+    if (expectedVersion !== this.version) {
+      return { ok: false, reason: `This plan was quoted at version ${expectedVersion}, but the desk is now at version ${this.version}. Re-run the arbiter.` };
+    }
+    const candidate = this.candidate(coalitionId);
+    if (!candidate) {
+      return { ok: false, reason: `Coalition ${coalitionId} is not in the latest solve.` };
+    }
+    if (!this.lastResult.feasible) {
+      return { ok: false, reason: `The latest solve is not feasible (${this.lastResult.rejections.join(', ') || 'no feasible coalition'}).` };
+    }
+    if (typeof expectedTotalUsd !== 'number' || Math.abs(candidate.totalCostUsd - round2(expectedTotalUsd)) > 0.01) {
+      return { ok: false, reason: `The quoted total changed: this hold expected ${expectedTotalUsd}, the plan now costs ${candidate.totalCostUsd}. Re-run the arbiter.` };
+    }
+    return { ok: true, candidate };
+  }
+
+  /** Per-peer window-write requests a committed plan exposes as confirmation buttons. */
+  peerWritesFor(candidate, mandateHash) {
+    const writes = [];
+    for (const hubId of candidate.hubs) {
+      const allocation = candidate.allocations.filter((a) => a.hubId === hubId);
+      if (allocation.length === 0) continue;
+      const totalUnits = allocation.reduce((total, a) => total + a.units, 0);
+      const totalCost = round2(allocation.reduce((total, a) => total + a.units * a.agreedUnitPrice, 0));
+      writes.push({
+        peerRole: hubId,
+        action: 'place_lot_hold',
+        request: `${totalUnits} units across ${allocation.length} lot(s)`,
+        args: {
+          lotId: allocation[0].lotId,
+          units: totalUnits,
+          agreedUnitPrice: round2(totalCost / totalUnits),
+          mandateHash,
+          expectedVersion: this.coalitionStore.peerVersion(hubId),
+          expectedTotalUsd: totalCost,
+          allocations: allocation.map((a) => ({ lotId: a.lotId, units: a.units, agreedUnitPrice: a.agreedUnitPrice })),
+        },
+      });
+    }
+    writes.push({
+      peerRole: 'cryoroute',
+      action: 'book_cold_dispatch',
+      request: `dispatch ${candidate.legId}`,
+      args: {
+        legId: candidate.legId,
+        agreedFreightUsd: candidate.agreedFreightUsd,
+        mandateHash,
+        expectedVersion: 1,
+        expectedTotalUsd: candidate.agreedFreightUsd,
+      },
+    });
+    return writes;
+  }
+
+  /**
+   * Seal and record the settlement for one coalition. Fails closed on any guard, then
+   * seals a WebCrypto receipt, verifies it, persists it, and exposes peer write buttons.
+   */
+  async commitCoalitionHold({ coalitionId, expectedVersion, expectedTotalUsd } = {}) {
+    const check = this.checkCommit({ coalitionId, expectedVersion, expectedTotalUsd });
+    if (!check.ok) return { ok: false, reason: check.reason };
+    const candidate = check.candidate;
+    const mandateHash = this.lastResult.mandateHash;
+    const payload = {
+      mandateHash,
+      coalitionPlan: {
+        coalitionId: candidate.coalitionId,
+        hubs: [...candidate.hubs],
+        legId: candidate.legId,
+        allocations: candidate.allocations.map((a) => ({
+          lotId: a.lotId,
+          hubId: a.hubId,
+          units: a.units,
+          agreedUnitPrice: a.agreedUnitPrice,
+        })),
+      },
+      exactPrices: { totalCostUsd: candidate.totalCostUsd, agreedFreightUsd: candidate.agreedFreightUsd },
+      expectedVersion,
+      totalCostUsd: candidate.totalCostUsd,
+      expiresAt: new Date(Date.now() + 30 * 60 * 1000).toISOString(),
+    };
+
+    const receipt = await sealCoalitionReceipt(payload);
+    const verification = await verifyCoalitionReceipt(receipt);
+    if (!verification.valid) {
+      return { ok: false, reason: `Receipt failed verification: ${verification.reason ?? 'unknown'}` };
+    }
+
+    this.version += 1;
+    this.receipts.push(receipt);
+    this.peerWrites = this.peerWritesFor(candidate, mandateHash);
+    this._persist();
+    return { ok: true, receipt, newVersion: this.version, peerWrites: this.peerWrites };
+  }
+
+  /** Restore the default mandate, drop packed peer data and receipts, reset the version. */
+  resetDemoState() {
+    this.mandateStore = new MandateStore();
+    this.coalitionStore.clear();
+    this.version = 1;
+    this.lastResult = null;
+    this.receipts = [];
+    this.peerWrites = [];
+    this._persist();
+    return this.getDeskState();
+  }
+
+  /** A stable id for the mandate, for display and receipts. */
+  mandateHash() {
+    return hashMandate(this.mandate());
+  }
+
+  // --- persistence -----------------------------------------------------------
+
+  _load() {
+    const raw = this.storage ? this.storage.getItem(STORAGE_KEY) : null;
+    if (!raw) return;
+    try {
+      const parsed = JSON.parse(raw);
+      if (parsed && parsed.mandate) {
+        this.mandateStore.set(parsed.mandate);
+        this.version = Number.isInteger(parsed.version) ? parsed.version : 1;
+        this.receipts = Array.isArray(parsed.receipts) ? parsed.receipts : [];
+      }
+    } catch {
+      // A corrupt value is ignored; the demo state stands.
+    }
+  }
+
+  _persist() {
+    if (!this.storage) return;
+    try {
+      this.storage.setItem(STORAGE_KEY, JSON.stringify({
+        version: this.version,
+        mandate: this.mandateStore.snapshot(),
+        receipts: this.receipts,
+      }));
+    } catch {
+      // Storage may be full or blocked; the in-memory state still stands.
+    }
+  }
+}
+
+/** Build a desk backed by localStorage when available, else memory. */
+export function createDesk() {
+  const storage = typeof globalThis !== 'undefined' && globalThis.localStorage
+    && typeof globalThis.localStorage.getItem === 'function'
+    ? globalThis.localStorage
+    : null;
+  return new ColdRelayDesk(storage);
+}
+
+/** The single shared desk instance the page, the assistant, and the actions all use. */
+export const desk = createDesk();

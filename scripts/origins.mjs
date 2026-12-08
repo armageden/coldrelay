@@ -7,12 +7,15 @@
 /** Canonical role order; also the set of required keys. */
 export const ORIGIN_ROLES = Object.freeze(['desk', 'nordic', 'meridian', 'cryoroute']);
 
-/** Local dev cluster: four distinct loopback hostnames on Linux `lo`. */
+// Local dev cluster: four distinct loopback hostnames on Linux `lo`. The desk (the
+// calling buyer) takes `127.0.0.2`, and the cryoroute peer takes `127.0.0.1`, so every
+// origin the desk lists as a partner tool host is one the vendored build_network check
+// accepts over http (its loopback allowlist is localhost, 127.0.0.1 and [::1]).
 const LOCAL_ORIGINS = Object.freeze({
-  desk: 'http://127.0.0.1:8080',
+  desk: 'http://127.0.0.2:8080',
   nordic: 'http://localhost:8081',
   meridian: 'http://[::1]:8082',
-  cryoroute: 'http://127.0.0.2:8083',
+  cryoroute: 'http://127.0.0.1:8083',
 });
 
 /** Production defaults: four separate Cloudflare Pages project origins. */

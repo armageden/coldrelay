@@ -1,0 +1,15 @@
+import type { BuyerMandate, CarrierQuote, SolverResult, SupplierOfferBundle } from './types.js';
+/** Buyer bargaining weight. Kept at 1 so buyer vs. active coalition is 1:1. */
+export declare const NASH_ALPHA = 1;
+/** Deterministic djb2 hash of the (private) mandate, used as a stable id. */
+export declare function hashMandate(mandate: BuyerMandate): string;
+/** Weights must be finite, non-negative, and sum to 1 within tolerance. */
+export declare function weightsValid(mandate: BuyerMandate): boolean;
+/**
+ * Solve the buyer mandate against supplier offers and carrier quotes.
+ *
+ * Enumerates solo and split coalitions, applies four fail-closed hard gates,
+ * settles each feasible coalition via 1:1 Nash bargaining, extracts the 4D
+ * non-dominated Pareto frontier, and returns the Nash-optimal winner.
+ */
+export declare function solveCoalitions(mandate: BuyerMandate, suppliers: SupplierOfferBundle[], carriers: CarrierQuote[]): SolverResult;

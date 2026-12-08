@@ -1,0 +1,8 @@
+{
+  "role": "desk",
+  "network": "coldrelay_desk",
+  "protocolName": "nsdeploy",
+  "hasViteBuild": true,
+  "partnerRoles": ["nordic", "meridian", "cryoroute"],
+  "callerRoles": ["desk"]
+}

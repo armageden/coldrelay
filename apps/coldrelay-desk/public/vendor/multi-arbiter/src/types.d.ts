@@ -1,0 +1,165 @@
+/**
+ * Public types for `@open-agentic/multi-arbiter`.
+ *
+ * Everything here is plain data so the solver and receipts stay 100% suitable
+ * for the browser (no Node-only imports anywhere in `src/`).
+ */
+/** The four WHO/CDC-grounded demonstration SKUs. */
+export type SkuId = 'INS-GLAR-100' | 'MCV4-CONJ-10' | 'RAB-IG-150' | 'MRNA-RESP-20';
+/** Cold-chain temperature band a SKU, lot, or carrier leg is rated for. */
+export type TempBand = '2-8C' | '-20C';
+/** Static catalog entry describing a SKU's thermal + shelf-life limits. */
+export interface CatalogSku {
+    sku: SkuId;
+    name: string;
+    tempBand: TempBand;
+    /** Maximum tolerated thermal excursion, in hours. */
+    maxExcursionHours: number;
+    /** Clinic-usable floor for remaining shelf-life, in days. */
+    minRemainingShelfLifeDays: number;
+}
+/**
+ * The buyer's private mandate. These fields are `sly_data` on `coldrelay-desk`
+ * and must never leave the buyer origin.
+ */
+export interface BuyerMandate {
+    sku: SkuId;
+    requiredUnits: number;
+    requiredTempBand: TempBand;
+    maxBudgetUsd: number;
+    minRemainingShelfLifeDays: number;
+    maxTransitHours: number;
+    /** Normalized preference weights; must sum to 1.0. */
+    wCost: number;
+    wFreshness: number;
+    wSpeed: number;
+    wThermal: number;
+}
+/** A single supplier lot. `floorUnitPrice` is a sealed reserve, arbiter-only. */
+export interface SupplierLot {
+    lotId: string;
+    sku: SkuId;
+    unitsAvailable: number;
+    listUnitPrice: number;
+    /** SEALED: never rendered in UI or passed to an LLM. */
+    floorUnitPrice: number;
+    remainingShelfLifeDays: number;
+    tempBand: TempBand;
+    pickupHub: string;
+}
+/** All lots a single hub can offer. */
+export interface SupplierOfferBundle {
+    hubId: string;
+    pickupHub: string;
+    offers: SupplierLot[];
+}
+/** A carrier route leg. `freightFloorUsd` is a sealed reserve, arbiter-only. */
+export interface CarrierQuote {
+    legId: string;
+    hubsCovered: string[];
+    kind: 'single' | 'consolidated';
+    freightListUsd: number;
+    /** SEALED: never rendered in UI or passed to an LLM. */
+    freightFloorUsd: number;
+    transitHours: number;
+    tempBandSupported: TempBand[];
+    predictedExcursionHours: number;
+}
+/** One settled lot allocation inside a coalition. */
+export interface CoalitionAllocation {
+    lotId: string;
+    hubId: string;
+    units: number;
+    listUnitPrice: number;
+    /** SEALED: arbiter-only reserve. */
+    floorUnitPrice: number;
+    agreedUnitPrice: number;
+}
+/** Fail-closed rejection codes for infeasible coalitions. */
+export type RejectionReason = 'INVALID_WEIGHTS' | 'THERMAL_BAND_MISMATCH' | 'EXCURSION_EXCEEDED' | 'SHELF_LIFE_EXPIRED' | 'BUDGET_INSUFFICIENT' | 'CAPACITY_INSUFFICIENT';
+/** A settled coalition candidate with its 4 objectives and Nash utilities. */
+export interface CoalitionCandidate {
+    coalitionId: string;
+    hubs: string[];
+    legId: string;
+    allocations: CoalitionAllocation[];
+    agreedFreightUsd: number;
+    totalCostUsd: number;
+    effectiveShelfLifeDays: number;
+    transitHours: number;
+    thermalSafetyMarginHours: number;
+    nashProduct: number;
+    buyerUtility: number;
+    partyUtilities: number[];
+    /** Common surplus fraction (t) each party captured above its reserve floor. */
+    surplus: number;
+    /** Buyer bargaining weight; always 1 (equal 1:1 aggregate power). */
+    alpha: number;
+    /** Per-party bargaining weight; 1 / activeCoalitionParties. */
+    betaK: number;
+    /** Distinct suppliers in the deal + 1 carrier. */
+    activeCoalitionParties: number;
+    dominated: boolean;
+}
+/** Floor-free projection safe to render or serialize. */
+export interface SolverPublicSummary {
+    coalitionId: string;
+    hubs: string[];
+    legId: string;
+    unitsByHub: Record<string, number>;
+    totalUnits: number;
+    totalCostUsd: number;
+    effectiveShelfLifeDays: number;
+    transitHours: number;
+    thermalSafetyMarginHours: number;
+    nashProduct: number;
+    rejections: RejectionReason[];
+}
+/** The full solver output. */
+export interface SolverResult {
+    mandateHash: string;
+    feasible: boolean;
+    rejections: RejectionReason[];
+    candidates: CoalitionCandidate[];
+    /** 4D non-dominated set over (cost↓, shelf↑, transit↓, thermal margin↑). */
+    paretoFrontier: CoalitionCandidate[];
+    nashWinner: CoalitionCandidate | null;
+    publicSummary: SolverPublicSummary;
+}
+/** Floor-free allocation used inside a signed receipt. */
+export interface ReceiptAllocation {
+    lotId: string;
+    hubId: string;
+    units: number;
+    agreedUnitPrice: number;
+}
+/** The canonical, hashable content of a settlement receipt. */
+export interface ReceiptPayload {
+    mandateHash: string;
+    coalitionPlan: {
+        coalitionId: string;
+        hubs: string[];
+        legId: string;
+        allocations: ReceiptAllocation[];
+    };
+    exactPrices: {
+        totalCostUsd: number;
+        agreedFreightUsd: number;
+    };
+    expectedVersion: number;
+    totalCostUsd: number;
+    expiresAt: string;
+}
+/** A tamper-evident receipt: canonical digest plus an ephemeral P-256 signature. */
+export interface SignedReceipt {
+    payload: ReceiptPayload;
+    digestHex: string;
+    signatureBase64: string;
+    publicKeyJwk: JsonWebKey;
+    algorithm: 'ECDSA-P256-SHA256';
+}
+/** Result of verifying a receipt. */
+export interface ReceiptVerification {
+    valid: boolean;
+    reason?: string;
+}

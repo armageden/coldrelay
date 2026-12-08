@@ -1,0 +1,58 @@
+---
+description: ADR 001 — the desk keeps peer offers in a CoalitionStore and solves from zero-JSON tool arguments, never echoing floors or mandate secrets.
+universe: live
+covers:
+  - apps/coldrelay-desk/public/js/desk-store.js
+  - apps/coldrelay-desk/public/site-actions.js
+symbols:
+  - CoalitionStore
+  - solveCoalitions
+  - buildSanitizedPeerRequest
+last_verified: 2026-12-09
+---
+
+**Back:** [00-overview](./00-overview.md)
+
+# ADR 001 — Zero-JSON-echoing CoalitionStore
+
+## Status
+
+Accepted (2026-12-09).
+
+## Context
+
+The desk runs on a small hosted model. Passing the peer offers and the mandate to
+the arbiter as a large JSON array argument makes the model round-trip (echo) that
+blob, which is slow, lossy, and easy to get wrong. The sealed peer floors
+(`floorUnitPrice`, `freightFloorUsd`) and the buyer's `sly_data`
+(`maxBudgetUsd`, `minRemainingShelfLifeDays`, weights, `patientCohortNote`) must
+never appear in a tool argument, a tool result, or a rendered surface.
+
+## Decision
+
+- The desk packs each peer's sealed offers into a `CoalitionStore` as soon as its
+  bridge read succeeds (`AssistantMount.ingestReceipts` wraps
+  `engine.actions.execute`; the Zero-Key runner ingests directly).
+- `solve_coalition` takes **no arguments**. Its action runs `solveCoalitions`
+  over the mandate vault and the stored bundles, then returns only a floor-free
+  `publicSummary`, the Pareto count, and the winner's contacts/cost.
+- `get_desk_state` and `buildSanitizedPeerRequest` expose only the SKU, units,
+  temperature band, transit ceiling and version; every peer query is `< 140`
+  characters.
+- `commit_coalition_hold` is the sole irreversible action; it is guarded by a
+  read-only `checkCommit` and seals a WebCrypto receipt.
+
+## Consequences
+
+- The model calls `solve_coalition({})` and reads a short summary; it cannot echo
+  or leak the sealed payload, because it never holds it.
+- The desk and the assistant share one store instance (one `/js/desk-store.js`
+  URL), so a solve run from either sees the same packed coalition.
+- Adding a new peer means teaching the runner to ingest its read into the store,
+  not changing any tool schema.
+
+## See
+
+- Store: `apps/coldrelay-desk/public/js/desk-store.js`
+- Actions: `apps/coldrelay-desk/public/site-actions.js`
+- Workbench: `docs/01-architecture/desk-workbench.md`

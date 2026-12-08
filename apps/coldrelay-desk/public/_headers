@@ -1,0 +1,9 @@
+# Public discovery and data files the desk serves cross-origin.
+/*
+  Access-Control-Allow-Origin: *
+  Access-Control-Allow-Methods: GET, OPTIONS
+
+# The action bridge runs the read-only desk-state read for other agent sites. It must
+# stay frameable, while the rest of the workbench is not.
+/bridge/*
+  Access-Control-Allow-Origin: *
