@@ -50,8 +50,17 @@ export const PEERS: Peer[] = [
 /** Peer origin -> bridge URL, captured as each peer is contacted. */
 const bridgeUrls = new Map<string, string>();
 
-let transportCache: { ActionBridgeClient: new (url: string, brand: string) => any } | null = null;
-let remoteCache: { fetchManifest: (origin: string) => Promise<{ manifest: any; base: string; url: string }> } | null = null;
+type ActionBridgeClientCtor = new (url: string, brand: string) => any;
+type FetchManifest = (origin: string) => Promise<{ manifest: any; base: string; url: string }>;
+
+/** Test seam: swap the runtime transport (bridge client + manifest fetcher). */
+export interface ZeroKeyDeps {
+  ActionBridgeClient?: ActionBridgeClientCtor;
+  fetchManifest?: FetchManifest;
+}
+
+let transportCache: { ActionBridgeClient: ActionBridgeClientCtor } | null = null;
+let remoteCache: { fetchManifest: FetchManifest } | null = null;
 
 function runtimeUrl(name: string): string {
   return `/runtime/${name}`;
@@ -66,6 +75,42 @@ export async function preloadRuntime(): Promise<void> {
   remoteCache = remote as typeof remoteCache;
 }
 
+async function resolveActionBridgeClient(deps: ZeroKeyDeps): Promise<ActionBridgeClientCtor> {
+  if (deps.ActionBridgeClient) return deps.ActionBridgeClient;
+  await preloadRuntime();
+  return transportCache!.ActionBridgeClient;
+}
+
+async function resolveFetchManifest(deps: ZeroKeyDeps): Promise<FetchManifest> {
+  if (deps.fetchManifest) return deps.fetchManifest;
+  await preloadRuntime();
+  return remoteCache!.fetchManifest;
+}
+
+interface ConsentEngine {
+  requestConsent?: (info: unknown) => Promise<string> | string;
+  onConsent?: (info: unknown) => Promise<string> | string;
+}
+
+/**
+ * Ask the visitor to approve contacting a peer, preferring the engine's
+ * `requestConsent` (which also records "always allow" grants). The payload is the
+ * runtime's network-consent shape, with a zero-cost estimate: the desk pays nothing
+ * and sends only the sanitized request text.
+ */
+async function askConsent(engine: ConsentEngine, peer: Peer, requestText: string): Promise<string> {
+  const info = {
+    kind: 'network',
+    peerLabel: peer.label,
+    peerOrigin: peer.origin,
+    requestText,
+    est: { totalTokens: 0, costText: null },
+  };
+  if (typeof engine?.requestConsent === 'function') return engine.requestConsent(info);
+  if (typeof engine?.onConsent === 'function') return engine.onConsent(info);
+  return 'allow';
+}
+
 export interface RunnerHandlers {
   onPending?: (peer: Peer, requestText: string) => void;
   onDeclined?: (peer: Peer) => void;
@@ -76,34 +121,54 @@ export interface RunnerHandlers {
 /**
  * Run the Zero-Key federation for one mandate: consent, read each peer, pack the results
  * into the desk, then solve. Returns the solver result, or null when no peer answered.
+ *
+ * `deps` is a test seam: pass a fake ActionBridgeClient / fetchManifest to run the whole
+ * flow in-process. Production callers omit it and get the page's runtime modules.
  */
 export async function runZeroKeyFederation(
-  engine: { onConsent?: (info: unknown) => Promise<string> },
+  engine: ConsentEngine,
   desk: DeskLike,
   buildSanitizedPeerRequest: BuildSanitizedPeerRequest,
   handlers: RunnerHandlers = {},
+  deps: ZeroKeyDeps = {},
 ): Promise<ReturnType<DeskLike['solve']> | null> {
-  await preloadRuntime();
+  const ActionBridgeClient = await resolveActionBridgeClient(deps);
+  const fetchManifest = await resolveFetchManifest(deps);
   const mandate = desk.mandate();
   let connected = 0;
 
   for (const peer of PEERS) {
     const requestText = buildSanitizedPeerRequest(mandate, peer.role);
     handlers.onPending?.(peer, requestText);
-    const decision = typeof engine.onConsent === 'function'
-      ? await engine.onConsent({ peerOrigin: peer.origin, peerLabel: peer.label, requestText })
-      : 'allow';
+    const decision = await askConsent(engine, peer, requestText);
     if (decision === 'decline') {
       handlers.onDeclined?.(peer);
       continue;
     }
     try {
-      const { manifest, base } = await remoteCache!.fetchManifest(peer.origin);
+      const { manifest, base } = await fetchManifest(peer.origin);
       const bridgeUrl = `${base}/bridge/action-bridge.html`;
       bridgeUrls.set(peer.origin, bridgeUrl);
-      const client = new transportCache!.ActionBridgeClient(bridgeUrl, manifest.brand);
+      const client = new ActionBridgeClient(bridgeUrl, manifest.brand);
       await client.connect();
-      const result = await client.request('execute', { name: peer.readAction, args: peer.buildArgs(desk.mandate()) });
+      const result = await client.request('execute', {
+        name: peer.readAction,
+        args: peer.buildArgs(desk.mandate()),
+        requestId: crypto.randomUUID(),
+      });
+      if (peer.role === 'cryoroute') {
+        // The lanes read carries the carrier's own version so the desk's dispatch
+        // write can fail closed on a stale carrier. Same open connection.
+        const lanes = await client.request('execute', {
+          name: 'get_carrier_lanes',
+          args: { tempBand: mandate.requiredTempBand },
+          requestId: crypto.randomUUID(),
+        });
+        const version = lanes && Number.isInteger(lanes.version) ? lanes.version : undefined;
+        if (version !== undefined && typeof desk.ingestCarrierVersion === 'function') {
+          desk.ingestCarrierVersion(version);
+        }
+      }
       client.dispose();
       if (peer.readAction === 'get_sealed_offers') desk.ingestSupplierBundle(result);
       else desk.ingestCarrierQuotes(result);
@@ -122,12 +187,12 @@ export async function runZeroKeyFederation(
  * Must be called directly from a click handler so the popup is allowed.
  */
 export async function openPeerConfirmationWindow(peer: { origin: string; label: string }, action: string, args: Record<string, unknown>): Promise<unknown> {
-  await preloadRuntime();
+  const ActionBridgeClient = await resolveActionBridgeClient({});
   const bridgeUrl = bridgeUrls.get(peer.origin) ?? `${peer.origin.replace(/\/$/, '')}/bridge/action-bridge.html`;
-  const client = new transportCache!.ActionBridgeClient(bridgeUrl, peer.label);
+  const client = new ActionBridgeClient(bridgeUrl, peer.label);
   try {
     await client.connect(true); // popup, inside the click's user activation
-    return await client.request('execute', { name: action, args });
+    return await client.request('execute', { name: action, args, requestId: crypto.randomUUID() });
   } finally {
     client.dispose();
   }

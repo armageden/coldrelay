@@ -65,6 +65,7 @@ COVERAGE_GLOBS: list[str] = [
     "apps/*/public/js/*.js",
     "apps/*/public/bridge/bridge-actions.js",
     "apps/coldrelay-desk/src/**/*.ts",
+    "tests/e2e/*.test.mjs",
 ]
 
 # Real but intentionally undocumented paths (vendored/generated code).

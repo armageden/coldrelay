@@ -52,11 +52,13 @@ export function main(rootDir = process.cwd()) {
     console.log('No apps configured yet');
     return 0;
   }
-  const specs = buildClusterSpecs(apps, resolveOrigins('local'));
+  const origins = resolveOrigins('local');
+  const specs = buildClusterSpecs(apps, origins);
   const serveScript = join(rootDir, 'vendor/agentic-web/scripts/serve_site.mjs');
   const children = specs.map((spec) =>
     spawn('node', [serveScript, spec.dir, ...spec.args], { stdio: 'inherit' }),
   );
+  announceReady(children, specs, origins);
 
   const shutdown = () => {
     for (const child of children) {
@@ -66,6 +68,38 @@ export function main(rootDir = process.cwd()) {
   process.on('SIGINT', shutdown);
   process.on('SIGTERM', shutdown);
   return 0;
+}
+
+/**
+ * Print `CLUSTER_READY` once every spawned server answers its manifest, so a
+ * runner (or a human) can wait on one line instead of polling each origin.
+ *
+ * Polls in the background and never keeps the process alive on its own; the
+ * spawned servers do that. `tests/e2e/cross-origin.test.mjs` polls the origins
+ * itself and only spawns this script when nothing answers yet.
+ */
+function announceReady(children, specs, origins) {
+  const urls = specs
+    .map((spec) => origins[spec.role])
+    .filter(Boolean)
+    .map((origin) => `${origin.replace(/\/$/, '')}/agent-manifest.json`);
+  if (urls.length === 0) return;
+  const stop = () => clearInterval(timer);
+  const timer = setInterval(async () => {
+    const answers = await Promise.all(urls.map(async (url) => {
+      try {
+        return (await fetch(url, { signal: AbortSignal.timeout(2000) })).ok;
+      } catch {
+        return false;
+      }
+    }));
+    if (!answers.every(Boolean)) return;
+    clearInterval(timer);
+    for (const child of children) child.removeListener('exit', stop);
+    console.log('CLUSTER_READY');
+  }, 500);
+  timer.unref();
+  for (const child of children) child.on('exit', stop);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

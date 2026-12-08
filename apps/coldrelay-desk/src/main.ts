@@ -76,8 +76,18 @@ function renderPresets(): void {
   }
 }
 
+interface ColdRelayEngine {
+  onConsent?: (info: unknown) => Promise<string>;
+  requestConsent?: (info: unknown) => Promise<string>;
+  onActionConfirm?: (items: Array<Record<string, unknown>>) => Promise<boolean>;
+}
+
+function engineOrNull(): ColdRelayEngine | null {
+  return (globalThis as unknown as { __coldrelayEngine?: ColdRelayEngine }).__coldrelayEngine ?? null;
+}
+
 async function runArbiter(): Promise<void> {
-  const engine = (globalThis as unknown as { __coldrelayEngine?: { onConsent?: (info: unknown) => Promise<string> } }).__coldrelayEngine;
+  const engine = engineOrNull();
   if (!engine) {
     setStatus('The assistant engine is still booting. Try again in a moment.');
     return;
@@ -103,6 +113,24 @@ async function commitHold(): Promise<void> {
   }
   const winner = result.nashWinner;
   const state = desk.getDeskState() as { version: number };
+  const engine = engineOrNull();
+  const confirmed = typeof engine?.onActionConfirm === 'function'
+    ? await engine.onActionConfirm([{
+        action: 'commit_coalition_hold',
+        description: 'Seal coalition settlement receipt and prepare peer confirmations.',
+        origin: location.origin,
+        effect: 'irreversible',
+        arguments: {
+          coalitionId: winner.coalitionId,
+          expectedVersion: state.version,
+          expectedTotalUsd: winner.totalCostUsd,
+        },
+      }])
+    : false;
+  if (confirmed !== true) {
+    setStatus('Commit cancelled — nothing was sealed.');
+    return;
+  }
   const outcome = await desk.commitCoalitionHold({
     coalitionId: winner.coalitionId,
     expectedVersion: state.version,

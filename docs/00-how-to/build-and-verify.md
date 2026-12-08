@@ -10,7 +10,7 @@ symbols:
   - discoverApps
   - verifyRuntimeIntegrity
   - buildClusterSpecs
-last_verified: 2026-12-09
+last_verified: 2026-12-10
 ---
 
 **Back:** [00-overview](./00-overview.md)
@@ -25,6 +25,8 @@ Cloudflare Pages site and check it against the Open Agentic Web profile.
 - **Build all origins:** `npm run build:all` (or `node scripts/build-all.mjs --target local`).
 - **Verify all origins:** `npm run verify:spec` (or `node scripts/verify-spec.mjs --target local`).
 - **Serve the 4 local origins:** `node scripts/dev-cluster.mjs`.
+- **Run the 4-origin E2E suite:** `npm run test:e2e` (Playwright Chromium; it
+  starts `scripts/dev-cluster.mjs` itself when no cluster answers yet).
 
 ## Behavior
 
@@ -41,7 +43,12 @@ Cloudflare Pages site and check it against the Open Agentic Web profile.
   only (HTML tags in JS are literals, not placeholders), and `dist/runtime` is
   skipped because `verifyRuntimeIntegrity` already proves it byte-identical.
 - `scripts/dev-cluster.mjs` spawns one `vendor/agentic-web/scripts/serve_site.mjs`
-  per role and forwards `SIGINT`/`SIGTERM` to all children.
+  per role, forwards `SIGINT`/`SIGTERM` to all children, and prints a
+  `CLUSTER_READY` sentinel line once all four servers answer their manifests.
+- `tests/e2e/cross-origin.test.mjs` reuses a running cluster when one answers
+  and otherwise spawns `scripts/dev-cluster.mjs` and polls the four
+  agent-manifest.json URLs (one per origin root) from `resolveOrigins('local')`
+  until HTTP 200 before launching Chromium.
 
 ## Change Impact
 

@@ -2,10 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
-import { SCENARIO_PRESETS, ColdRelayDesk, buildSanitizedPeerRequest, desk } from '../public/js/desk-store.js';
+import { SCENARIO_PRESETS, ColdRelayDesk, buildSanitizedPeerRequest, round2, desk } from '../public/js/desk-store.js';
 import { SiteActions } from '../public/site-actions.js';
 import { AssistantMount } from '../public/site.js';
 import { verifyCoalitionReceipt } from '../public/vendor/multi-arbiter/index.js';
+import { runZeroKeyFederation } from '../src/lib/zero-key-runner.ts';
 
 // The tuned peer payloads the desk ingests from the three peer origins.
 const NORDIC_BUNDLE = {
@@ -183,4 +184,118 @@ test('coldrelay_desk.hocon keeps the partner rules and all three link labels', (
     assert.ok(hocon.includes(label), `link_labels must name ${label}`);
   }
   assert.ok(!/maxBudgetUsd\s*[:=]/.test(hocon.replace(/"grounding_rules"[\s\S]*?"cruse_rules"/, '')), 'no mandate fields in the network config');
+});
+
+test('peerWritesFor emits one write per allocation with the exact hold schema and carrier version', () => {
+  const d = solveInsulin();
+  d.solve();
+  const winner = d.getLastResult().nashWinner;
+  d.coalitionStore.ingestCarrierVersion(3);
+
+  const writes = d.peerWritesFor(winner, 'abc123');
+  const holdWrites = writes.filter((w) => w.action === 'place_lot_hold');
+  assert.equal(holdWrites.length, winner.allocations.length, 'one hold per allocation');
+
+  for (const write of holdWrites) {
+    assert.deepEqual(
+      Object.keys(write.args).sort(),
+      ['agreedUnitPrice', 'expectedTotalUsd', 'expectedVersion', 'lotId', 'mandateHash', 'units'],
+      'a hold carries exactly the schema keys',
+    );
+    assert.ok(!('allocations' in write.args), 'no allocations array on the wire');
+    const alloc = winner.allocations.find((a) => a.lotId === write.args.lotId);
+    assert.ok(alloc, `allocation exists for ${write.args.lotId}`);
+    assert.equal(write.peerRole, alloc.hubId);
+    assert.equal(write.args.units, alloc.units);
+    assert.equal(write.args.agreedUnitPrice, alloc.agreedUnitPrice);
+    assert.equal(write.args.expectedVersion, d.coalitionStore.peerVersion(alloc.hubId));
+    assert.equal(write.args.expectedTotalUsd, round2(alloc.units * alloc.agreedUnitPrice));
+    assert.equal(write.args.mandateHash, 'abc123');
+  }
+
+  const dispatch = writes.find((w) => w.peerRole === 'cryoroute');
+  assert.ok(dispatch, 'a cryoroute dispatch write is emitted');
+  assert.equal(dispatch.action, 'book_cold_dispatch');
+  assert.equal(dispatch.args.expectedVersion, 3, 'carrier version comes from the store, not a literal');
+  assert.equal(dispatch.args.expectedTotalUsd, winner.agreedFreightUsd);
+  assert.equal(dispatch.args.mandateHash, 'abc123');
+});
+
+test('peerWritesFor falls back to carrier version 1 before the carrier reports one', () => {
+  const d = solveInsulin();
+  d.solve();
+  const winner = d.getLastResult().nashWinner;
+  const dispatch = d.peerWritesFor(winner, 'abc123').find((w) => w.peerRole === 'cryoroute');
+  assert.equal(dispatch.args.expectedVersion, 1);
+});
+
+test('runZeroKeyFederation consents via requestConsent and executes with a requestId each', async () => {
+  const executed = [];
+  const consents = [];
+  const manifests = [];
+  class FakeBridgeClient {
+    constructor(url, brand) { this.url = url; this.brand = brand; }
+    async connect() {}
+    async request(method, payload) {
+      executed.push({ url: this.url, method, payload });
+      const name = payload?.name;
+      if (name === 'get_sealed_offers') {
+        return this.url.includes('NORDIC')
+          ? { hubId: 'nordic-biovault', pickupHub: 'nordic', version: 1, offers: NORDIC_BUNDLE.offers }
+          : { hubId: 'meridian-pharmahub', pickupHub: 'meridian', version: 1, offers: MERIDIAN_BUNDLE.offers };
+      }
+      if (name === 'quote_cold_route') return CARRIER_QUOTES;
+      if (name === 'get_carrier_lanes') return { carrierId: 'cryoroute-carrier', version: 3, lanes: [] };
+      throw new Error(`unexpected action ${name}`);
+    }
+    dispose() {}
+  }
+  const fetchManifest = async (origin) => {
+    manifests.push(origin);
+    return { manifest: { brand: 'Test' }, base: origin, url: `${origin}/agent-manifest.json` };
+  };
+  const engine = {
+    requestConsent: async (info) => { consents.push(info); return 'allow'; },
+  };
+
+  const d = new ColdRelayDesk();
+  const result = await runZeroKeyFederation(engine, d, buildSanitizedPeerRequest, {}, {
+    ActionBridgeClient: FakeBridgeClient,
+    fetchManifest,
+  });
+
+  assert.equal(consents.length, 3, 'one consent per peer');
+  for (const info of consents) {
+    assert.deepEqual(
+      Object.keys(info).sort(),
+      ['est', 'kind', 'peerLabel', 'peerOrigin', 'requestText'],
+      'consent carries exactly the network shape',
+    );
+    assert.equal(info.kind, 'network');
+    assert.deepEqual(info.est, { totalTokens: 0, costText: null });
+    assert.equal(typeof info.peerLabel, 'string');
+    assert.equal(typeof info.peerOrigin, 'string');
+    assert.equal(typeof info.requestText, 'string');
+    assert.ok(info.requestText.length < 140);
+  }
+
+  const executes = executed.filter((entry) => entry.method === 'execute');
+  assert.equal(executes.length, 4, 'three reads plus the carrier lanes read');
+  const requestIds = new Set();
+  for (const entry of executes) {
+    assert.equal(typeof entry.payload.requestId, 'string');
+    assert.ok(entry.payload.requestId.length >= 16, 'requestId is a real id');
+    requestIds.add(entry.payload.requestId);
+    assert.ok(entry.payload.args && typeof entry.payload.args === 'object');
+  }
+  assert.equal(requestIds.size, executes.length, 'every execute gets a unique requestId');
+
+  const lanes = executes.find((entry) => entry.payload.name === 'get_carrier_lanes');
+  assert.ok(lanes, 'get_carrier_lanes ran on the open carrier connection');
+  assert.ok(lanes.url.includes('CRYOROUTE'), 'lanes read happened on the carrier bridge');
+  assert.deepEqual(lanes.payload.args, { tempBand: '2-8C' });
+  assert.equal(d.coalitionStore.carrierVersion(), 3, 'carrier version ingested from lanes');
+
+  assert.ok(result && result.feasible, 'the federation still solves');
+  assert.equal(manifests.length, 3);
 });

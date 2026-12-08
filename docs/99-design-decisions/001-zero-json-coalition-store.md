@@ -8,7 +8,7 @@ symbols:
   - CoalitionStore
   - solveCoalitions
   - buildSanitizedPeerRequest
-last_verified: 2026-12-09
+last_verified: 2026-12-10
 ---
 
 **Back:** [00-overview](./00-overview.md)
@@ -41,6 +41,13 @@ never appear in a tool argument, a tool result, or a rendered surface.
   characters.
 - `commit_coalition_hold` is the sole irreversible action; it is guarded by a
   read-only `checkCommit` and seals a WebCrypto receipt.
+- `peerWritesFor` emits exactly one `place_lot_hold` per allocation row — the
+  peer write schema takes a single lot — carrying only the schema keys and
+  `round2(units × agreedUnitPrice)` as `expectedTotalUsd`; the carrier's
+  `book_cold_dispatch` uses the version the carrier itself last reported
+  (`CoalitionStore.carrierVersion`, fed by the runner's `get_carrier_lanes`
+  read), so a stale carrier write fails closed instead of colliding with a
+  hardcoded `1`.
 
 ## Consequences
 

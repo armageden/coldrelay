@@ -61,6 +61,7 @@ export interface DeskLike {
   setMandate(partial: Record<string, unknown>): { ok: boolean; version: number };
   ingestSupplierBundle(bundle: unknown): boolean;
   ingestCarrierQuotes(quotes: unknown): boolean;
+  ingestCarrierVersion?(version: number): void;
   solve(): SolverResult;
   checkCommit(args: { coalitionId: string; expectedVersion: number; expectedTotalUsd: number }): {
     ok: boolean;

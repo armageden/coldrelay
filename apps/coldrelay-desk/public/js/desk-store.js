@@ -106,6 +106,7 @@ export class CoalitionStore {
   constructor() {
     this.suppliers = new Map();
     this.carriers = new Map();
+    this._carrierVersion = 1;
   }
 
   /** Store one hub's sealed-offer bundle (kept whole; floors never leave the solver). */
@@ -137,6 +138,21 @@ export class CoalitionStore {
     return [...this.carriers.values()].map((quote) => ({ ...quote }));
   }
 
+  /**
+   * Record the carrier's own version (from its `get_carrier_lanes` read). The
+   * desk's book_cold_dispatch write must carry it so a stale write fails closed.
+   */
+  ingestCarrierVersion(version) {
+    const parsed = Number(version);
+    this._carrierVersion = Number.isInteger(parsed) && parsed >= 0 ? parsed : 1;
+    return this._carrierVersion;
+  }
+
+  /** The carrier's last reported version; 1 before any carrier read lands. */
+  carrierVersion() {
+    return this._carrierVersion;
+  }
+
   peerVersion(pickupHub) {
     for (const bundle of this.suppliers.values()) {
       if (bundle.pickupHub === pickupHub) return bundle.version;
@@ -151,6 +167,7 @@ export class CoalitionStore {
   clear() {
     this.suppliers.clear();
     this.carriers.clear();
+    this._carrierVersion = 1;
   }
 }
 
@@ -236,6 +253,15 @@ export class ColdRelayDesk {
     return added;
   }
 
+  /**
+   * Record the carrier's own version from its `get_carrier_lanes` read. Unlike the
+   * quote ingest, this does not bump the desk version: it records where the peer
+   * stands, it does not change what the arbiter would solve.
+   */
+  ingestCarrierVersion(version) {
+    return this.coalitionStore.ingestCarrierVersion(version);
+  }
+
   /** Run the arbiter over the mandate and the packed peer data. */
   solve() {
     this.lastResult = solveCoalitions(
@@ -272,26 +298,26 @@ export class ColdRelayDesk {
     return { ok: true, candidate };
   }
 
-  /** Per-peer window-write requests a committed plan exposes as confirmation buttons. */
+  /**
+   * Per-allocation window-write requests a committed plan exposes as confirmation buttons.
+   * One `place_lot_hold` per allocation row — the peer schema accepts a single lot per
+   * hold — plus one `book_cold_dispatch` for the carrier, pinned to the carrier's own
+   * version as last reported by `get_carrier_lanes`.
+   */
   peerWritesFor(candidate, mandateHash) {
     const writes = [];
-    for (const hubId of candidate.hubs) {
-      const allocation = candidate.allocations.filter((a) => a.hubId === hubId);
-      if (allocation.length === 0) continue;
-      const totalUnits = allocation.reduce((total, a) => total + a.units, 0);
-      const totalCost = round2(allocation.reduce((total, a) => total + a.units * a.agreedUnitPrice, 0));
+    for (const allocation of candidate.allocations) {
       writes.push({
-        peerRole: hubId,
+        peerRole: allocation.hubId,
         action: 'place_lot_hold',
-        request: `${totalUnits} units across ${allocation.length} lot(s)`,
+        request: `${allocation.units}x ${allocation.lotId}`,
         args: {
-          lotId: allocation[0].lotId,
-          units: totalUnits,
-          agreedUnitPrice: round2(totalCost / totalUnits),
+          lotId: allocation.lotId,
+          units: allocation.units,
+          agreedUnitPrice: allocation.agreedUnitPrice,
           mandateHash,
-          expectedVersion: this.coalitionStore.peerVersion(hubId),
-          expectedTotalUsd: totalCost,
-          allocations: allocation.map((a) => ({ lotId: a.lotId, units: a.units, agreedUnitPrice: a.agreedUnitPrice })),
+          expectedVersion: this.coalitionStore.peerVersion(allocation.hubId),
+          expectedTotalUsd: round2(allocation.units * allocation.agreedUnitPrice),
         },
       });
     }
@@ -303,7 +329,7 @@ export class ColdRelayDesk {
         legId: candidate.legId,
         agreedFreightUsd: candidate.agreedFreightUsd,
         mandateHash,
-        expectedVersion: 1,
+        expectedVersion: this.coalitionStore.carrierVersion(),
         expectedTotalUsd: candidate.agreedFreightUsd,
       },
     });
