@@ -10,8 +10,13 @@
     "apps/*"
   ],
   "scripts": {
-    "test": "node --test tests/*.test.mjs",
+    "build": "npm run build --workspaces --if-present",
+    "test": "npm --workspace @open-agentic/multi-arbiter test && node --test tests/*.test.mjs",
     "docs:check": "python3 scripts/docs-check.py --sync-overviews --strict",
     "docs:diff": "python3 scripts/docs-check.py --strict --diff"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "typescript": "^7.0.2"
   }
 }

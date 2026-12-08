@@ -60,6 +60,7 @@ ROUTER = "AGENTS.md"
 # An empty list is an ERROR unless --allow-empty-coverage is passed.
 COVERAGE_GLOBS: list[str] = [
     "scripts/*.mjs",
+    "packages/*/src/*.ts",
 ]
 
 # Real but intentionally undocumented paths (vendored/generated code).

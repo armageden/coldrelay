@@ -1,0 +1,23 @@
+{
+  "name": "@open-agentic/multi-arbiter",
+  "version": "0.1.0",
+  "private": false,
+  "type": "module",
+  "description": "Zero-dependency, browser-native multi-party multi-issue coalition arbiter: 4D Pareto frontier, generalized Nash bargaining, and WebCrypto SHA-256/ECDSA receipts.",
+  "license": "MIT",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "types": "./dist/index.d.ts",
+  "main": "./dist/index.js",
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "tsc -p tsconfig.json && node --test dist/tests/*.test.js"
+  }
+}
