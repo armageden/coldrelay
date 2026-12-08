@@ -25,8 +25,18 @@ Nash-optimal winner.
 
 - **Zero Node imports.** Every `packages/multi-arbiter/src/` module is browser-safe ESM; hashing and
   signatures use `globalThis.crypto.subtle` (SHA-256 + ephemeral ECDSA P-256).
+- **Input validation.** `requiredUnits` must be a positive integer and `maxBudgetUsd`
+  a positive finite number, else the result fails closed (`CAPACITY_INSUFFICIENT`
+  for units, `BUDGET_INSUFFICIENT` for budget).
 - **Weight validation.** `wCost + wFreshness + wSpeed + wThermal` must equal
   `1` within tolerance, else the result fails closed with `INVALID_WEIGHTS`.
+- **SKU + shelf-aware lot selection.** Candidate lots must match both `lot.sku`
+  and `lot.tempBand`; lots are drawn only from those that already clear the
+  shelf-life gate for the leg's transit time, so a stale cheap lot never blocks a
+  feasible fresh lot (`SHELF_LIFE_EXPIRED` is reported only when no eligible lot exists).
+- **Budget-safe settlement.** When `wCost = 0` the active coalition captures the
+  maximum budget-limited surplus, and two-decimal rounding can never push
+  `totalCostUsd` above `maxBudgetUsd`.
 - **Four fail-closed hard gates:** `THERMAL_BAND_MISMATCH`, `EXCURSION_EXCEEDED`
   (`carrier.predictedExcursionHours > sku.maxExcursionHours`),
   `SHELF_LIFE_EXPIRED`, and `BUDGET_INSUFFICIENT` (`minCoalitionFloorCost > maxBudgetUsd`);

@@ -6,6 +6,7 @@ import type {
   CoalitionAllocation,
   CoalitionCandidate,
   RejectionReason,
+  SkuId,
   SolverPublicSummary,
   SolverResult,
   SupplierLot,
@@ -60,18 +61,30 @@ export function weightsValid(mandate: BuyerMandate): boolean {
 interface LotPlan {
   allocations: { lot: SupplierLot; units: number }[];
   ok: boolean;
-  /** True when the hub has no lot at all in the required band. */
-  bandAbsent: boolean;
+  /** Lots matching both the mandate SKU and the required temperature band. */
+  skuBandLots: number;
+  /** Of those, lots that already clear the shelf-life threshold for this leg. */
+  eligibleLots: number;
 }
 
-/** Fill `units` from a hub's lots, cheapest reserve-floor first. */
-function planUnits(offers: SupplierLot[], units: number, band: TempBand): LotPlan {
-  const usable = offers
-    .filter((lot) => lot.tempBand === band)
+/**
+ * Fill `units` from a hub's SKU+band lots, cheapest reserve-floor first, using
+ * only lots that already clear the shelf-life gate for this leg's transit time.
+ */
+function planUnits(
+  offers: SupplierLot[],
+  sku: SkuId,
+  band: TempBand,
+  minLotShelfDays: number,
+  units: number,
+): LotPlan {
+  const skuBandLots = offers.filter((lot) => lot.sku === sku && lot.tempBand === band);
+  const eligible = skuBandLots
+    .filter((lot) => lot.remainingShelfLifeDays >= minLotShelfDays)
     .sort((a, b) => a.floorUnitPrice - b.floorUnitPrice || (a.lotId < b.lotId ? -1 : 1));
   const allocations: { lot: SupplierLot; units: number }[] = [];
   let remaining = units;
-  for (const lot of usable) {
+  for (const lot of eligible) {
     if (remaining <= 0) break;
     const take = Math.min(remaining, lot.unitsAvailable);
     if (take > 0) {
@@ -79,23 +92,29 @@ function planUnits(offers: SupplierLot[], units: number, band: TempBand): LotPla
       remaining -= take;
     }
   }
-  return { allocations, ok: remaining <= 0, bandAbsent: usable.length === 0 };
+  return {
+    allocations,
+    ok: remaining <= 0,
+    skuBandLots: skuBandLots.length,
+    eligibleLots: eligible.length,
+  };
 }
 
 interface RawCoalition {
   hubs: string[];
   leg: CarrierQuote;
   allocations: { lot: SupplierLot; units: number }[];
-  planOk: boolean;
-  bandAbsent: boolean;
+  plans: LotPlan[];
 }
 
 /** Candidate split sizes: 10% steps plus exact cumulative lot-cap boundaries. */
 function splitSizes(
   offerA: SupplierLot[],
   offerB: SupplierLot[],
-  total: number,
+  sku: SkuId,
   band: TempBand,
+  minLotShelfDays: number,
+  total: number,
 ): number[] {
   const sizes = new Set<number>();
   for (let step = 1; step < 10; step += 1) {
@@ -104,7 +123,12 @@ function splitSizes(
   }
   const cumulative = (offers: SupplierLot[]): number[] => {
     const usable = offers
-      .filter((lot) => lot.tempBand === band)
+      .filter(
+        (lot) =>
+          lot.sku === sku &&
+          lot.tempBand === band &&
+          lot.remainingShelfLifeDays >= minLotShelfDays,
+      )
       .sort((a, b) => a.floorUnitPrice - b.floorUnitPrice || (a.lotId < b.lotId ? -1 : 1));
     const sums: number[] = [];
     let running = 0;
@@ -136,18 +160,19 @@ function buildRawCoalitions(
   const raws: RawCoalition[] = [];
   for (const leg of carriers) {
     if (leg.transitHours > mandate.maxTransitHours) continue;
+    const minLotShelfDays = mandate.minRemainingShelfLifeDays + Math.ceil(leg.transitHours / 24);
     if (leg.hubsCovered.length === 1) {
       const hub = leg.hubsCovered[0];
       const supplier = byHub.get(hub);
       if (!supplier) continue;
-      const plan = planUnits(supplier.offers, mandate.requiredUnits, mandate.requiredTempBand);
-      raws.push({
-        hubs: [hub],
-        leg,
-        allocations: plan.allocations,
-        planOk: plan.ok,
-        bandAbsent: plan.bandAbsent,
-      });
+      const plan = planUnits(
+        supplier.offers,
+        mandate.sku,
+        mandate.requiredTempBand,
+        minLotShelfDays,
+        mandate.requiredUnits,
+      );
+      raws.push({ hubs: [hub], leg, allocations: plan.allocations, plans: [plan] });
     } else if (leg.hubsCovered.length === 2) {
       const [hubA, hubB] = leg.hubsCovered;
       const supplierA = byHub.get(hubA);
@@ -156,18 +181,31 @@ function buildRawCoalitions(
       for (const unitsA of splitSizes(
         supplierA.offers,
         supplierB.offers,
-        mandate.requiredUnits,
+        mandate.sku,
         mandate.requiredTempBand,
+        minLotShelfDays,
+        mandate.requiredUnits,
       )) {
         const unitsB = mandate.requiredUnits - unitsA;
-        const planA = planUnits(supplierA.offers, unitsA, mandate.requiredTempBand);
-        const planB = planUnits(supplierB.offers, unitsB, mandate.requiredTempBand);
+        const planA = planUnits(
+          supplierA.offers,
+          mandate.sku,
+          mandate.requiredTempBand,
+          minLotShelfDays,
+          unitsA,
+        );
+        const planB = planUnits(
+          supplierB.offers,
+          mandate.sku,
+          mandate.requiredTempBand,
+          minLotShelfDays,
+          unitsB,
+        );
         raws.push({
           hubs: [hubA, hubB],
           leg,
           allocations: [...planA.allocations, ...planB.allocations],
-          planOk: planA.ok && planB.ok,
-          bandAbsent: planA.bandAbsent || planB.bandAbsent,
+          plans: [planA, planB],
         });
       }
     }
@@ -210,6 +248,12 @@ export function solveCoalitions(
   const mandateHash = hashMandate(mandate);
   const sku: CatalogSku | undefined = COLDCHAIN_CATALOG[mandate.sku];
 
+  if (!Number.isInteger(mandate.requiredUnits) || mandate.requiredUnits <= 0) {
+    return infeasibleResult(mandateHash, ['CAPACITY_INSUFFICIENT']);
+  }
+  if (!Number.isFinite(mandate.maxBudgetUsd) || mandate.maxBudgetUsd <= 0) {
+    return infeasibleResult(mandateHash, ['BUDGET_INSUFFICIENT']);
+  }
   if (!weightsValid(mandate)) {
     return infeasibleResult(mandateHash, ['INVALID_WEIGHTS']);
   }
@@ -228,8 +272,16 @@ export function solveCoalitions(
       addRejection('THERMAL_BAND_MISMATCH');
       continue;
     }
-    if (!raw.planOk) {
-      addRejection(raw.bandAbsent ? 'THERMAL_BAND_MISMATCH' : 'CAPACITY_INSUFFICIENT');
+    if (!raw.plans.every((plan) => plan.ok)) {
+      const anySkuBand = raw.plans.some((plan) => plan.skuBandLots > 0);
+      const anyEligible = raw.plans.some((plan) => plan.eligibleLots > 0);
+      if (!anySkuBand) {
+        addRejection('THERMAL_BAND_MISMATCH');
+      } else if (!anyEligible) {
+        addRejection('SHELF_LIFE_EXPIRED');
+      } else {
+        addRejection('CAPACITY_INSUFFICIENT');
+      }
       continue;
     }
     if (raw.leg.predictedExcursionHours > sku.maxExcursionHours) {
@@ -342,11 +394,20 @@ function settle(
   if (spread > 0 && core.listTotal > mandate.maxBudgetUsd) {
     maxSurplus = clamp((mandate.maxBudgetUsd - core.floorTotal) / spread, 0, 1);
   }
-  // Nash(t) = t * (fixedUtility + wCost * (maxBudget - floor - spread*t)/denom).
-  const a = fixedUtility + (mandate.wCost * (mandate.maxBudgetUsd - core.floorTotal)) / denom;
-  const b = (mandate.wCost * spread) / denom;
-  let surplus = b > 0 ? a / (2 * b) : 0;
-  surplus = clamp(surplus, 0, maxSurplus);
+  let surplus: number;
+  if (spread === 0) {
+    // Exact list/floor match: settle at list (within budget) — surplus is full.
+    surplus = 1;
+  } else if (mandate.wCost === 0) {
+    // Buyer ignores price, so the coalition captures the maximum surplus the
+    // budget cap allows.
+    surplus = clamp(maxSurplus, 0, 1);
+  } else {
+    // Nash(t) = t * (fixedUtility + wCost * (maxBudget - floor - spread*t)/denom).
+    const a = fixedUtility + (mandate.wCost * (mandate.maxBudgetUsd - core.floorTotal)) / denom;
+    const b = (mandate.wCost * spread) / denom;
+    surplus = clamp(a / (2 * b), 0, maxSurplus);
+  }
 
   const allocations: CoalitionAllocation[] = core.allocations.map((a2) => ({
     lotId: a2.lot.lotId,
@@ -361,9 +422,19 @@ function settle(
   const agreedFreightUsd = round2(
     core.leg.freightFloorUsd + (core.leg.freightListUsd - core.leg.freightFloorUsd) * surplus,
   );
-  const totalCostUsd = round2(
+  let totalCostUsd = round2(
     allocations.reduce((sum, a2) => sum + a2.agreedUnitPrice * a2.units, 0) + agreedFreightUsd,
   );
+  if (totalCostUsd > mandate.maxBudgetUsd) {
+    // Two-decimal rounding can nudge the settled total a cent over the cap;
+    // floor it back and clamp so `totalCostUsd <= maxBudgetUsd` always holds.
+    const floored = Math.floor(totalCostUsd * 100) / 100;
+    totalCostUsd = clamp(
+      Math.min(floored, mandate.maxBudgetUsd),
+      core.floorTotal,
+      mandate.maxBudgetUsd,
+    );
+  }
 
   const activeCoalitionParties = core.hubs.length + 1;
   const betaK = 1 / activeCoalitionParties;
@@ -389,6 +460,7 @@ function settle(
     nashProduct,
     buyerUtility,
     partyUtilities,
+    surplus,
     alpha: NASH_ALPHA,
     betaK,
     activeCoalitionParties,

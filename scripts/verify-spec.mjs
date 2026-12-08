@@ -1,0 +1,157 @@
+// Verify each built origin against the Open Agentic Web profile.
+//
+// Usage:
+//   node scripts/verify-spec.mjs [--target local|prod] [--strict-apps]
+//
+// For every apps/<dir>/dist/ it: runs the upstream build_network.mjs in --check
+// mode (failing on non-zero exit or any WARNING:/ERROR: line), confirms
+// dist/runtime/ is byte-identical to vendor/agentic-web/runtime/, and scans
+// JSON/HOCON/JS artifacts for leftover placeholder tokens.
+
+import { spawnSync } from 'node:child_process';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+
+import { discoverApps } from './build-all.mjs';
+
+const LEAK_EXTENSIONS = new Set(['.json', '.jsonc', '.hocon', '.js', '.mjs', '.cjs']);
+const PLACEHOLDER_RE = /<[A-Za-z_][A-Za-z0-9_]*>/g;
+
+function listFiles(dir, prefix = '') {
+  const out = [];
+  for (const name of readdirSync(dir).sort()) {
+    const path = join(dir, name);
+    const rel = prefix ? `${prefix}/${name}` : name;
+    if (statSync(path).isDirectory()) out.push(...listFiles(path, rel));
+    else out.push(rel);
+  }
+  return out;
+}
+
+/** Compare two runtime directories byte-for-byte. */
+export function verifyRuntimeIntegrity(vendorDir, targetDir) {
+  if (!existsSync(targetDir)) return { ok: false, reason: `missing directory ${targetDir}` };
+  if (!existsSync(vendorDir)) return { ok: false, reason: `missing directory ${vendorDir}` };
+  const vendorFiles = listFiles(vendorDir);
+  const targetFiles = listFiles(targetDir);
+  if (vendorFiles.length !== targetFiles.length) {
+    return {
+      ok: false,
+      reason: `file count differs (vendor=${vendorFiles.length}, target=${targetFiles.length})`,
+    };
+  }
+  for (const rel of vendorFiles) {
+    const targetPath = join(targetDir, rel);
+    if (!existsSync(targetPath)) return { ok: false, reason: `missing file ${rel}` };
+    if (!readFileSync(join(vendorDir, rel)).equals(readFileSync(targetPath))) {
+      return { ok: false, reason: `modified file ${rel}` };
+    }
+  }
+  return { ok: true };
+}
+
+/** Return leftover placeholder markers found in a JSON/HOCON/JS artifact. */
+export function findTokenLeaks(text) {
+  const leaks = [];
+  if (text.includes('__ORIGIN_')) leaks.push('__ORIGIN_');
+  if (text.includes('TODO')) leaks.push('TODO');
+  const placeholders = text.match(PLACEHOLDER_RE);
+  if (placeholders) leaks.push(...placeholders);
+  return leaks;
+}
+
+function scanForLeaks(dist) {
+  const problems = [];
+  const walk = (dir) => {
+    for (const name of readdirSync(dir).sort()) {
+      const path = join(dir, name);
+      if (statSync(path).isDirectory()) {
+        walk(path);
+        continue;
+      }
+      if (!LEAK_EXTENSIONS.has(name.slice(name.lastIndexOf('.')))) continue;
+      const leaks = findTokenLeaks(readFileSync(path, 'utf8'));
+      if (leaks.length > 0) problems.push(`${path}: ${[...new Set(leaks)].join(', ')}`);
+    }
+  };
+  walk(dist);
+  return problems;
+}
+
+function parseArgs(argv) {
+  const options = { target: 'local', strictApps: false };
+  for (let i = 0; i < argv.length; i += 1) {
+    if (argv[i] === '--target') options.target = argv[++i];
+    else if (argv[i] === '--strict-apps') options.strictApps = true;
+  }
+  if (options.target !== 'local' && options.target !== 'prod') {
+    throw new Error(`--target must be "local" or "prod" (got "${options.target}")`);
+  }
+  return options;
+}
+
+/** Verify one built app. Returns a list of human-readable failures. */
+export function verifyApp(app, rootDir = process.cwd()) {
+  const dist = join(app.dir, 'dist');
+  const failures = [];
+  if (!existsSync(dist)) {
+    failures.push(`${dist}: missing dist/ (run build-all.mjs first)`);
+    return failures;
+  }
+
+  const integrity = verifyRuntimeIntegrity(
+    join(rootDir, 'vendor/agentic-web/runtime'),
+    join(dist, 'runtime'),
+  );
+  if (!integrity.ok) failures.push(`${dist}/runtime: ${integrity.reason}`);
+
+  const result = spawnSync(
+    'node',
+    [
+      join(rootDir, 'vendor/agentic-web/scripts/build_network.mjs'),
+      join(dist, `${app.config.network}.hocon`),
+      '--manifest',
+      join(dist, 'agent-manifest.json'),
+      '--check',
+    ],
+    { encoding: 'utf8' },
+  );
+  const output = `${result.stdout ?? ''}${result.stderr ?? ''}`;
+  if (result.status !== 0) failures.push(`${dist}: build_network --check exited ${result.status}`);
+  for (const line of output.split('\n')) {
+    if (line.startsWith('WARNING:') || line.startsWith('ERROR:')) failures.push(`${dist}: ${line}`);
+  }
+
+  failures.push(...scanForLeaks(dist));
+  return failures;
+}
+
+export function main(argv = process.argv.slice(2)) {
+  const { strictApps } = parseArgs(argv);
+  const rootDir = process.cwd();
+  const apps = discoverApps(rootDir);
+  if (apps.length === 0) {
+    if (strictApps) {
+      console.error('No apps configured yet (--strict-apps).');
+      return 1;
+    }
+    console.log('No apps configured yet');
+    return 0;
+  }
+
+  const failures = [];
+  for (const app of apps) {
+    failures.push(...verifyApp(app, rootDir));
+  }
+  if (failures.length > 0) {
+    for (const failure of failures) console.error(`ERROR: ${failure}`);
+    return 1;
+  }
+  console.log(`verify-spec: ${apps.length} app(s) OK`);
+  return 0;
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  process.exitCode = main();
+}

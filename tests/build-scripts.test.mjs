@@ -1,0 +1,110 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, cpSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import { renderAppTokens, discoverApps } from '../scripts/build-all.mjs';
+import { verifyRuntimeIntegrity } from '../scripts/verify-spec.mjs';
+import { buildClusterSpecs } from '../scripts/dev-cluster.mjs';
+import { resolveOrigins } from '../scripts/origins.mjs';
+
+const VENDOR_RUNTIME = fileURLToPath(new URL('../vendor/agentic-web/runtime', import.meta.url));
+
+test('renderAppTokens replaces every __ORIGIN_*__ token for local and prod', () => {
+  const template =
+    'desk=__ORIGIN_DESK__ nordic=__ORIGIN_NORDIC__ meridian=__ORIGIN_MERIDIAN__ cryoroute=__ORIGIN_CRYOROUTE__';
+
+  for (const target of ['local', 'prod']) {
+    const origins = resolveOrigins(target);
+    const rendered = renderAppTokens(template, origins);
+    assert.ok(!rendered.includes('__ORIGIN_'), `${target}: no __ORIGIN_ tokens may remain`);
+    assert.ok(!rendered.includes('TODO'), `${target}: no TODO markers may remain`);
+    assert.equal(
+      rendered,
+      `desk=${origins.desk} nordic=${origins.nordic} meridian=${origins.meridian} cryoroute=${origins.cryoroute}`,
+    );
+  }
+
+  const local = renderAppTokens(template, resolveOrigins('local'));
+  assert.ok(local.includes('http://127.0.0.1:8080'));
+  assert.ok(local.includes('http://[::1]:8082'));
+});
+
+test('discoverApps returns configured apps sorted deterministically', () => {
+  const root = mkdtempSync(join(tmpdir(), 'coldrelay-apps-'));
+  try {
+    // No apps/ directory yet -> clean empty result.
+    assert.deepEqual(discoverApps(root), []);
+
+    mkdirSync(join(root, 'apps', 'b-app'), { recursive: true });
+    mkdirSync(join(root, 'apps', 'a-app'), { recursive: true });
+    mkdirSync(join(root, 'apps', 'skip-me'), { recursive: true });
+    writeFileSync(
+      join(root, 'apps', 'b-app', 'agentic.config.json'),
+      JSON.stringify({ role: 'nordic', network: 'nordic_biovault', protocolName: 'nsdeploy', hasViteBuild: false, partnerRoles: ['desk'], callerRoles: ['desk'] }),
+    );
+    writeFileSync(
+      join(root, 'apps', 'a-app', 'agentic.config.json'),
+      JSON.stringify({ role: 'desk', network: 'coldrelay_desk', protocolName: 'nsdeploy', hasViteBuild: false, partnerRoles: ['nordic'], callerRoles: ['desk'] }),
+    );
+
+    const apps = discoverApps(root);
+    assert.equal(apps.length, 2, 'directories without agentic.config.json are ignored');
+    assert.equal(apps[0].config.role, 'desk', 'a-app sorts before b-app');
+    assert.equal(apps[1].config.role, 'nordic');
+    assert.deepEqual(
+      apps.map((a) => a.config.role),
+      ['desk', 'nordic'],
+    );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('verifyRuntimeIntegrity passes when byte-identical and fails on a 1-byte change', () => {
+  const tmp = mkdtempSync(join(tmpdir(), 'coldrelay-runtime-'));
+  try {
+    const copyDir = join(tmp, 'runtime');
+    cpSync(VENDOR_RUNTIME, copyDir, { recursive: true });
+
+    const pristine = verifyRuntimeIntegrity(VENDOR_RUNTIME, copyDir);
+    assert.equal(pristine.ok, true, pristine.reason ?? 'byte-identical runtime must pass');
+
+    const target = join(copyDir, 'sandbox-worker.js');
+    const bytes = readFileSync(target);
+    bytes[0] = bytes[0] ^ 0x01; // flip exactly one byte
+    writeFileSync(target, bytes);
+
+    const tampered = verifyRuntimeIntegrity(VENDOR_RUNTIME, copyDir);
+    assert.equal(tampered.ok, false, 'a 1-byte modification must be detected');
+    assert.ok(typeof tampered.reason === 'string' && tampered.reason.length > 0);
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('buildClusterSpecs maps each role to exact serve_site.mjs args', () => {
+  const origins = resolveOrigins('local');
+  const apps = [
+    { dir: 'apps/cryoroute-carrier', config: { role: 'cryoroute' } },
+    { dir: 'apps/coldrelay-desk', config: { role: 'desk' } },
+    { dir: 'apps/meridian-pharmahub', config: { role: 'meridian' } },
+    { dir: 'apps/nordic-biovault', config: { role: 'nordic' } },
+  ];
+
+  const specs = buildClusterSpecs(apps, origins);
+  assert.deepEqual(
+    specs.map((s) => s.role),
+    ['desk', 'nordic', 'meridian', 'cryoroute'],
+  );
+
+  const byRole = Object.fromEntries(specs.map((s) => [s.role, s]));
+  assert.deepEqual(byRole.desk.args, ['--host', '127.0.0.1', '--port', '8080']);
+  assert.deepEqual(byRole.nordic.args, ['--host', '127.0.0.1', '--open-as', 'localhost', '--port', '8081']);
+  assert.deepEqual(byRole.meridian.args, ['--host', '::1', '--port', '8082']);
+  assert.deepEqual(byRole.cryoroute.args, ['--host', '127.0.0.2', '--port', '8083']);
+
+  assert.equal(byRole.desk.dir, join('apps/coldrelay-desk', 'dist'));
+});

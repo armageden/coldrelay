@@ -107,6 +107,8 @@ export interface CoalitionCandidate {
   nashProduct: number;
   buyerUtility: number;
   partyUtilities: number[];
+  /** Common surplus fraction (t) each party captured above its reserve floor. */
+  surplus: number;
   /** Buyer bargaining weight; always 1 (equal 1:1 aggregate power). */
   alpha: number;
   /** Per-party bargaining weight; 1 / activeCoalitionParties. */

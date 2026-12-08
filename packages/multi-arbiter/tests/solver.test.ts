@@ -12,6 +12,7 @@ import type {
   CarrierQuote,
   CoalitionCandidate,
   ReceiptPayload,
+  SkuId,
   SupplierOfferBundle,
 } from '../src/index.js';
 
@@ -92,12 +93,12 @@ test('test_split_lot_pareto_dominates_solo', () => {
 });
 
 test('test_hard_gates_fail_closed', () => {
-  const supplier: SupplierOfferBundle[] = [
+  const supplierFor = (sku: SkuId): SupplierOfferBundle[] => [
     {
       hubId: 'nordic',
       pickupHub: 'nordic',
       offers: [
-        { lotId: 'S1', sku: 'INS-GLAR-100', unitsAvailable: 1000, listUnitPrice: 10, floorUnitPrice: 6, remainingShelfLifeDays: 70, tempBand: '2-8C', pickupHub: 'nordic' },
+        { lotId: `S-${sku}`, sku, unitsAvailable: 1000, listUnitPrice: 10, floorUnitPrice: 6, remainingShelfLifeDays: 70, tempBand: '2-8C', pickupHub: 'nordic' },
       ],
     },
   ];
@@ -107,7 +108,7 @@ test('test_hard_gates_fail_closed', () => {
 
   const thermal = solveCoalitions(
     baseMandate({ sku: 'MRNA-RESP-20', requiredTempBand: '-20C' }),
-    supplier,
+    supplierFor('INS-GLAR-100'),
     leg(1.0),
   );
   assert.equal(thermal.feasible, false);
@@ -117,7 +118,7 @@ test('test_hard_gates_fail_closed', () => {
 
   const excursion = solveCoalitions(
     baseMandate({ sku: 'RAB-IG-150' }),
-    supplier,
+    supplierFor('RAB-IG-150'),
     leg(2.5),
   );
   assert.equal(excursion.feasible, false);
@@ -127,7 +128,7 @@ test('test_hard_gates_fail_closed', () => {
 
   const shelf = solveCoalitions(
     baseMandate({ minRemainingShelfLifeDays: 100 }),
-    supplier,
+    supplierFor('INS-GLAR-100'),
     leg(1.0),
   );
   assert.equal(shelf.feasible, false);
@@ -135,7 +136,11 @@ test('test_hard_gates_fail_closed', () => {
   assert.equal(shelf.nashWinner, null);
   assert.equal(shelf.paretoFrontier.length, 0);
 
-  const budget = solveCoalitions(baseMandate({ maxBudgetUsd: 100 }), supplier, leg(1.0));
+  const budget = solveCoalitions(
+    baseMandate({ maxBudgetUsd: 100 }),
+    supplierFor('INS-GLAR-100'),
+    leg(1.0),
+  );
   assert.equal(budget.feasible, false);
   assert.ok(budget.rejections.includes('BUDGET_INSUFFICIENT'));
   assert.equal(budget.nashWinner, null);
@@ -237,3 +242,105 @@ test('test_no_floor_leak_in_public_summary', async () => {
   // Sanity: the catalog is real and the fixture is the grounded SKU.
   assert.equal(COLDCHAIN_CATALOG['INS-GLAR-100'].tempBand, '2-8C');
 });
+
+const SINGLE_LEG: CarrierQuote[] = [
+  { legId: 'leg-nordic', hubsCovered: ['nordic'], kind: 'single', freightListUsd: 600, freightFloorUsd: 500, transitHours: 12, tempBandSupported: ['2-8C'], predictedExcursionHours: 1 },
+];
+
+test('test_filters_by_sku', () => {
+  const mixed: SupplierOfferBundle[] = [
+    {
+      hubId: 'nordic',
+      pickupHub: 'nordic',
+      offers: [
+        { lotId: 'RAB-CHEAP', sku: 'RAB-IG-150', unitsAvailable: 1000, listUnitPrice: 3, floorUnitPrice: 1, remainingShelfLifeDays: 70, tempBand: '2-8C', pickupHub: 'nordic' },
+        { lotId: 'INS-LOT', sku: 'INS-GLAR-100', unitsAvailable: 500, listUnitPrice: 10, floorUnitPrice: 6, remainingShelfLifeDays: 70, tempBand: '2-8C', pickupHub: 'nordic' },
+      ],
+    },
+  ];
+  const result = solveCoalitions(baseMandate({ requiredUnits: 400 }), mixed, SINGLE_LEG);
+  assert.equal(result.feasible, true);
+  const winner = result.nashWinner;
+  assert.ok(winner);
+  assert.ok(winner.allocations.length > 0);
+  for (const allocation of winner.allocations) {
+    assert.equal(allocation.lotId, 'INS-LOT', 'must allocate only the mandate SKU');
+  }
+
+  // A cheaper wrong-SKU lot must never substitute for an insufficient SKU lot.
+  const insufficient: SupplierOfferBundle[] = [
+    {
+      hubId: 'nordic',
+      pickupHub: 'nordic',
+      offers: [
+        { lotId: 'RAB-CHEAP', sku: 'RAB-IG-150', unitsAvailable: 1000, listUnitPrice: 3, floorUnitPrice: 1, remainingShelfLifeDays: 70, tempBand: '2-8C', pickupHub: 'nordic' },
+        { lotId: 'INS-SMALL', sku: 'INS-GLAR-100', unitsAvailable: 300, listUnitPrice: 10, floorUnitPrice: 6, remainingShelfLifeDays: 70, tempBand: '2-8C', pickupHub: 'nordic' },
+      ],
+    },
+  ];
+  const capped = solveCoalitions(baseMandate({ requiredUnits: 400 }), insufficient, SINGLE_LEG);
+  assert.equal(capped.feasible, false);
+  assert.ok(capped.rejections.includes('CAPACITY_INSUFFICIENT'));
+});
+
+test('test_skips_stale_lot_when_fresh_lot_fits', () => {
+  const suppliers: SupplierOfferBundle[] = [
+    {
+      hubId: 'nordic',
+      pickupHub: 'nordic',
+      offers: [
+        { lotId: 'STALE', sku: 'INS-GLAR-100', unitsAvailable: 500, listUnitPrice: 5, floorUnitPrice: 1, remainingShelfLifeDays: 35, tempBand: '2-8C', pickupHub: 'nordic' },
+        { lotId: 'FRESH', sku: 'INS-GLAR-100', unitsAvailable: 500, listUnitPrice: 10, floorUnitPrice: 6, remainingShelfLifeDays: 70, tempBand: '2-8C', pickupHub: 'nordic' },
+      ],
+    },
+  ];
+  const result = solveCoalitions(
+    baseMandate({ requiredUnits: 400, minRemainingShelfLifeDays: 45 }),
+    suppliers,
+    SINGLE_LEG,
+  );
+  assert.equal(result.feasible, true);
+  const winner = result.nashWinner;
+  assert.ok(winner);
+  assert.ok(winner.allocations.every((a) => a.lotId === 'FRESH'));
+  assert.ok(!result.rejections.includes('SHELF_LIFE_EXPIRED'));
+});
+
+test('test_zero_cost_weight_and_budget_cap', () => {
+  const suppliers: SupplierOfferBundle[] = [
+    {
+      hubId: 'nordic',
+      pickupHub: 'nordic',
+      offers: [
+        { lotId: 'N1', sku: 'INS-GLAR-100', unitsAvailable: 500, listUnitPrice: 10, floorUnitPrice: 6, remainingShelfLifeDays: 70, tempBand: '2-8C', pickupHub: 'nordic' },
+      ],
+    },
+  ];
+  const budget = 3000.333;
+  const mandate = baseMandate({
+    wCost: 0,
+    wFreshness: 0.5,
+    wSpeed: 0.25,
+    wThermal: 0.25,
+    requiredUnits: 400,
+    minRemainingShelfLifeDays: 30,
+    maxBudgetUsd: budget,
+  });
+  const result = solveCoalitions(mandate, suppliers, SINGLE_LEG);
+  const winner = result.nashWinner;
+  assert.ok(winner);
+
+  const floorTotal = 400 * 6 + 500; // 2900
+  const spread = 400 * 10 + 600 - floorTotal; // 1700
+  const maxSurplus = Math.min(Math.max((budget - floorTotal) / spread, 0), 1);
+  assert.ok(maxSurplus > 0);
+  assert.ok(winner.surplus > 0);
+  assert.ok(Math.abs(winner.surplus - maxSurplus) < 1e-9);
+  assert.ok(winner.partyUtilities.every((p) => p === winner.surplus));
+  assert.ok(winner.totalCostUsd <= budget, 'settled total must respect the budget cap');
+
+  const zero = solveCoalitions(baseMandate({ requiredUnits: 0 }), suppliers, SINGLE_LEG);
+  assert.equal(zero.feasible, false);
+  assert.ok(zero.rejections.includes('CAPACITY_INSUFFICIENT'));
+});
+

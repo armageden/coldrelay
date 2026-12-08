@@ -11,6 +11,8 @@
   ],
   "scripts": {
     "build": "npm run build --workspaces --if-present",
+    "build:all": "node scripts/build-all.mjs --target local",
+    "verify:spec": "node scripts/verify-spec.mjs --target local",
     "test": "npm --workspace @open-agentic/multi-arbiter test && node --test tests/*.test.mjs",
     "docs:check": "python3 scripts/docs-check.py --sync-overviews --strict",
     "docs:diff": "python3 scripts/docs-check.py --strict --diff"
