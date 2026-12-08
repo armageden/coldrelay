@@ -1,0 +1,57 @@
+---
+description: Four-distinct-origin topology plus the origin resolver and `_headers` builder in scripts/origins.mjs.
+universe: live
+covers:
+  - scripts/origins.mjs
+symbols:
+  - resolveOrigins
+  - buildHeadersFile
+last_verified: 2026-12-08
+---
+
+**Back:** [00-overview](./00-overview.md)
+
+# System Topology
+
+ColdRelay is four agentic websites deployed on four distinct origins. A shared
+`scripts/origins.mjs` module resolves the four role URLs per target and builds
+each origin's Cloudflare `_headers` rules.
+
+## Roles
+
+| Role key | Production origin | Local dev origin |
+|---|---|---|
+| `desk` | `https://coldrelay-desk.pages.dev` | `http://127.0.0.1:8080` |
+| `nordic` | `https://nordic-biovault.pages.dev` | `http://localhost:8081` |
+| `meridian` | `https://meridian-pharmahub.pages.dev` | `http://[::1]:8082` |
+| `cryoroute` | `https://cryoroute-carrier.pages.dev` | `http://127.0.0.2:8083` |
+
+## Invariants & Behavior
+
+- The four origins must be **distinct** (host + port + scheme) and use `http:`
+  or `https:`; `resolveOrigins` fails closed otherwise. Local dev therefore
+  binds four separate loopback hostnames rather than four ports on one host.
+- `resolveOrigins(target, envOverride)` accepts `'local'` or `'prod'` and merges
+  a JSON `COLDRELAY_ORIGINS` override on top of the target defaults before
+  validating.
+- `buildHeadersFile(allowedPeers, protocolName, networkJsonPath)` marks the
+  public agent JSON artifacts (`/agent-manifest.json`, `/links.json`,
+  `/agent-mcp.json`, `/.well-known/<protocol>.json`, `/.well-known/<protocol>-agent.json`,
+  plus an optional network JSON path) as cross-origin readable, and locks
+  `/runtime/sandbox-worker.js` to a blob-only worker CSP.
+- `/bridge/*` sends only `Access-Control-Allow-Origin: *` and deliberately sets
+  **no** `X-Frame-Options` and **no** `frame-ancestors`, so read-only bridges
+  (`callerOrigins: ["*"]`) stay framable by external callers.
+- `vendor/agentic-web/runtime/` is a verbatim copy of upstream and is never edited.
+
+## Change Impact
+
+- **Hits:** `tests/origins.test.mjs` asserts the exact local/prod origins and the
+  `_headers` rules; any downstream build script consumes `resolveOrigins`.
+- **Does not hit:** `vendor/agentic-web/runtime/`, which is upstream and untouched.
+- **External consumers:** Cloudflare Pages reads the generated `_headers` at deploy time.
+
+## See
+
+- Source: `scripts/origins.mjs`
+- Test: `tests/origins.test.mjs`
