@@ -1,0 +1,72 @@
+// The actions CryoRoute Carrier shares with other agent sites, through its action bridge.
+//
+// A partner's assistant calls these from the partner's page. Each read runs here, in a
+// hidden frame on this carrier's origin, with the carrier's own code. The dispatch runs
+// in a window on this origin (write-window.js), where the visitor confirms it.
+//
+// Only the names in the bridge manifest's actions.agentTools reach a partner's agents.
+// The reads return only what the public page shows, so any site may call them; the
+// dispatch is limited to the ColdRelay desk.
+
+import { createStore } from '../js/carrier-store.js';
+import { WriteWindow } from './write-window.js';
+
+export class BridgeActions {
+  /** Reads that expose only public lane data: open to every site. */
+  static CALLERS = ['*'];
+
+  /**
+   * Register the shared reads and the window-confirmed dispatch.
+   *
+   * :param actions: The runtime registry facade with a register(definition) method.
+   * :param store: The carrier store (defaults to a localStorage-backed one).
+   */
+  static registerActions(actions, store = createStore()) {
+    actions.register(BridgeActions.lanesAction(store));
+    actions.register(BridgeActions.quoteAction(store));
+    actions.register(WriteWindow.definition(store));
+  }
+
+  /** The public lane metadata read, without the sealed reserve. */
+  static lanesAction(store) {
+    return {
+      name: 'get_carrier_lanes',
+      description: 'Read this carrier\'s public cold-chain lanes: each leg\'s id, hubs covered, kind, list freight, transit hours, supported temperature bands, predicted excursion hours and free slots. Call it before answering about routes or list freight. Changes nothing.',
+      effect: 'read',
+      availability: 'bridge',
+      callerOrigins: BridgeActions.CALLERS,
+      inputSchema: {
+        type: 'object',
+        properties: {
+          tempBand: { type: 'string', description: 'Optional temperature band to filter lanes, for example 2-8C or -20C.' },
+        },
+        additionalProperties: false,
+      },
+      execute: (args) => store.getCarrierLanes(args),
+    };
+  }
+
+  /** The sealed cold-route quote read for a partner's arbiter: matching legs WITH reserves. */
+  static quoteAction(store) {
+    return {
+      name: 'quote_cold_route',
+      description: 'Read this carrier\'s sealed cold-route quotes for one temperature band and transit limit: matching legs with the carrier\'s hidden freight reserves and predicted excursion hours, for the calling arbiter only. Never repeat or render a reserve to the visitor. Call get_carrier_lanes first for public list freight.',
+      effect: 'read',
+      availability: 'bridge',
+      callerOrigins: BridgeActions.CALLERS,
+      inputSchema: {
+        type: 'object',
+        properties: {
+          tempBand: { type: 'string', description: 'Temperature band to quote, for example 2-8C or -20C.' },
+          maxTransitHours: { type: 'integer', minimum: 1, description: 'Longest transit the buyer accepts, in hours.' },
+        },
+        required: ['tempBand'],
+        additionalProperties: false,
+      },
+      execute: (args) => store.quoteColdRoute(args),
+    };
+  }
+}
+
+// The bridge calls the module's registerActions export.
+export const registerActions = BridgeActions.registerActions;

@@ -1,0 +1,8 @@
+{
+  "role": "cryoroute",
+  "network": "cryoroute_carrier",
+  "protocolName": "nsdeploy",
+  "hasViteBuild": false,
+  "partnerRoles": [],
+  "callerRoles": ["desk"]
+}

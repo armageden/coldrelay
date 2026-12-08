@@ -1,0 +1,10 @@
+{
+  "name": "cryoroute-carrier",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "CryoRoute Carrier: a multi-hub cold-chain logistics agentic website with public lanes and window-confirmed dispatches.",
+  "scripts": {
+    "test": "node --test tests/*.test.mjs"
+  }
+}

@@ -1,5 +1,5 @@
 ---
-description: The two surplus-hub peer origins (nordic-biovault, meridian-pharmahub): their lots, shared bridge actions, and window-confirmed holds.
+description: The three supply-side origins (nordic-biovault, meridian-pharmahub, cryoroute-carrier): their lots and lanes, shared bridge actions, and window-confirmed writes.
 universe: live
 covers:
   - apps/nordic-biovault/public/site-actions.js
@@ -8,14 +8,20 @@ covers:
   - apps/meridian-pharmahub/public/site-actions.js
   - apps/meridian-pharmahub/public/js/hub-store.js
   - apps/meridian-pharmahub/public/bridge/bridge-actions.js
+  - apps/cryoroute-carrier/public/site-actions.js
+  - apps/cryoroute-carrier/public/js/carrier-store.js
+  - apps/cryoroute-carrier/public/bridge/bridge-actions.js
 symbols:
   - HubStore
+  - CarrierStore
+  - SiteActions
   - INITIAL_LOTS
   - createStore
   - getSealedOffers
   - placeLotHold
   - resetDemoState
   - BridgeActions
+  - WriteWindow
 last_verified: 2026-12-09
 ---
 
@@ -23,9 +29,18 @@ last_verified: 2026-12-09
 
 # Peer Hubs
 
-`nordic-biovault` and `meridian-pharmahub` are the two supply-side origins. Each
-is a standalone static agentic website that also shares a small, sealed action
-set with the ColdRelay desk over the Open Agentic Web action bridge.
+`nordic-biovault` and `meridian-pharmahub` are the two supply-side origins, and
+`cryoroute-carrier` is the logistics origin. Each is a standalone static agentic
+website that also shares a small, sealed action set with the ColdRelay desk over
+the Open Agentic Web action bridge.
+
+## Contents
+
+- [Lots](#lots)
+- [Shared actions](#shared-actions)
+- [Carrier](#carrier)
+- [Invariants & Behavior](#invariants-behavior)
+- [Change Impact](#change-impact)
 
 ## Lots
 
@@ -69,14 +84,44 @@ Registered by `BridgeActions.registerActions` in each hub's
 - **Reset.** `resetDemoState()` restores `INITIAL_LOTS`, clears holds, and resets
   the version; the page exposes it through the Reset Demo State button.
 
+## Carrier
+
+`cryoroute-carrier` runs the cold-chain route legs. `INITIAL_LEGS` holds six tuned
+legs — single and consolidated (`CR-MILKRUN-28`, `CR-MILKRUN-M20`) across the
+`nordic` and `meridian` hubs, in `2-8C` and `-20C` bands. `CR-EXPRESS-UNSAFE`
+deliberately predicts a `5.0h` excursion so the arbiter's fail-closed
+`EXCURSION_EXCEEDED` gate is provably exercised for strict SKUs.
+
+Registered by `BridgeActions.registerActions` in
+`apps/cryoroute-carrier/public/bridge/bridge-actions.js`:
+
+- `get_carrier_lanes({ tempBand? })` — read, bridge, `["*"]`. Returns public lane
+  metadata only, and never a `freightFloorUsd`.
+- `quote_cold_route({ tempBand, maxTransitHours })` — read, bridge, `["*"]`.
+  Returns `CarrierQuote[]` (matching legs, `transitHours <= maxTransitHours`) with
+  the sealed `freightFloorUsd` and `predictedExcursionHours`.
+- `book_cold_dispatch(...)` — irreversible, bridge, `confirmsInWindow: true`,
+  `callerOrigins: ["__ORIGIN_DESK__"]` (never `"*"`). Defined by
+  `apps/cryoroute-carrier/public/bridge/write-window.js`.
+
+`CarrierStore` (`apps/cryoroute-carrier/public/js/carrier-store.js`) mirrors the
+hub shape: one shared store across the page, `SiteActions` and the bridge; a
+Node-safe `createStore`; and a fail-closed `bookColdDispatch` that rejects a stale
+`expectedVersion`, an `agreedFreightUsd`/`expectedTotalUsd` gap above `$0.01`, an
+unknown `legId`, or a leg with no free slot — mutating nothing — before a valid
+confirmation decrements `slotsAvailable`, bumps `version`, and records a
+`dispatchCode`.
+
 ## Change Impact
 
-- **Hits:** `apps/<hub>/tests/peer.test.mjs` (both hubs) asserts the lot numbers,
-  catalog/sealed-offer shapes, hold semantics and bridge `callerOrigins`;
-  `scripts/build-all.mjs` renders `__ORIGIN_DESK__` in each built bridge.
+- **Hits:** `apps/<hub>/tests/peer.test.mjs` and
+  `apps/cryoroute-carrier/tests/carrier.test.mjs` assert the lot/leg numbers, the
+  catalog/sealed-offer/quote shapes, hold and dispatch semantics, and bridge
+  `callerOrigins`; `scripts/build-all.mjs` renders `__ORIGIN_DESK__` in each
+  built bridge.
 - **Does not hit:** `vendor/agentic-web/**`, copied verbatim; `packages/multi-arbiter/**`.
 - **External consumers:** the ColdRelay desk calls the bridge reads and the
-  window-confirmed hold.
+  window-confirmed hold and dispatch.
 
 ## See
 
@@ -86,3 +131,6 @@ Registered by `BridgeActions.registerActions` in each hub's
 - Meridian store: `apps/meridian-pharmahub/public/js/hub-store.js`
 - Meridian actions: `apps/meridian-pharmahub/public/site-actions.js`
 - Meridian bridge: `apps/meridian-pharmahub/public/bridge/bridge-actions.js`
+- Carrier store: `apps/cryoroute-carrier/public/js/carrier-store.js`
+- Carrier actions: `apps/cryoroute-carrier/public/site-actions.js`
+- Carrier bridge: `apps/cryoroute-carrier/public/bridge/bridge-actions.js`

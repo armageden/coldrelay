@@ -1,0 +1,77 @@
+{
+  "brand": "CryoRoute Carrier Assistant",
+  "networks": [
+    {
+      "name": "cryoroute_carrier",
+      "front_man": "cryoroute_carrier_guide",
+      "hocon": "./cryoroute_carrier.network.json",
+      "description": "Ask about CryoRoute Carrier's cold-chain route legs: hubs covered, list freight, transit time, supported temperature bands and thermal excursion ratings.",
+      "tags": [
+        "agentified-website"
+      ],
+      "sample_queries": [
+        "Which 2-8C lanes do you run, and how long do they take?",
+        "What is the thermal excursion rating on the Nordic 2-8C lane?",
+        "Can you quote a sealed -20C route for a partner?",
+        "Can you deliver directly to a patient's home today?"
+      ]
+    }
+  ],
+  "llm_router": {
+    "base_url": "https://api.otari.ai/api/v1",
+    "mock": false,
+    "byok_router": "https://api.otari.ai/api/v1"
+  },
+  "allowed_peers": [],
+  "peer_policy": {
+    "mode": "closed",
+    "deny_origins": [],
+    "note": "This cold-chain carrier serves read-only route quotes and window-confirmed dispatches."
+  },
+  "agent_mcp": {
+    "protocol": "nsdeploy-agent-mcp/v1",
+    "network": "cryoroute_carrier",
+    "front_man": "cryoroute_carrier_guide",
+    "available": false,
+    "reason": "This is a static bundle; a public MCP facade requires an application host."
+  },
+  "theme": {
+    "primary": "#1d4ed8"
+  },
+  "linking": {
+    "protocol": "nsdeploy-link/v1",
+    "exports": [
+      {
+        "network": "cryoroute_carrier",
+        "front_man": "cryoroute_carrier_guide",
+        "aliases": [
+          "cryoroute_carrier",
+          "cryoroute-carrier"
+        ],
+        "url": "cryoroute_carrier"
+      }
+    ],
+    "imports": [],
+    "link_updates": {
+      "mode": "browser-local"
+    }
+  },
+  "deployment": {
+    "mode": "static",
+    "self_contained_runtime": true,
+    "browser_mock": false,
+    "direct_byok": true,
+    "direct_mcp_requires_cors": true,
+    "public_mcp_facade": false
+  },
+  "actions": {
+    "version": 1,
+    "module": "./site-actions.js",
+    "bridge": "./bridge/action-bridge.html",
+    "agentTools": [
+      "get_carrier_lanes",
+      "quote_cold_route",
+      "book_cold_dispatch"
+    ]
+  }
+}

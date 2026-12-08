@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>CryoRoute Carrier — multi-hub cold-chain logistics</title>
+    <link rel="stylesheet" href="styles.css">
+    <script type="module" src="./app.js"></script>
+    <script type="module" src="./site.js"></script>
+  </head>
+  <body>
+    <header class="topbar">
+      <span class="brand">CryoRoute Carrier</span>
+      <span class="tag">Multi-hub cold-chain logistics · <span id="lanes-version">version 1</span></span>
+    </header>
+
+    <main>
+      <section aria-labelledby="lanes-heading">
+        <h1 id="lanes-heading">Live cold-chain lanes</h1>
+        <p>Public list freight, transit time, supported temperature bands and thermal excursion rating for every route leg. Sealed freight reserves stay with the arbiter and never appear here.</p>
+        <table>
+          <thead>
+            <tr>
+              <th scope="col">Leg</th>
+              <th scope="col">Hubs</th>
+              <th scope="col">Kind</th>
+              <th scope="col">List freight</th>
+              <th scope="col">Transit</th>
+              <th scope="col">Temp bands</th>
+              <th scope="col">Excursion</th>
+              <th scope="col">Slots</th>
+            </tr>
+          </thead>
+          <tbody id="lane-rows"></tbody>
+        </table>
+      </section>
+
+      <section aria-labelledby="dispatch-heading" class="panel">
+        <h2 id="dispatch-heading">Dispatches on this carrier</h2>
+        <ul id="dispatch-list"><li>No dispatches yet.</li></ul>
+        <button id="reset-demo" type="button">Reset Demo State</button>
+      </section>
+
+      <section id="assistant" class="assistant" aria-labelledby="assistant-heading">
+        <h2 id="assistant-heading">Ask CryoRoute Carrier</h2>
+        <p>I can show the carrier's cold-chain lanes, list freight, transit times, thermal excursion ratings and free slots, and how a partner books a dispatch.</p>
+        <p class="assistant-note">Your messages and this page's data go to the LLM provider you choose in the settings below. You confirm anything that cannot be undone before it happens.</p>
+        <p id="assistant-status" role="status">Connecting the assistant… If this message stays, the assistant could not load. You can still use the page directly.</p>
+        <div id="agent-app">
+          <div data-ns-slot="header"></div>
+          <div class="assistant-panels">
+            <div data-ns-slot="chat"></div>
+            <div data-ns-slot="agents"></div>
+          </div>
+          <div data-ns-slot="settings"></div>
+        </div>
+      </section>
+    </main>
+  </body>
+</html>

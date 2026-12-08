@@ -17,5 +17,5 @@ which invariants must hold.
 <!-- AUTO-INDEX:START -->
 | Page | Universe | Summary |
 |---|---|---|
-| [Peer Hubs](./peer-hubs.md) | `live` | The two surplus-hub peer origins (nordic-biovault, meridian-pharmahub): their lots, shared bridge actions, and window-confirmed holds. |
+| [Peer Hubs](./peer-hubs.md) | `live` | The three supply-side origins (nordic-biovault, meridian-pharmahub, cryoroute-carrier): their lots and lanes, shared bridge actions, and window-confirmed writes. |
 <!-- AUTO-INDEX:END -->
