@@ -36,8 +36,10 @@ Cloudflare Pages site and check it against the Open Agentic Web profile.
   (unless `--strict-apps`).
 - `scripts/verify-spec.mjs` runs `build_network.mjs --check`, fails on any
   `WARNING:`/`ERROR:` line, confirms `dist/runtime` is byte-identical to the
-  vendored runtime, and scans JSON/HOCON/JS artifacts for leftover `__ORIGIN_`,
-  `TODO`, or `<placeholder>` tokens.
+  vendored runtime, and scans JSON, HOCON and JS artifacts for leftover
+  `__ORIGIN_`/`TODO` tokens. The `<placeholder>` scan runs on `.json`/`.hocon`
+  only (HTML tags in JS are literals, not placeholders), and `dist/runtime` is
+  skipped because `verifyRuntimeIntegrity` already proves it byte-identical.
 - `scripts/dev-cluster.mjs` spawns one `vendor/agentic-web/scripts/serve_site.mjs`
   per role and forwards `SIGINT`/`SIGTERM` to all children.
 

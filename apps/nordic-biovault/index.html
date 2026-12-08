@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Nordic BioVault — surplus biologics hub</title>
+    <link rel="stylesheet" href="styles.css">
+    <script type="module" src="./app.js"></script>
+    <script type="module" src="./site.js"></script>
+  </head>
+  <body>
+    <header class="topbar">
+      <span class="brand">Nordic BioVault</span>
+      <span class="tag">Surplus biologics hub · <span id="inventory-version">version 1</span></span>
+    </header>
+
+    <main>
+      <section aria-labelledby="inventory-heading">
+        <h1 id="inventory-heading">Live lot inventory</h1>
+        <p>Public list prices and remaining shelf life for every lot this hub holds. Sealed reserves stay with the arbiter and never appear here.</p>
+        <table>
+          <thead>
+            <tr>
+              <th scope="col">Lot</th>
+              <th scope="col">SKU</th>
+              <th scope="col">Units</th>
+              <th scope="col">List / unit</th>
+              <th scope="col">Shelf life</th>
+              <th scope="col">Temp band</th>
+              <th scope="col">Pickup hub</th>
+            </tr>
+          </thead>
+          <tbody id="inventory-rows"></tbody>
+        </table>
+      </section>
+
+      <section aria-labelledby="holds-heading" class="panel">
+        <h2 id="holds-heading">Holds on this hub</h2>
+        <ul id="holds-list"><li>No holds yet.</li></ul>
+        <button id="reset-demo" type="button">Reset Demo State</button>
+      </section>
+
+      <section id="assistant" class="assistant" aria-labelledby="assistant-heading">
+        <h2 id="assistant-heading">Ask Nordic BioVault</h2>
+        <p>I can show which lots this hub holds, with list prices, shelf life and storage temperature, and how a partner holds stock.</p>
+        <p class="assistant-note">Your messages and this page's data go to the LLM provider you choose in the settings below. You confirm anything that cannot be undone before it happens.</p>
+        <p id="assistant-status" role="status">Connecting the assistant… If this message stays, the assistant could not load. You can still use the page directly.</p>
+        <div id="agent-app">
+          <div data-ns-slot="header"></div>
+          <div class="assistant-panels">
+            <div data-ns-slot="chat"></div>
+            <div data-ns-slot="agents"></div>
+          </div>
+          <div data-ns-slot="settings"></div>
+        </div>
+      </section>
+    </main>
+  </body>
+</html>

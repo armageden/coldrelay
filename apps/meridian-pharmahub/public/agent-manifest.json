@@ -1,0 +1,77 @@
+{
+  "brand": "Meridian PharmaHub Assistant",
+  "networks": [
+    {
+      "name": "meridian_pharmahub",
+      "front_man": "meridian_pharmahub_guide",
+      "hocon": "./meridian_pharmahub.network.json",
+      "description": "Ask about Meridian PharmaHub's surplus biologics lots: SKUs, units available, list prices, remaining shelf life and storage temperature.",
+      "tags": [
+        "agentified-website"
+      ],
+      "sample_queries": [
+        "Which insulin lots do you hold, and how much is left?",
+        "What is the remaining shelf life and temperature band for lot MP-INS-01?",
+        "Can you quote your sealed offer for INS-GLAR-100?",
+        "Can you reserve stock for a partner delivery today?"
+      ]
+    }
+  ],
+  "llm_router": {
+    "base_url": "https://api.otari.ai/api/v1",
+    "mock": false,
+    "byok_router": "https://api.otari.ai/api/v1"
+  },
+  "allowed_peers": [],
+  "peer_policy": {
+    "mode": "closed",
+    "deny_origins": [],
+    "note": "This surplus hub serves read-only lot quotes and window-confirmed holds."
+  },
+  "agent_mcp": {
+    "protocol": "nsdeploy-agent-mcp/v1",
+    "network": "meridian_pharmahub",
+    "front_man": "meridian_pharmahub_guide",
+    "available": false,
+    "reason": "This is a static bundle; a public MCP facade requires an application host."
+  },
+  "theme": {
+    "primary": "#0e7490"
+  },
+  "linking": {
+    "protocol": "nsdeploy-link/v1",
+    "exports": [
+      {
+        "network": "meridian_pharmahub",
+        "front_man": "meridian_pharmahub_guide",
+        "aliases": [
+          "meridian_pharmahub",
+          "meridian-pharmahub"
+        ],
+        "url": "meridian_pharmahub"
+      }
+    ],
+    "imports": [],
+    "link_updates": {
+      "mode": "browser-local"
+    }
+  },
+  "deployment": {
+    "mode": "static",
+    "self_contained_runtime": true,
+    "browser_mock": false,
+    "direct_byok": true,
+    "direct_mcp_requires_cors": true,
+    "public_mcp_facade": false
+  },
+  "actions": {
+    "version": 1,
+    "module": "./site-actions.js",
+    "bridge": "./bridge/action-bridge.html",
+    "agentTools": [
+      "get_hub_catalog",
+      "get_sealed_offers",
+      "place_lot_hold"
+    ]
+  }
+}

@@ -16,6 +16,7 @@ Nearest source of truth for agents working here. In a monorepo, nested
 | [00-how-to](./docs/00-how-to/00-overview.md) | Task recipes | Implementing a recurring pattern |
 | [01-architecture](./docs/01-architecture/00-overview.md) | Subsystems, invariants, topology | Touching origins, headers, or deploy topology |
 | [02-multi-arbiter](./docs/02-multi-arbiter/00-overview.md) | Coalition solver & receipts | Touching pricing, Pareto, Nash, or receipt logic |
+| [03-origins](./docs/03-origins/00-overview.md) | Peer hub origins & bridge actions | Touching the hub sites, their stores, or bridge holds |
 | [99-design-decisions](./docs/99-design-decisions/00-overview.md) | ADRs (why) | Changing architecture or dependencies |
 
 ## Working rules

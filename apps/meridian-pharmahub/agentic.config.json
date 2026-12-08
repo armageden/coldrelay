@@ -1,0 +1,8 @@
+{
+  "role": "meridian",
+  "network": "meridian_pharmahub",
+  "protocolName": "nsdeploy",
+  "hasViteBuild": false,
+  "partnerRoles": [],
+  "callerRoles": ["desk"]
+}

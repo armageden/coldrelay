@@ -1,0 +1,10 @@
+{
+  "name": "@open-agentic/meridian-pharmahub",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Meridian PharmaHub: a surplus-biologics hub agentic website with a read-only catalog and window-confirmed holds.",
+  "scripts": {
+    "test": "node --test tests/*.test.mjs"
+  }
+}

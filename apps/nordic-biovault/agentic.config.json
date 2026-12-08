@@ -1,0 +1,8 @@
+{
+  "role": "nordic",
+  "network": "nordic_biovault",
+  "protocolName": "nsdeploy",
+  "hasViteBuild": false,
+  "partnerRoles": [],
+  "callerRoles": ["desk"]
+}

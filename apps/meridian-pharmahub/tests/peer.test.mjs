@@ -1,0 +1,148 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+import { HUB_ID, PICKUP_HUB, INITIAL_LOTS, HubStore } from '../public/js/hub-store.js';
+import { BridgeActions } from '../public/bridge/bridge-actions.js';
+
+// The exact tuned inventory. Change a number here only with the arbiter fixtures: the
+// split-lot Pareto proof depends on these complementary sizes and expiries.
+const EXPECTED_LOTS = [
+  { lotId: 'MP-INS-01', sku: 'INS-GLAR-100', unitsAvailable: 220, listUnitPrice: 11.0, floorUnitPrice: 6.6, remainingShelfLifeDays: 72, tempBand: '2-8C', pickupHub: PICKUP_HUB },
+  { lotId: 'MP-INS-02', sku: 'INS-GLAR-100', unitsAvailable: 200, listUnitPrice: 27.5, floorUnitPrice: 19.0, remainingShelfLifeDays: 52, tempBand: '2-8C', pickupHub: PICKUP_HUB },
+  { lotId: 'MP-MCV-01', sku: 'MCV4-CONJ-10', unitsAvailable: 250, listUnitPrice: 13.5, floorUnitPrice: 8.8, remainingShelfLifeDays: 78, tempBand: '2-8C', pickupHub: PICKUP_HUB },
+  { lotId: 'MP-RAB-01', sku: 'RAB-IG-150', unitsAvailable: 150, listUnitPrice: 34.5, floorUnitPrice: 23.0, remainingShelfLifeDays: 65, tempBand: '2-8C', pickupHub: PICKUP_HUB },
+  { lotId: 'MP-MRNA-01', sku: 'MRNA-RESP-20', unitsAvailable: 120, listUnitPrice: 42.0, floorUnitPrice: 29.5, remainingShelfLifeDays: 92, tempBand: '-20C', pickupHub: PICKUP_HUB },
+];
+
+function registeredDefinitions(store) {
+  const defs = new Map();
+  BridgeActions.registerActions({ register: (definition) => defs.set(definition.name, definition) }, store);
+  return defs;
+}
+
+test('meridian catalog matches the tuned lot numbers exactly', () => {
+  assert.equal(INITIAL_LOTS.length, EXPECTED_LOTS.length);
+  const byId = new Map(INITIAL_LOTS.map((lot) => [lot.lotId, lot]));
+  for (const expected of EXPECTED_LOTS) {
+    const lot = byId.get(expected.lotId);
+    assert.ok(lot, `missing lot ${expected.lotId}`);
+    assert.deepEqual(
+      {
+        lotId: lot.lotId,
+        sku: lot.sku,
+        unitsAvailable: lot.unitsAvailable,
+        listUnitPrice: lot.listUnitPrice,
+        floorUnitPrice: lot.floorUnitPrice,
+        remainingShelfLifeDays: lot.remainingShelfLifeDays,
+        tempBand: lot.tempBand,
+        pickupHub: lot.pickupHub,
+      },
+      expected,
+    );
+  }
+});
+
+test('get_hub_catalog never exposes floorUnitPrice', () => {
+  const store = new HubStore();
+  assert.ok(!JSON.stringify(store.getCatalog({})).includes('floorUnitPrice'));
+
+  const read = registeredDefinitions(new HubStore()).get('get_hub_catalog');
+  assert.ok(read, 'get_hub_catalog is registered');
+  assert.equal(read.effect, 'read');
+  assert.ok(!JSON.stringify(read.execute({})).includes('floorUnitPrice'));
+});
+
+test('get_sealed_offers returns arbiter-compatible SupplierLots', () => {
+  const sealed = new HubStore().getSealedOffers({ sku: 'INS-GLAR-100', requiredUnits: 300 });
+  assert.equal(sealed.hubId, HUB_ID);
+  assert.equal(sealed.pickupHub, PICKUP_HUB);
+  assert.ok(sealed.offers.length >= 2);
+  const keys = ['lotId', 'sku', 'unitsAvailable', 'listUnitPrice', 'floorUnitPrice', 'remainingShelfLifeDays', 'tempBand', 'pickupHub'];
+  let capacity = 0;
+  for (const offer of sealed.offers) {
+    assert.equal(offer.sku, 'INS-GLAR-100');
+    assert.equal(offer.pickupHub, PICKUP_HUB);
+    assert.deepEqual(Object.keys(offer).sort(), [...keys].sort());
+    assert.equal(typeof offer.floorUnitPrice, 'number');
+    capacity += offer.unitsAvailable;
+  }
+  assert.ok(capacity >= 300, 'matching lots cover the requested units');
+});
+
+test('place_lot_hold fails closed and only mutates state on a valid hold', () => {
+  const store = new HubStore();
+  const before = store.getState();
+  const lot = before.lots.find((candidate) => candidate.lotId === 'MP-INS-01');
+  const args = {
+    lotId: 'MP-INS-01',
+    units: 100,
+    agreedUnitPrice: 8.0,
+    mandateHash: 'sha256:cafefeed',
+    expectedVersion: before.version,
+    expectedTotalUsd: 800.0,
+  };
+
+  const stale = store.placeLotHold({ ...args, expectedVersion: before.version + 5 });
+  assert.equal(stale.ok, false);
+  assert.ok(stale.reason);
+
+  const wrongTotal = store.placeLotHold({ ...args, expectedTotalUsd: 123.45 });
+  assert.equal(wrongTotal.ok, false);
+  assert.ok(wrongTotal.reason);
+
+  const tooMany = store.placeLotHold({ ...args, units: lot.unitsAvailable + 1 });
+  assert.equal(tooMany.ok, false);
+  assert.ok(tooMany.reason);
+
+  const afterRejections = store.getState();
+  assert.equal(afterRejections.version, before.version, 'rejections must not bump the version');
+  assert.equal(
+    afterRejections.lots.find((candidate) => candidate.lotId === 'MP-INS-01').unitsAvailable,
+    lot.unitsAvailable,
+    'rejections must not change inventory',
+  );
+  assert.equal(afterRejections.holds.length, 0, 'rejections must not record a hold');
+
+  const ok = store.placeLotHold(args);
+  assert.equal(ok.ok, true);
+  assert.equal(typeof ok.holdCode, 'string');
+  assert.ok(ok.holdCode.length > 0);
+  assert.equal(ok.mandateHash, 'sha256:cafefeed');
+  assert.equal(ok.newVersion, before.version + 1);
+
+  const committed = store.getState();
+  assert.equal(
+    committed.lots.find((candidate) => candidate.lotId === 'MP-INS-01').unitsAvailable,
+    lot.unitsAvailable - 100,
+  );
+  assert.equal(committed.version, before.version + 1);
+  assert.equal(committed.holds.length, 1);
+
+  store.resetDemoState();
+  const reset = store.getState();
+  assert.equal(reset.version, before.version);
+  assert.equal(
+    reset.lots.find((candidate) => candidate.lotId === 'MP-INS-01').unitsAvailable,
+    lot.unitsAvailable,
+  );
+  assert.equal(reset.holds.length, 0);
+});
+
+test('bridge reads are public but the hold write is desk-only', () => {
+  const defs = registeredDefinitions(new HubStore());
+  for (const name of ['get_hub_catalog', 'get_sealed_offers']) {
+    const definition = defs.get(name);
+    assert.ok(definition, name);
+    assert.equal(definition.availability, 'bridge');
+    assert.equal(definition.effect, 'read');
+    assert.deepEqual(definition.callerOrigins, ['*']);
+  }
+
+  const hold = defs.get('place_lot_hold');
+  assert.ok(hold, 'place_lot_hold is registered');
+  assert.equal(hold.effect, 'irreversible');
+  assert.equal(hold.availability, 'bridge');
+  assert.equal(hold.confirmsInWindow, true);
+  assert.deepEqual(hold.callerOrigins, ['__ORIGIN_DESK__']);
+  assert.ok(!hold.callerOrigins.includes('*'), 'the hold write must never be open to every site');
+});

@@ -1,0 +1,9 @@
+# Public discovery and data files this hub serves cross-origin.
+/*
+  Access-Control-Allow-Origin: *
+  Access-Control-Allow-Methods: GET, OPTIONS
+
+# The action bridge runs read-only reads for partner sites. It must stay frameable,
+# while the rest of the site is not.
+/bridge/*
+  Access-Control-Allow-Origin: *

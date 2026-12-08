@@ -16,6 +16,9 @@ import { pathToFileURL } from 'node:url';
 import { discoverApps } from './build-all.mjs';
 
 const LEAK_EXTENSIONS = new Set(['.json', '.jsonc', '.hocon', '.js', '.mjs', '.cjs']);
+// `<...>` placeholders are a leak only in data artifacts. In JS bundles a `<div>` is a
+// template literal, not an unfilled placeholder, so the generic tag scan must skip them.
+const PLACEHOLDER_EXTENSIONS = new Set(['.json', '.hocon']);
 const PLACEHOLDER_RE = /<[A-Za-z_][A-Za-z0-9_]*>/g;
 
 function listFiles(dir, prefix = '') {
@@ -51,13 +54,15 @@ export function verifyRuntimeIntegrity(vendorDir, targetDir) {
   return { ok: true };
 }
 
-/** Return leftover placeholder markers found in a JSON/HOCON/JS artifact. */
-export function findTokenLeaks(text) {
+/** Return leftover placeholder markers found in an artifact of the given extension. */
+export function findTokenLeaks(text, ext = '.json') {
   const leaks = [];
   if (text.includes('__ORIGIN_')) leaks.push('__ORIGIN_');
   if (text.includes('TODO')) leaks.push('TODO');
-  const placeholders = text.match(PLACEHOLDER_RE);
-  if (placeholders) leaks.push(...placeholders);
+  if (PLACEHOLDER_EXTENSIONS.has(ext)) {
+    const placeholders = text.match(PLACEHOLDER_RE);
+    if (placeholders) leaks.push(...placeholders);
+  }
   return leaks;
 }
 
@@ -67,11 +72,15 @@ function scanForLeaks(dist) {
     for (const name of readdirSync(dir).sort()) {
       const path = join(dir, name);
       if (statSync(path).isDirectory()) {
+        // dist/runtime/ is the vendored runtime: verifyRuntimeIntegrity already
+        // proves it byte-identical to vendor/, so scanning it only adds false positives.
+        if (name === 'runtime') continue;
         walk(path);
         continue;
       }
-      if (!LEAK_EXTENSIONS.has(name.slice(name.lastIndexOf('.')))) continue;
-      const leaks = findTokenLeaks(readFileSync(path, 'utf8'));
+      const ext = name.slice(name.lastIndexOf('.'));
+      if (!LEAK_EXTENSIONS.has(ext)) continue;
+      const leaks = findTokenLeaks(readFileSync(path, 'utf8'), ext);
       if (leaks.length > 0) problems.push(`${path}: ${[...new Set(leaks)].join(', ')}`);
     }
   };

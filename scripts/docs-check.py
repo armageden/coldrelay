@@ -61,6 +61,9 @@ ROUTER = "AGENTS.md"
 COVERAGE_GLOBS: list[str] = [
     "scripts/*.mjs",
     "packages/*/src/*.ts",
+    "apps/*/public/site-actions.js",
+    "apps/*/public/js/*.js",
+    "apps/*/public/bridge/bridge-actions.js",
 ]
 
 # Real but intentionally undocumented paths (vendored/generated code).

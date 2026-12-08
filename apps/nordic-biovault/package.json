@@ -1,0 +1,10 @@
+{
+  "name": "@open-agentic/nordic-biovault",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Nordic BioVault: a surplus-biologics hub agentic website with a read-only catalog and window-confirmed holds.",
+  "scripts": {
+    "test": "node --test tests/*.test.mjs"
+  }
+}

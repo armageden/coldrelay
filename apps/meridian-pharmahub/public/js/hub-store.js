@@ -1,0 +1,184 @@
+// Meridian PharmaHub surplus inventory: the hub's mutable lot state and hold rules.
+//
+// Pure ESM, no DOM: the page, the site's own actions, and the cross-origin action bridge
+// all import this one module so they share a single mutable store. State persists to
+// localStorage per origin, and falls back to an in-memory store where localStorage is
+// absent (for example, when the Node unit tests import it).
+//
+// floorUnitPrice is the hub's sealed reserve. It never leaves getSealedOffers(): the
+// public catalog omits it entirely.
+
+export const HUB_ID = 'meridian-pharmahub';
+export const PICKUP_HUB = 'meridian';
+export const HUB_NAME = 'Meridian PharmaHub';
+
+const STORAGE_KEY = 'coldrelay.meridian-pharmahub.v1';
+
+// The tuned starting inventory. The split-lot Pareto proof in the arbiter fixtures
+// depends on these exact units, prices, reserves and shelf lives.
+export const INITIAL_LOTS = [
+  { lotId: 'MP-INS-01', sku: 'INS-GLAR-100', unitsAvailable: 220, listUnitPrice: 11.0, floorUnitPrice: 6.6, remainingShelfLifeDays: 72, tempBand: '2-8C', pickupHub: PICKUP_HUB },
+  { lotId: 'MP-INS-02', sku: 'INS-GLAR-100', unitsAvailable: 200, listUnitPrice: 27.5, floorUnitPrice: 19.0, remainingShelfLifeDays: 52, tempBand: '2-8C', pickupHub: PICKUP_HUB },
+  { lotId: 'MP-MCV-01', sku: 'MCV4-CONJ-10', unitsAvailable: 250, listUnitPrice: 13.5, floorUnitPrice: 8.8, remainingShelfLifeDays: 78, tempBand: '2-8C', pickupHub: PICKUP_HUB },
+  { lotId: 'MP-RAB-01', sku: 'RAB-IG-150', unitsAvailable: 150, listUnitPrice: 34.5, floorUnitPrice: 23.0, remainingShelfLifeDays: 65, tempBand: '2-8C', pickupHub: PICKUP_HUB },
+  { lotId: 'MP-MRNA-01', sku: 'MRNA-RESP-20', unitsAvailable: 120, listUnitPrice: 42.0, floorUnitPrice: 29.5, remainingShelfLifeDays: 92, tempBand: '-20C', pickupHub: PICKUP_HUB },
+];
+
+const INITIAL_VERSION = 1;
+
+/** Round a USD amount to whole cents. */
+export function round2(value) {
+  return Math.round((Number(value) + Number.EPSILON) * 100) / 100;
+}
+
+/** A short, deterministic, non-cryptographic code from a seed string. */
+function shortCode(seed) {
+  let hash = 0x811c9dc5;
+  for (let index = 0; index < seed.length; index += 1) {
+    hash ^= seed.charCodeAt(index);
+    hash = Math.imul(hash, 0x01000193) >>> 0;
+  }
+  return hash.toString(16).padStart(8, '0').toUpperCase();
+}
+
+/**
+ * The hub's mutable lot state, shared by the page and its action bridge.
+ *
+ * Pass a storage object with getItem/setItem (like localStorage) to persist between
+ * reloads, or nothing to keep everything in memory.
+ */
+export class HubStore {
+  constructor(storage = null) {
+    this.storage = storage;
+    this.memory = null;
+  }
+
+  /** Load the current state, seeding it from the tuned inventory on first use. */
+  getState() {
+    const raw = this.storage ? this.storage.getItem(STORAGE_KEY) : this.memory;
+    if (raw) {
+      try {
+        const parsed = JSON.parse(raw);
+        if (parsed && Array.isArray(parsed.lots) && Array.isArray(parsed.holds)) {
+          return parsed;
+        }
+      } catch {
+        // A corrupt or foreign value is replaced by a fresh demo state below.
+      }
+    }
+    return this.resetDemoState();
+  }
+
+  /** Restore the tuned starting inventory, clear holds, and reset the version. */
+  resetDemoState() {
+    const state = {
+      version: INITIAL_VERSION,
+      lots: INITIAL_LOTS.map((lot) => ({ ...lot })),
+      holds: [],
+    };
+    this.save(state);
+    return state;
+  }
+
+  /** Persist a state object. */
+  save(state) {
+    const raw = JSON.stringify(state);
+    if (this.storage) {
+      this.storage.setItem(STORAGE_KEY, raw);
+    } else {
+      this.memory = raw;
+    }
+  }
+
+  /** Public lots for the catalog, filtered by SKU, WITHOUT the sealed reserve. */
+  getCatalog({ sku } = {}) {
+    const state = this.getState();
+    const lots = state.lots
+      .filter((lot) => (sku ? lot.sku === sku : true))
+      .map((lot) => ({
+        lotId: lot.lotId,
+        sku: lot.sku,
+        unitsAvailable: lot.unitsAvailable,
+        listUnitPrice: lot.listUnitPrice,
+        remainingShelfLifeDays: lot.remainingShelfLifeDays,
+        tempBand: lot.tempBand,
+        pickupHub: lot.pickupHub,
+      }));
+    return { hubId: HUB_ID, pickupHub: PICKUP_HUB, version: state.version, lots };
+  }
+
+  /** Sealed offers for the arbiter: matching lots, cheapest reserve first, WITH floors. */
+  getSealedOffers({ sku, requiredUnits } = {}) {
+    const state = this.getState();
+    const offers = state.lots
+      .filter((lot) => (sku ? lot.sku === sku : true))
+      .map((lot) => ({ ...lot }))
+      .sort((left, right) => left.floorUnitPrice - right.floorUnitPrice || left.lotId.localeCompare(right.lotId));
+    return {
+      hubId: HUB_ID,
+      pickupHub: PICKUP_HUB,
+      version: state.version,
+      requiredUnits: Number.isFinite(requiredUnits) ? requiredUnits : null,
+      offers,
+    };
+  }
+
+  /** Read-only check of a hold request, with the same rules as placeLotHold. */
+  checkLotHold({ lotId, units, agreedUnitPrice, expectedVersion, expectedTotalUsd } = {}) {
+    const state = this.getState();
+    if (expectedVersion !== state.version) {
+      return { ok: false, reason: `This hold used version ${expectedVersion}, but the hub is now at version ${state.version}. Ask for a fresh quote.` };
+    }
+    const lot = state.lots.find((candidate) => candidate.lotId === lotId);
+    if (!lot) {
+      return { ok: false, reason: `No lot ${lotId} on this hub.` };
+    }
+    if (!Number.isInteger(units) || units <= 0) {
+      return { ok: false, reason: 'Units must be a positive whole number.' };
+    }
+    if (units > lot.unitsAvailable) {
+      return { ok: false, reason: `Only ${lot.unitsAvailable} units of ${lotId} remain; ${units} were requested.` };
+    }
+    const totalUsd = round2(units * agreedUnitPrice);
+    if (typeof expectedTotalUsd !== 'number' || Math.abs(totalUsd - round2(expectedTotalUsd)) > 0.01) {
+      return { ok: false, reason: `The agreed total changed: this hold expected ${expectedTotalUsd}, the current price gives ${totalUsd}. Ask for a fresh quote.` };
+    }
+    return { ok: true, lotId, units, totalUsd };
+  }
+
+  /**
+   * Place a window-confirmed hold. Every check runs before any mutation, so a refusal
+   * leaves the store exactly as it was.
+   */
+  placeLotHold({ lotId, units, agreedUnitPrice, mandateHash, expectedVersion, expectedTotalUsd } = {}) {
+    const check = this.checkLotHold({ lotId, units, agreedUnitPrice, expectedVersion, expectedTotalUsd });
+    if (!check.ok) {
+      return { ok: false, reason: check.reason };
+    }
+    const state = this.getState();
+    const lot = state.lots.find((candidate) => candidate.lotId === lotId);
+    lot.unitsAvailable -= units;
+    state.version += 1;
+    const holdCode = `HOLD-MP-${shortCode(`${mandateHash}:${lotId}:${state.version}`)}`;
+    state.holds.push({
+      holdCode,
+      lotId,
+      units,
+      agreedUnitPrice,
+      totalUsd: check.totalUsd,
+      mandateHash,
+      version: state.version,
+    });
+    this.save(state);
+    return { ok: true, holdCode, mandateHash, newVersion: state.version };
+  }
+}
+
+/** Build a store backed by localStorage when available, else memory. */
+export function createStore() {
+  const storage = typeof globalThis !== 'undefined' && globalThis.localStorage
+    && typeof globalThis.localStorage.getItem === 'function'
+    ? globalThis.localStorage
+    : null;
+  return new HubStore(storage);
+}

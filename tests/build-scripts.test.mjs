@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { renderAppTokens, discoverApps } from '../scripts/build-all.mjs';
-import { verifyRuntimeIntegrity } from '../scripts/verify-spec.mjs';
+import { verifyRuntimeIntegrity, findTokenLeaks } from '../scripts/verify-spec.mjs';
 import { buildClusterSpecs } from '../scripts/dev-cluster.mjs';
 import { resolveOrigins } from '../scripts/origins.mjs';
 
@@ -83,6 +83,19 @@ test('verifyRuntimeIntegrity passes when byte-identical and fails on a 1-byte ch
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }
+});
+
+test('findTokenLeaks flags only real leaks, per artifact extension', () => {
+  // HTML tags inside a .js bundle are template literals, not unfilled placeholders.
+  assert.deepEqual(findTokenLeaks('const el = "<div class=\\"card\\">ok</div>";', '.js'), []);
+  assert.deepEqual(findTokenLeaks('const html = "<div>";', '.js'), []);
+  // A <placeholder> in a data artifact is a real leak.
+  assert.deepEqual(findTokenLeaks('{"url":"<partner_url>"}', '.json'), ['<partner_url>']);
+  assert.deepEqual(findTokenLeaks('url = <partner_url>', '.hocon'), ['<partner_url>']);
+  // __ORIGIN_ and TODO are flagged in every artifact kind, including .js.
+  const jsLeaks = findTokenLeaks('const x = "__ORIGIN_DESK__"; // TODO', '.js');
+  assert.ok(jsLeaks.includes('__ORIGIN_'));
+  assert.ok(jsLeaks.includes('TODO'));
 });
 
 test('buildClusterSpecs maps each role to exact serve_site.mjs args', () => {
