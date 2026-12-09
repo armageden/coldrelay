@@ -163,8 +163,9 @@ async function runFederation(page, decisionForOrigin) {
   await waitForSettled(page);
 }
 
-/** The Nash winner breakdown title, per-allocation lines, landed cost and delta. */
+/** The Nash winner breakdown badge, title, per-allocation lines, landed cost and delta. */
 async function readBreakdown(page) {
+  const badge = (await page.locator('#pareto .breakdown .badge').textContent()) ?? '';
   const title = (await page.locator('#pareto .breakdown-title').textContent()) ?? '';
   const lines = await page.locator('#pareto .breakdown-line').allTextContents();
   const allocations = [];
@@ -179,7 +180,7 @@ async function readBreakdown(page) {
     if (cost) landedCost = cost[1];
   }
   const delta = (await page.locator('#pareto .delta-line').textContent()) ?? '';
-  return { title, allocations, landedCost, delta };
+  return { badge, title, allocations, landedCost, delta };
 }
 
 /** Wait for the Nordic ledger row's status to match, polling plain DOM in the page. */
@@ -302,7 +303,8 @@ describe('ColdRelay 4-origin E2E (local cluster)', () => {
         'the chart plots the dominated solo deals beside the winner',
       );
       const breakdown = await readBreakdown(page);
-      assert.match(breakdown.title, /Nash winner: nordic \+ meridian via CR-MILKRUN-28/);
+      assert.match(breakdown.badge, /Nash recommendation/, 'the winner stays clearly badged');
+      assert.match(breakdown.title, /^nordic \+ meridian via CR-MILKRUN-28$/);
       assert.ok(
         breakdown.allocations.some((a) => a.lotId === 'NB-INS-01' && a.hubId === 'nordic'),
         'the split keeps the fresh nordic lot',
@@ -314,6 +316,17 @@ describe('ColdRelay 4-origin E2E (local cluster)', () => {
       assert.ok(breakdown.allocations.length >= 2, 'both split lots are listed');
       assert.match(breakdown.delta, /vs best solo \(nordic\)/, 'the winner dominates the solo deal');
       assert.ok(breakdown.landedCost, 'the chart states the landed cost');
+
+      // Interactive inspection: a clicked dot takes over the breakdown, the Nash
+      // recommendation stays badged, and clicking the Nash dot restores it.
+      await page.locator('#pareto svg circle.dot.dominated').first().dispatchEvent('click');
+      const inspecting = await readBreakdown(page);
+      assert.match(inspecting.badge, /Selected coalition/, 'the clicked dot is badged as selected');
+      assert.match(inspecting.title, /nordic|meridian/, 'the selected coalition is named');
+      assert.match((await page.locator('#pareto .breakdown-nash').textContent()) ?? '', /Nash recommendation/);
+      await page.locator('#pareto svg circle.dot.winner').dispatchEvent('click');
+      const backToNash = await readBreakdown(page);
+      assert.match(backToNash.badge, /Nash recommendation/, 'the Nash dot restores the recommendation');
 
       // Irreversible confirmation dialog with the exact lots and total.
       await page.click('#commit-hold');
@@ -362,6 +375,41 @@ describe('ColdRelay 4-origin E2E (local cluster)', () => {
       await popup.click('button:has-text("Place this hold")');
       await waitForNordicStatus(page, /^✓ HOLD-NB-/);
       await popup.close().catch(() => {});
+    } finally {
+      assert.deepEqual(signals.pageErrors, [], 'no page errors');
+      assert.deepEqual(signals.corsCspErrors, [], 'no CORS/CSP console errors');
+      await context.close();
+    }
+  });
+
+  test('a $100 budget fails closed on BUDGET_INSUFFICIENT without leaking the cohort note', async () => {
+    const { context, page, signals } = await openDesk();
+    try {
+      await page.click('#reset');
+      await page.fill('#vault label:has-text("Patient cohort note") input', 'Clinic-Alpha-VIP');
+      await page.fill('#vault label:has-text("Budget USD") input', '100');
+      await answerConsentCards(page, () => 'allow');
+      await waitForSettled(page);
+
+      // The chart shows the fail-closed banner with the exact rejection reason.
+      assert.ok(
+        (await page.locator('#pareto [role="alert"]').count()) === 1,
+        'the Pareto panel shows a fail-closed alert banner',
+      );
+      const pareto = (await page.locator('#pareto').textContent()) ?? '';
+      assert.match(pareto, /BUDGET_INSUFFICIENT/, 'the banner names the rejection reason');
+      assert.match(pareto, /No coalition cleared the gates/, 'the banner says why nothing was quoted');
+
+      // Nothing may be committed from an infeasible solve.
+      assert.ok(await page.locator('#commit-hold').isDisabled(), 'commit is disabled when infeasible');
+
+      // The cohort note is sly_data: shown in the local Privacy Lock, never on the wire.
+      assert.match((await page.locator('#vault').textContent()) ?? '', /Clinic-Alpha-VIP/,
+        'the Privacy Lock lists the note as kept local');
+      for (const entry of signals.peerRequests) {
+        assert.ok(!entry.url.includes('Clinic-Alpha-VIP'), `note leaked in URL ${entry.url}`);
+        assert.ok(!entry.postData.includes('Clinic-Alpha-VIP'), `note leaked in payload ${entry.url}`);
+      }
     } finally {
       assert.deepEqual(signals.pageErrors, [], 'no page errors');
       assert.deepEqual(signals.corsCspErrors, [], 'no CORS/CSP console errors');

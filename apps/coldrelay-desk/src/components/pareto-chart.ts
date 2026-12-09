@@ -2,7 +2,8 @@
 //
 // Two objectives are plotted: total landed cost (x, lower is better) and delivered
 // effective shelf-life in days (y, higher is better). Dots are clickable; dominated dots
-// are muted, the frontier is teal, the Nash winner is amber. No innerHTML anywhere.
+// are muted, the frontier is teal, the Nash winner is amber. An infeasible solve shows
+// a fail-closed banner instead of a plot. No innerHTML anywhere.
 
 import type { Candidate, DeskLike, SolverResult } from '../lib/types';
 
@@ -29,16 +30,61 @@ function bestSolo(result: SolverResult): Candidate | null {
   return solos.reduce<Candidate | null>((best, c) => (best === null || c.totalCostUsd < best.totalCostUsd ? c : best), null);
 }
 
-/** Render the plot into `root`; `onSelect` receives the clicked coalition id. */
-export function renderParetoChart(root: HTMLElement, desk: DeskLike, onSelect?: (id: string) => void): void {
+/** The selected coalition, when it is one the solver actually returned. */
+function selectedOf(result: SolverResult, selectedId?: string | null): Candidate | null {
+  if (!selectedId) return null;
+  return result.candidates.find((c) => c.coalitionId === selectedId) ?? null;
+}
+
+/**
+ * The fail-closed banner: the solve ran and no coalition cleared the hard gates.
+ * It names every rejection reason so the visitor sees why nothing was quoted.
+ */
+function failClosedBanner(result: SolverResult): HTMLElement {
+  const banner = document.createElement('div');
+  banner.className = 'infeasible';
+  banner.setAttribute('role', 'alert');
+  const title = document.createElement('strong');
+  title.textContent = 'No coalition cleared the gates — nothing was quoted.';
+  const reasons = document.createElement('p');
+  reasons.className = 'infeasible-reasons';
+  reasons.textContent = result.rejections.length > 0 ? result.rejections.join(', ') : 'No feasible coalition.';
+  const why = document.createElement('p');
+  why.textContent = 'Every hub quote and carrier lane was checked against the mandate gates '
+    + '(thermal band, excursion limit, delivered shelf-life, budget). Ease the failing gate '
+    + 'above, then run the arbiter again.';
+  banner.append(title, reasons, why);
+  return banner;
+}
+
+/**
+ * Render the plot into `root`; `onSelect` receives the clicked coalition id, and
+ * `selectedId` (default: the Nash winner) drives whose split breakdown is shown.
+ */
+export function renderParetoChart(
+  root: HTMLElement,
+  desk: DeskLike,
+  onSelect?: (id: string) => void,
+  selectedId?: string | null,
+): void {
   const result = desk.getLastResult();
   root.replaceChildren();
   const heading = document.createElement('h2');
   heading.textContent = 'Pareto Frontier';
   root.append(heading);
 
-  if (!result || result.candidates.length === 0) {
+  if (!result) {
     root.append(text('Run the coalition arbiter to plot the frontier.', 'muted'));
+    return;
+  }
+
+  if (!result.feasible) {
+    root.append(failClosedBanner(result));
+    return;
+  }
+
+  if (result.candidates.length === 0) {
+    root.append(text('The last solve was feasible but returned no coalitions.', 'muted'));
     return;
   }
 
@@ -84,17 +130,34 @@ export function renderParetoChart(root: HTMLElement, desk: DeskLike, onSelect?: 
   });
   root.append(svg);
 
-  // Split-lot breakdown and the "Why Coalition Wins" delta.
+  // Split-lot breakdown for the selected coalition (the Nash winner by default),
+  // with the Nash recommendation kept clearly badged when another dot is selected.
   const winner = result.nashWinner;
-  if (winner) {
+  const shown = selectedOf(result, selectedId) ?? winner;
+  if (shown) {
+    const isNash = winner !== null && shown.coalitionId === winner.coalitionId;
     const panel = document.createElement('div');
     panel.className = 'breakdown';
-    panel.append(text(`Nash winner: ${winner.hubs.join(' + ')} via ${winner.legId}`, 'breakdown-title'));
-    for (const allocation of winner.allocations) {
+    const badge = document.createElement('span');
+    badge.className = isNash ? 'badge verified' : 'badge selected';
+    badge.textContent = isNash ? 'Nash recommendation' : 'Selected coalition';
+    panel.append(badge);
+    panel.append(text(`${shown.hubs.join(' + ')} via ${shown.legId}`, 'breakdown-title'));
+    for (const allocation of shown.allocations) {
       panel.append(text(`${allocation.units} × ${allocation.lotId} (${allocation.hubId}) @ $${allocation.agreedUnitPrice.toFixed(2)}`, 'breakdown-line'));
     }
-    panel.append(text(`Landed cost $${winner.totalCostUsd.toFixed(2)} · shelf-life ${winner.effectiveShelfLifeDays} d · transit ${winner.transitHours} h · thermal margin ${winner.thermalSafetyMarginHours} h`, 'breakdown-line'));
+    panel.append(text(`Landed cost $${shown.totalCostUsd.toFixed(2)} · shelf-life ${shown.effectiveShelfLifeDays} d · transit ${shown.transitHours} h · thermal margin ${shown.thermalSafetyMarginHours} h`, 'breakdown-line'));
+    if (!isNash && winner) {
+      panel.append(text(
+        `Nash recommendation: ${winner.hubs.join(' + ')} via ${winner.legId} — $${winner.totalCostUsd.toFixed(2)} · ${winner.effectiveShelfLifeDays} d.`,
+        'breakdown-nash',
+      ));
+    }
+    root.append(panel);
+  }
 
+  // The "Why Coalition Wins" delta always argues for the Nash recommendation.
+  if (winner) {
     const solo = bestSolo(result);
     if (solo) {
       const delta = document.createElement('div');
@@ -105,8 +168,7 @@ export function renderParetoChart(root: HTMLElement, desk: DeskLike, onSelect?: 
         text('Why the coalition wins', 'delta-title'),
         text(`vs best solo (${solo.hubs.join('+')}): ${costDelta >= 0 ? '−' : '+'}$${Math.abs(costDelta).toFixed(2)} landed cost, ${shelfDelta >= 0 ? '+' : ''}${shelfDelta} d shelf-life.`, 'delta-line'),
       );
-      panel.append(delta);
+      root.append(delta);
     }
-    root.append(panel);
   }
 }

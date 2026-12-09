@@ -34,6 +34,7 @@ sealed hold. It is the only origin with `hasViteBuild: true`.
 
 - [One shared store](#one-shared-store)
 - [Zero-Key federation](#zero-key-federation)
+- [Interaction](#interaction)
 - [Invariants & Behavior](#invariants-behavior)
 - [Tests](#tests)
 - [Change Impact](#change-impact)
@@ -72,6 +73,32 @@ peer's own `write-window` popup inside a click handler and captures its
 hold / dispatch code. Both functions take an injectable-transport `deps`
 argument so the whole flow runs in unit tests.
 
+## Interaction
+
+- The Pareto plot (`apps/coldrelay-desk/src/components/pareto-chart.ts`) draws one dot per coalition:
+  dominated dots muted, frontier dots teal, the Nash winner amber. Clicking any
+  dot selects it for inspection (`onSelect` → `selectedId`, 4th argument): the
+  breakdown then shows the selected coalition's split with a `Selected
+  coalition` badge, keeps the Nash recommendation badged and priced, and the
+  commit button seals the selected Pareto-frontier coalition instead of the
+  Nash winner. Clicking the same dot again returns to the Nash recommendation.
+- An infeasible solve replaces the plot with a fail-closed alert banner
+  (`role="alert"`) that names every rejection reason (for example
+  `BUDGET_INSUFFICIENT`) and why no coalition cleared; nothing can be committed
+  from it. A missing solve still shows the muted
+  `Run the coalition arbiter to plot the frontier.` line.
+- The Mandate Vault (`apps/coldrelay-desk/src/components/mandate-vault.ts`) takes an `onChange`
+  callback that the workbench re-renders on, so the Privacy Lock readout and
+  the commit button stay live after an edit. It also carries the
+  `Patient cohort note (sly_data only)` text input: the note lives only in the
+  vault, is listed under `Kept local (sly_data)`, and never enters a peer
+  request. Controls update the desk on `input` but announce on `change`, so
+  dragging a slider or typing the note never destroys the control mid-edit.
+- Every vault edit bumps the desk version, so a quoted coalition goes stale:
+  `apps/coldrelay-desk/src/main.ts` tracks the version the arbiter solved at and
+  disables the commit button until the arbiter runs again, on top of
+  `checkCommit` itself.
+
 ## Invariants & Behavior
 
 - **Privacy Lock.** `get_desk_state` and `buildSanitizedPeerRequest` never emit
@@ -104,8 +131,11 @@ argument so the whole flow runs in unit tests.
 lock, the zero-JSON solve, the per-allocation write schema, the carrier-version
 fallback, the commit guard, the review dialog, and the HOCON rules.
 `tests/e2e/cross-origin.test.mjs` (run via `npm run test:e2e`) drives a real
-headless Chromium against the four live local origins and is listed in
-`COVERAGE_GLOBS` in `scripts/docs-check.py`, so the docs gate tracks it too.
+headless Chromium against the four live local origins — consent decline, the
+full split-lot coalition, the `$100`-budget fail-closed banner with the cohort
+note kept off the wire, and stale-version refusal at desk and hub — and is
+listed in `COVERAGE_GLOBS` in `scripts/docs-check.py`, so the docs gate tracks
+it too.
 
 ## Change Impact
 

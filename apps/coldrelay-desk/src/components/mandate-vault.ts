@@ -49,13 +49,42 @@ function number(value: number, min: number, step: number, onChange: (value: numb
   return node;
 }
 
-/** Render the vault into `root` and wire it to the shared desk. */
+function text(value: string, placeholder: string, onChange: (value: string) => void): HTMLInputElement {
+  const node = document.createElement('input');
+  node.type = 'text';
+  node.value = value;
+  node.placeholder = placeholder;
+  node.addEventListener('input', () => onChange(node.value));
+  return node;
+}
+
+/** The raw vault snapshot, for the `sly_data` fields the solver mandate omits. */
+function vaultSnapshot(desk: DeskLike): Record<string, unknown> {
+  const store = (desk as unknown as { mandateStore?: { snapshot(): Record<string, unknown> } }).mandateStore;
+  return typeof store?.snapshot === 'function' ? store.snapshot() : {};
+}
+
+/**
+ * Render the vault into `root` and wire it to the shared desk.
+ *
+ * `onChange` runs after an edit lands, so the page can re-render the Privacy Lock
+ * readout and the commit button (a new edit bumps the version, which disables a
+ * stale commit). It fires on `change` (blur, Enter, release) rather than `input`,
+ * so dragging a slider or typing the cohort note never destroys the control.
+ */
 export function renderMandateVault(
   root: HTMLElement,
   desk: DeskLike,
   buildSanitizedPeerRequest: BuildSanitizedPeerRequest,
+  onChange?: () => void,
 ): void {
   const mandate = desk.mandate();
+  const vault = vaultSnapshot(desk);
+  const cohortNote = typeof vault.patientCohortNote === 'string' ? vault.patientCohortNote : '';
+  const commit = (partial: Record<string, unknown>) => {
+    desk.setMandate(partial);
+    onChange?.();
+  };
   root.replaceChildren();
 
   const heading = document.createElement('h2');
@@ -65,12 +94,16 @@ export function renderMandateVault(
   const grid = document.createElement('div');
   grid.className = 'vault-grid';
   grid.append(
-    field('SKU', select(SKUS, mandate.sku, (v) => desk.setMandate({ sku: v }))),
-    field('Units', number(mandate.requiredUnits, 1, 10, (v) => desk.setMandate({ requiredUnits: v }))),
-    field('Temp band', select(BANDS, mandate.requiredTempBand, (v) => desk.setMandate({ requiredTempBand: v }))),
-    field('Budget USD', number(mandate.maxBudgetUsd, 1, 100, (v) => desk.setMandate({ maxBudgetUsd: v }))),
-    field('Min shelf-life (d)', number(mandate.minRemainingShelfLifeDays, 0, 1, (v) => desk.setMandate({ minRemainingShelfLifeDays: v }))),
-    field('Max transit (h)', number(mandate.maxTransitHours, 1, 1, (v) => desk.setMandate({ maxTransitHours: v }))),
+    field('SKU', select(SKUS, mandate.sku, (v) => commit({ sku: v }))),
+    field('Units', number(mandate.requiredUnits, 1, 10, (v) => commit({ requiredUnits: v }))),
+    field('Temp band', select(BANDS, mandate.requiredTempBand, (v) => commit({ requiredTempBand: v }))),
+    field('Budget USD', number(mandate.maxBudgetUsd, 1, 100, (v) => commit({ maxBudgetUsd: v }))),
+    field('Min shelf-life (d)', number(mandate.minRemainingShelfLifeDays, 0, 1, (v) => commit({ minRemainingShelfLifeDays: v }))),
+    field('Max transit (h)', number(mandate.maxTransitHours, 1, 1, (v) => commit({ maxTransitHours: v }))),
+    field(
+      'Patient cohort note (sly_data only)',
+      text(cohortNote, 'Free-text clinic context — never sent to a peer', (v) => desk.setMandate({ patientCohortNote: v })),
+    ),
   );
   root.append(grid);
 
@@ -88,6 +121,7 @@ export function renderMandateVault(
     input.step = '0.05';
     input.value = String(mandate[key]);
     input.addEventListener('input', () => desk.setMandate({ [key]: Number(input.value) } as Record<string, unknown>));
+    input.addEventListener('change', () => onChange?.());
     row.append(span, input);
     weights.append(row);
   }
@@ -107,6 +141,7 @@ export function renderMandateVault(
     `Budget: $${mandate.maxBudgetUsd}`,
     `Min shelf-life: ${mandate.minRemainingShelfLifeDays} d`,
     `Weights: ${mandate.wCost}/${mandate.wFreshness}/${mandate.wSpeed}/${mandate.wThermal}`,
+    `Cohort note: ${cohortNote || '—'}`,
   ]) {
     const li = document.createElement('li');
     li.textContent = line;

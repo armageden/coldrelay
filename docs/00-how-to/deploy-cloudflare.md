@@ -3,7 +3,7 @@ description: How to build, deploy, and verify the four ColdRelay origins on Clou
 universe: live
 covers:
   - tests/e2e/cross-origin.test.mjs
-last_verified: 2026-12-09
+last_verified: 2026-12-10
 ---
 
 **Back:** [00-overview](./00-overview.md)
@@ -13,6 +13,14 @@ last_verified: 2026-12-09
 Each of the four origins is its own Cloudflare Pages project, built from its own
 `apps/<dir>/dist`. The deploy build targets production explicitly, because
 `scripts/build-all.mjs` defaults to `local`.
+
+## Contents
+
+- [Build for production](#build-for-production)
+- [Deploy each project](#deploy-each-project)
+- [When a slug differs](#when-a-slug-differs)
+- [Verify after deploy](#verify-after-deploy)
+- [Local rehearsal before the deploy](#local-rehearsal-before-the-deploy)
 
 ## Build for production
 
@@ -78,10 +86,13 @@ the live public origins. It is the post-deploy smoke test for Task 7.
 
 `npm run test:e2e` runs `tests/e2e/cross-origin.test.mjs` (real headless
 Chromium) against the four local origins: it spawns `scripts/dev-cluster.mjs`
-when nothing answers yet, proves a declined consent card sends zero requests to
-that peer, then runs the full split-lot coalition, the irreversible commit
-dialog, and the per-peer write windows. Run `npm run build:all` first so the
-local bundles carry the local origins.
+when nothing answers yet, then runs four suites — a declined consent card sends
+zero requests to that peer; the full split-lot coalition through the Pareto
+breakdown, the irreversible commit dialog, and the per-peer write windows; a
+`$100` budget fails closed with a `BUDGET_INSUFFICIENT` banner while the
+`patientCohortNote` (`Clinic-Alpha-VIP`) never reaches a peer request; and a
+stale version is refused at both the desk and the Nordic hub. Run
+`npm run build:all` first so the local bundles carry the local origins.
 
 ## Change Impact
 

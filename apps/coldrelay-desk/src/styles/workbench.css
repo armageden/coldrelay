@@ -296,6 +296,44 @@ button.ghost {
   color: #166534;
 }
 
+.badge.selected {
+  background: #dbeafe;
+  color: #1e40af;
+}
+
+/* The fail-closed banner: the solve ran and no coalition cleared the gates. */
+.infeasible {
+  margin-top: 0.75rem;
+  border: 1px solid #b45309;
+  border-left-width: 4px;
+  border-radius: 8px;
+  background: #fffbeb;
+  padding: 0.6rem 0.75rem;
+  font-size: 0.85rem;
+}
+
+.infeasible strong {
+  display: block;
+  margin-bottom: 0.25rem;
+}
+
+.infeasible-reasons {
+  margin: 0.25rem 0;
+  font-family: ui-monospace, monospace;
+  font-size: 0.8rem;
+  color: #92400e;
+}
+
+.infeasible p:last-child {
+  margin: 0.25rem 0 0;
+  color: var(--muted);
+}
+
+.breakdown-nash {
+  color: var(--muted);
+  font-style: italic;
+}
+
 .ledger-line {
   margin: 0.15rem 0;
   font-size: 0.82rem;
