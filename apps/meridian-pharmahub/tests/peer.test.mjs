@@ -128,15 +128,19 @@ test('place_lot_hold fails closed and only mutates state on a valid hold', () =>
   assert.equal(reset.holds.length, 0);
 });
 
-test('bridge reads are public but the hold write is desk-only', () => {
+test('bridge catalog read is public but sealed reserves and the hold write are desk-only', () => {
   const defs = registeredDefinitions(new HubStore());
-  for (const name of ['get_hub_catalog', 'get_sealed_offers']) {
-    const definition = defs.get(name);
-    assert.ok(definition, name);
-    assert.equal(definition.availability, 'bridge');
-    assert.equal(definition.effect, 'read');
-    assert.deepEqual(definition.callerOrigins, ['*']);
-  }
+  const catalog = defs.get('get_hub_catalog');
+  assert.ok(catalog, 'get_hub_catalog is registered');
+  assert.equal(catalog.availability, 'bridge');
+  assert.equal(catalog.effect, 'read');
+  assert.deepEqual(catalog.callerOrigins, ['*']);
+
+  const sealed = defs.get('get_sealed_offers');
+  assert.ok(sealed, 'get_sealed_offers is registered');
+  assert.equal(sealed.effect, 'read');
+  assert.deepEqual(sealed.callerOrigins, ['__ORIGIN_DESK__'], 'hidden reserves must reach only the desk');
+  assert.ok(!sealed.callerOrigins.includes('*'), 'sealed reserves must never be open to every site');
 
   const hold = defs.get('place_lot_hold');
   assert.ok(hold, 'place_lot_hold is registered');

@@ -5,8 +5,9 @@
 // on this origin (write-window.js), where the visitor confirms it.
 //
 // Only the names in the bridge manifest's actions.agentTools reach a partner's agents.
-// The reads return only what the public page shows, so any site may call them; the hold
-// is limited to the ColdRelay desk.
+// The catalog read returns only what the public page shows, so any site may call it. The
+// sealed-offer read carries the hidden reserves, and the hold is limited to the ColdRelay
+// desk.
 
 import { createStore } from '../js/hub-store.js';
 import { WriteWindow } from './write-window.js';
@@ -14,6 +15,9 @@ import { WriteWindow } from './write-window.js';
 export class BridgeActions {
   /** Reads that expose only public catalog data: open to every site. */
   static CALLERS = ['*'];
+
+  /** Reads that carry hidden reserves: the ColdRelay desk only, never "*". */
+  static SEALED_CALLERS = ['__ORIGIN_DESK__'];
 
   /**
    * Register the shared reads and the window-confirmed hold.
@@ -53,7 +57,7 @@ export class BridgeActions {
       description: 'Read this hub\'s sealed offers for one SKU: matching lots with the hub\'s hidden reserves, for the calling arbiter only. Never repeat or render the reserves to the visitor. Call get_hub_catalog first for public list prices.',
       effect: 'read',
       availability: 'bridge',
-      callerOrigins: BridgeActions.CALLERS,
+      callerOrigins: BridgeActions.SEALED_CALLERS,
       inputSchema: {
         type: 'object',
         properties: {

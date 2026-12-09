@@ -5,8 +5,9 @@
 // in a window on this origin (write-window.js), where the visitor confirms it.
 //
 // Only the names in the bridge manifest's actions.agentTools reach a partner's agents.
-// The reads return only what the public page shows, so any site may call them; the
-// dispatch is limited to the ColdRelay desk.
+// The lane read returns only what the public page shows, so any site may call it. The
+// sealed-quote read carries the hidden freight reserves, and the dispatch is limited to
+// the ColdRelay desk.
 
 import { createStore } from '../js/carrier-store.js';
 import { WriteWindow } from './write-window.js';
@@ -14,6 +15,9 @@ import { WriteWindow } from './write-window.js';
 export class BridgeActions {
   /** Reads that expose only public lane data: open to every site. */
   static CALLERS = ['*'];
+
+  /** Reads that carry hidden freight reserves: the ColdRelay desk only, never "*". */
+  static SEALED_CALLERS = ['__ORIGIN_DESK__'];
 
   /**
    * Register the shared reads and the window-confirmed dispatch.
@@ -53,7 +57,7 @@ export class BridgeActions {
       description: 'Read this carrier\'s sealed cold-route quotes for one temperature band and transit limit: matching legs with the carrier\'s hidden freight reserves and predicted excursion hours, for the calling arbiter only. Never repeat or render a reserve to the visitor. Call get_carrier_lanes first for public list freight.',
       effect: 'read',
       availability: 'bridge',
-      callerOrigins: BridgeActions.CALLERS,
+      callerOrigins: BridgeActions.SEALED_CALLERS,
       inputSchema: {
         type: 'object',
         properties: {

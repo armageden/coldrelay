@@ -58,8 +58,9 @@ Registered by `BridgeActions.registerActions` in each hub's
 
 - `get_hub_catalog({ sku? })` — `effect: "read"`, `availability: "bridge"`,
   `callerOrigins: ["*"]`. Returns public lots only, and never a `floorUnitPrice`.
-- `get_sealed_offers({ sku, requiredUnits? })` — read, bridge, `["*"]`. Returns
-  `{ hubId, pickupHub, offers }` where each offer is a `SupplierLot` carrying the
+- `get_sealed_offers({ sku, requiredUnits? })` — read, bridge,
+  `callerOrigins: ["__ORIGIN_DESK__"]` (never `"*"`, via `BridgeActions.SEALED_CALLERS`).
+  Returns `{ hubId, pickupHub, offers }` where each offer is a `SupplierLot` carrying the
   sealed `floorUnitPrice`.
 - `place_lot_hold(...)` — `effect: "irreversible"`, bridge, `confirmsInWindow: true`,
   `callerOrigins: ["__ORIGIN_DESK__"]` (never `"*"`). Defined by
@@ -76,7 +77,8 @@ Registered by `BridgeActions.registerActions` in each hub's
 - **Node-safe storage.** `createStore` uses `localStorage` when present and falls
   back to an in-memory store otherwise, so the peer unit tests run under Node.
 - **Sealed reserves.** `get_hub_catalog` strips `floorUnitPrice`; only
-  `getSealedOffers` exposes it, for the calling arbiter.
+  `getSealedOffers` exposes it, and the bridge gates that read to the desk origin
+  (`BridgeActions.SEALED_CALLERS`), so no other site can call it.
 - **Fail-closed holds.** `placeLotHold` runs every check before any mutation: a
   stale `expectedVersion`, an `expectedTotalUsd` off by more than `$0.01`, or
   `units > unitsAvailable` returns `{ ok: false, reason }` and changes nothing. A
@@ -97,7 +99,8 @@ Registered by `BridgeActions.registerActions` in
 
 - `get_carrier_lanes({ tempBand? })` — read, bridge, `["*"]`. Returns public lane
   metadata only, and never a `freightFloorUsd`.
-- `quote_cold_route({ tempBand, maxTransitHours })` — read, bridge, `["*"]`.
+- `quote_cold_route({ tempBand, maxTransitHours })` — read, bridge,
+  `callerOrigins: ["__ORIGIN_DESK__"]` (never `"*"`, via `BridgeActions.SEALED_CALLERS`).
   Returns `CarrierQuote[]` (matching legs, `transitHours <= maxTransitHours`) with
   the sealed `freightFloorUsd` and `predictedExcursionHours`.
 - `book_cold_dispatch(...)` — irreversible, bridge, `confirmsInWindow: true`,

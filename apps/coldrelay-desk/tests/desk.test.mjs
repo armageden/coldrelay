@@ -170,6 +170,22 @@ test('AssistantMount review gates and formats the irreversible commit', () => {
   assert.ok(details.Coalition || details.Hubs || details.Lots, 'the dialog shows what is being held');
 });
 
+test('the single-column workbench track cannot widen past the viewport', () => {
+  const css = readFileSync(new URL('../src/styles/workbench.css', import.meta.url), 'utf8');
+  const narrow = css.match(/@media \(max-width: 1100px\) \{\s*\.workbench \{\s*grid-template-columns: ([^;]+);/);
+  assert.ok(narrow, 'the workbench collapses to one column under 1100px');
+  assert.equal(narrow[1].trim(), 'minmax(0, 1fr)', 'a plain 1fr track grows to fit the widest child and overflows a phone');
+});
+
+test('the mandate vault stacks to one column on a phone', () => {
+  const css = readFileSync(new URL('../src/styles/workbench.css', import.meta.url), 'utf8');
+  const phone = css.match(/@media \(max-width: 480px\) \{([\s\S]*?)\n\}/);
+  assert.ok(phone, 'a phone breakpoint exists');
+  assert.match(phone[1], /\.vault-grid\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\)/, 'the two-column vault grid collapses on a phone');
+  const base = css.indexOf('.vault-grid {');
+  assert.ok(base !== -1 && css.indexOf(phone[0]) > base, 'the phone override must follow the base vault grid rule to win the cascade');
+});
+
 test('coldrelay_desk.hocon keeps the partner rules and all three link labels', () => {
   const hocon = readFileSync(new URL('../public/coldrelay_desk.hocon', import.meta.url), 'utf8');
   assert.ok(hocon.includes('{partner_rules}'));

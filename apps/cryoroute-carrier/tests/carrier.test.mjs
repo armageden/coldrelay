@@ -144,15 +144,19 @@ test('a valid dispatch decrements slots, bumps the version, and records a dispat
   assert.equal(reset.dispatches.length, 0);
 });
 
-test('bridge reads are public but the dispatch write is desk-only', () => {
+test('bridge lane read is public but sealed reserves and the dispatch write are desk-only', () => {
   const defs = registeredDefinitions(new CarrierStore());
-  for (const name of ['get_carrier_lanes', 'quote_cold_route']) {
-    const definition = defs.get(name);
-    assert.ok(definition, name);
-    assert.equal(definition.availability, 'bridge');
-    assert.equal(definition.effect, 'read');
-    assert.deepEqual(definition.callerOrigins, ['*']);
-  }
+  const lanes = defs.get('get_carrier_lanes');
+  assert.ok(lanes, 'get_carrier_lanes is registered');
+  assert.equal(lanes.availability, 'bridge');
+  assert.equal(lanes.effect, 'read');
+  assert.deepEqual(lanes.callerOrigins, ['*']);
+
+  const quotes = defs.get('quote_cold_route');
+  assert.ok(quotes, 'quote_cold_route is registered');
+  assert.equal(quotes.effect, 'read');
+  assert.deepEqual(quotes.callerOrigins, ['__ORIGIN_DESK__'], 'hidden freight reserves must reach only the desk');
+  assert.ok(!quotes.callerOrigins.includes('*'), 'sealed freight reserves must never be open to every site');
 
   const dispatch = defs.get('book_cold_dispatch');
   assert.ok(dispatch, 'book_cold_dispatch is registered');
