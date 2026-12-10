@@ -199,6 +199,9 @@ export class ColdRelayDesk {
     this.coalitionStore = new CoalitionStore();
     this.version = 1;
     this.lastResult = null;
+    // The desk version the last solve was quoted at, or null before any solve. A mandate
+    // edit or a commit bumps the version, which leaves the solve stale until the next run.
+    this.solvedVersion = null;
     this.receipts = [];
     this.peerWrites = [];
     this._load();
@@ -219,6 +222,7 @@ export class ColdRelayDesk {
       requiredTempBand: mandate.requiredTempBand,
       maxTransitHours: mandate.maxTransitHours,
       version: this.version,
+      solvedVersion: this.solvedVersion,
       peersConnected: this.coalitionStore.suppliers.size,
       hasLastResult: this.lastResult !== null,
       receiptCount: this.receipts.length,
@@ -269,7 +273,20 @@ export class ColdRelayDesk {
       this.coalitionStore.supplierBundles(),
       this.coalitionStore.carrierQuotes(),
     );
+    this.solvedVersion = this.version;
     return this.lastResult;
+  }
+
+  /**
+   * Drop the packed peer offers and the last solve, keeping the mandate and the receipts.
+   * The Zero-Key runner calls this before each run so a declined peer or a new SKU never
+   * leaks a previous run's offers or legs into the next solve.
+   */
+  clearCoalition() {
+    this.coalitionStore.clear();
+    this.lastResult = null;
+    this.solvedVersion = null;
+    return this.getDeskState();
   }
 
   candidate(coalitionId) {
@@ -292,7 +309,7 @@ export class ColdRelayDesk {
     if (!this.lastResult.feasible) {
       return { ok: false, reason: `The latest solve is not feasible (${this.lastResult.rejections.join(', ') || 'no feasible coalition'}).` };
     }
-    if (typeof expectedTotalUsd !== 'number' || Math.abs(candidate.totalCostUsd - round2(expectedTotalUsd)) > 0.01) {
+    if (!Number.isFinite(expectedTotalUsd) || expectedTotalUsd < 0 || Math.abs(candidate.totalCostUsd - round2(expectedTotalUsd)) > 0.01) {
       return { ok: false, reason: `The quoted total changed: this hold expected ${expectedTotalUsd}, the plan now costs ${candidate.totalCostUsd}. Re-run the arbiter.` };
     }
     return { ok: true, candidate };
@@ -383,6 +400,7 @@ export class ColdRelayDesk {
     this.coalitionStore.clear();
     this.version = 1;
     this.lastResult = null;
+    this.solvedVersion = null;
     this.receipts = [];
     this.peerWrites = [];
     this._persist();

@@ -134,6 +134,9 @@ export async function runZeroKeyFederation(
 ): Promise<ReturnType<DeskLike['solve']> | null> {
   const ActionBridgeClient = await resolveActionBridgeClient(deps);
   const fetchManifest = await resolveFetchManifest(deps);
+  // Start every run from an empty coalition: a peer declined this time, or a new SKU,
+  // must never solve over offers and legs packed by a previous run.
+  desk.clearCoalition?.();
   const mandate = desk.mandate();
   let connected = 0;
 

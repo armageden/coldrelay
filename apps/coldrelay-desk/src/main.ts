@@ -29,9 +29,6 @@ let SCENARIO_PRESETS: Record<string, Record<string, unknown>>;
 /** The Pareto dot the visitor last clicked, or null to follow the Nash winner. */
 let selectedCoalitionId: string | null = null;
 
-/** The desk version the current solve was quoted at; a mandate edit makes it stale. */
-let solvedVersion: number | null = null;
-
 /**
  * The coalition a commit would seal: the clicked Pareto-frontier dot, or the Nash
  * winner when nothing (or a dominated dot) is selected.
@@ -77,12 +74,13 @@ function render(): void {
   renderReceiptLedger(el('ledger'), desk, (write: PeerWrite) =>
     openPeerConfirmationWindow(peerFor(write.peerRole), write.action, write.args));
   const result = desk.getLastResult();
-  const state = desk.getDeskState() as { version: number };
+  const state = desk.getDeskState() as { version: number; solvedVersion: number | null };
   const commitButton = el('commit-hold') as HTMLButtonElement;
-  // A mandate edit (any vault input) bumps the version and leaves the last solve
-  // stale: the commit stays disabled until the arbiter runs again, so a stale
-  // hold can never be sealed from the button.
-  const stale = solvedVersion === null || solvedVersion !== state.version;
+  // The desk store records the version its last solve was quoted at. A mandate edit
+  // (any vault input) or a commit bumps the version and leaves that solve stale, so
+  // the commit stays disabled until the arbiter runs again. Both the Zero-Key button
+  // and the assistant's own `solve_coalition` set it, so either one enables the button.
+  const stale = state.solvedVersion == null || state.solvedVersion !== state.version;
   commitButton.disabled = !(result && result.nashWinner) || stale;
   commitButton.title = selectedCandidate()
     ? 'Seal the coalition selected on the Pareto frontier.'
@@ -132,7 +130,6 @@ async function runArbiter(): Promise<void> {
   if (result) {
     selectedCoalitionId = null;
   }
-  solvedVersion = (desk.getDeskState() as { version: number }).version;
   render();
   setStatus(result && result.feasible
     ? `Coalition feasible: ${result.nashWinner ? result.nashWinner.hubs.join(' + ') : 'no winner'}.`
@@ -201,7 +198,6 @@ async function init(): Promise<void> {
   el('reset').addEventListener('click', () => {
     desk.resetDemoState();
     selectedCoalitionId = null;
-    solvedVersion = null;
     el('run-log').replaceChildren();
     setStatus('Demo state reset.');
     render();

@@ -87,6 +87,12 @@ export class AssistantMount {
         changed = desk.ingestSupplierBundle(result) || changed;
       } else if (name === 'quote_cold_route' || (Array.isArray(result) && result[0] && result[0].legId)) {
         changed = desk.ingestCarrierQuotes(result) || changed;
+      } else if (result && typeof result === 'object' && Number.isInteger(result.version)
+        && (name === 'get_carrier_lanes' || result.carrierId)) {
+        // The lanes read reports the carrier's own version, which the dispatch write pins.
+        // A null or result-less lanes receipt carries no version, so it changes nothing.
+        desk.ingestCarrierVersion(result.version);
+        changed = true;
       }
     }
     if (changed) AssistantMount.announceUpdate();

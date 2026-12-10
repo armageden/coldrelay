@@ -145,7 +145,10 @@ export class CarrierStore {
     if (!(leg.slotsAvailable > 0)) {
       return { ok: false, reason: `No slots remain on ${legId}.` };
     }
-    if (typeof expectedTotalUsd !== 'number' || Math.abs(round2(agreedFreightUsd) - round2(expectedTotalUsd)) > 0.01) {
+    if (!Number.isFinite(agreedFreightUsd) || agreedFreightUsd < 0) {
+      return { ok: false, reason: 'The agreed freight must be a finite, non-negative USD amount. Ask for a fresh quote.' };
+    }
+    if (!Number.isFinite(expectedTotalUsd) || expectedTotalUsd < 0 || Math.abs(round2(agreedFreightUsd) - round2(expectedTotalUsd)) > 0.01) {
       return { ok: false, reason: `The agreed freight changed: this dispatch expected ${expectedTotalUsd}, the agreed price is ${agreedFreightUsd}. Ask for a fresh quote.` };
     }
     return { ok: true, legId, agreedFreightUsd: round2(agreedFreightUsd) };

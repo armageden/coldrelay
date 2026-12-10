@@ -46,8 +46,13 @@ never appear in a tool argument, a tool result, or a rendered surface.
   `round2(units × agreedUnitPrice)` as `expectedTotalUsd`; the carrier's
   `book_cold_dispatch` uses the version the carrier itself last reported
   (`CoalitionStore.carrierVersion`, fed by the runner's `get_carrier_lanes`
-  read), so a stale carrier write fails closed instead of colliding with a
-  hardcoded `1`.
+  read and by `AssistantMount.ingestReceipts`), so a stale carrier write fails
+  closed instead of colliding with a hardcoded `1`.
+- `runZeroKeyFederation` calls `desk.clearCoalition()` before it asks any peer,
+  so a run owns exactly the offers it collected. `ColdRelayDesk.solve()` records
+  the desk version it solved at in `solvedVersion`, and `getDeskState()` exposes
+  it, so the workbench can tell a fresh solve from a stale one without keeping a
+  second copy of the version.
 
 ## Consequences
 

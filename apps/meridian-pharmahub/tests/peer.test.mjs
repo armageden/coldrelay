@@ -128,6 +128,47 @@ test('place_lot_hold fails closed and only mutates state on a valid hold', () =>
   assert.equal(reset.holds.length, 0);
 });
 
+test('place_lot_hold fails closed on a non-finite or negative price and total', () => {
+  const store = new HubStore();
+  const before = store.getState();
+  const lot = before.lots.find((candidate) => candidate.lotId === 'MP-INS-01');
+  const args = {
+    lotId: 'MP-INS-01',
+    units: 100,
+    agreedUnitPrice: 8.0,
+    mandateHash: 'sha256:cafefeed',
+    expectedVersion: before.version,
+    expectedTotalUsd: 800.0,
+  };
+
+  const cases = [
+    ['NaN unit price', { agreedUnitPrice: NaN }],
+    ['missing unit price', { agreedUnitPrice: undefined }],
+    ['negative unit price', { agreedUnitPrice: -1 }],
+    ['NaN total', { expectedTotalUsd: NaN }],
+    ['infinite total', { expectedTotalUsd: Infinity }],
+  ];
+
+  for (const [label, override] of cases) {
+    const check = store.checkLotHold({ ...args, ...override });
+    assert.equal(check.ok, false, `${label} must fail checkLotHold`);
+    assert.ok(check.reason, `${label} must carry a reason`);
+
+    const outcome = store.placeLotHold({ ...args, ...override });
+    assert.equal(outcome.ok, false, `${label} must be refused`);
+    assert.ok(outcome.reason, `${label} must carry a reason`);
+
+    const state = store.getState();
+    assert.equal(state.version, before.version, `${label} must not bump the version`);
+    assert.equal(
+      state.lots.find((candidate) => candidate.lotId === 'MP-INS-01').unitsAvailable,
+      lot.unitsAvailable,
+      `${label} must not change inventory`,
+    );
+    assert.equal(state.holds.length, 0, `${label} must not record a hold`);
+  }
+});
+
 test('bridge catalog read is public but sealed reserves and the hold write are desk-only', () => {
   const defs = registeredDefinitions(new HubStore());
   const catalog = defs.get('get_hub_catalog');

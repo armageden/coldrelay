@@ -22,7 +22,7 @@ symbols:
   - resetDemoState
   - BridgeActions
   - WriteWindow
-last_verified: 2026-12-09
+last_verified: 2026-12-10
 ---
 
 **Back:** [00-overview](./00-overview.md)
@@ -79,10 +79,14 @@ Registered by `BridgeActions.registerActions` in each hub's
 - **Sealed reserves.** `get_hub_catalog` strips `floorUnitPrice`; only
   `getSealedOffers` exposes it, and the bridge gates that read to the desk origin
   (`BridgeActions.SEALED_CALLERS`), so no other site can call it.
-- **Fail-closed holds.** `placeLotHold` runs every check before any mutation: a
-  stale `expectedVersion`, an `expectedTotalUsd` off by more than `$0.01`, or
-  `units > unitsAvailable` returns `{ ok: false, reason }` and changes nothing. A
-  valid hold decrements the lot, bumps `version`, and records a `holdCode`.
+- **Fail-closed holds.** `checkLotHold` and `placeLotHold` run every check
+  before any mutation. Both refuse a non-finite or negative `agreedUnitPrice`,
+  and a non-finite or negative `expectedTotalUsd`, before they compare totals —
+  so `NaN`, `undefined`, and `Infinity` can never slip past the `$0.01` gap
+  check. A stale `expectedVersion`, an `expectedTotalUsd` off by more than
+  `$0.01`, or `units > unitsAvailable` is refused the same way. Every refusal
+  returns `{ ok: false, reason }` and changes nothing; a valid hold decrements
+  the lot, bumps `version`, and records a `holdCode`.
 - **Reset.** `resetDemoState()` restores `INITIAL_LOTS`, clears holds, and resets
   the version; the page exposes it through the Reset Demo State button.
 
@@ -109,11 +113,19 @@ Registered by `BridgeActions.registerActions` in
 
 `CarrierStore` (`apps/cryoroute-carrier/public/js/carrier-store.js`) mirrors the
 hub shape: one shared store across the page, `SiteActions` and the bridge; a
-Node-safe `createStore`; and a fail-closed `bookColdDispatch` that rejects a stale
-`expectedVersion`, an `agreedFreightUsd`/`expectedTotalUsd` gap above `$0.01`, an
-unknown `legId`, or a leg with no free slot — mutating nothing — before a valid
-confirmation decrements `slotsAvailable`, bumps `version`, and records a
-`dispatchCode`.
+Node-safe `createStore`; and a fail-closed `checkDispatch` / `bookColdDispatch`
+that rejects a non-finite or negative `agreedFreightUsd`, a non-finite or
+negative `expectedTotalUsd`, a stale `expectedVersion`, an
+`agreedFreightUsd`/`expectedTotalUsd` gap above `$0.01`, an unknown `legId`, or a
+leg with no free slot — mutating nothing — before a valid confirmation
+decrements `slotsAvailable`, bumps `version`, and records a `dispatchCode`.
+
+`apps/nordic-biovault/tests/peer.test.mjs`,
+`apps/meridian-pharmahub/tests/peer.test.mjs`, and
+`apps/cryoroute-carrier/tests/carrier.test.mjs` each pin the non-finite /
+negative price and total refusals: `NaN`, `undefined`, `Infinity`, and a
+negative amount all fail closed with no version bump and no inventory or slot
+change.
 
 ## Change Impact
 

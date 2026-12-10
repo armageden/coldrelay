@@ -139,8 +139,11 @@ export class HubStore {
     if (units > lot.unitsAvailable) {
       return { ok: false, reason: `Only ${lot.unitsAvailable} units of ${lotId} remain; ${units} were requested.` };
     }
+    if (!Number.isFinite(agreedUnitPrice) || agreedUnitPrice < 0) {
+      return { ok: false, reason: 'The agreed unit price must be a finite, non-negative USD amount. Ask for a fresh quote.' };
+    }
     const totalUsd = round2(units * agreedUnitPrice);
-    if (typeof expectedTotalUsd !== 'number' || Math.abs(totalUsd - round2(expectedTotalUsd)) > 0.01) {
+    if (!Number.isFinite(expectedTotalUsd) || expectedTotalUsd < 0 || Math.abs(totalUsd - round2(expectedTotalUsd)) > 0.01) {
       return { ok: false, reason: `The agreed total changed: this hold expected ${expectedTotalUsd}, the current price gives ${totalUsd}. Ask for a fresh quote.` };
     }
     return { ok: true, lotId, units, totalUsd };

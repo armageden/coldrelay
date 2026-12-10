@@ -86,19 +86,41 @@ the live public origins. It is the post-deploy smoke test for Task 7.
 
 `npm run test:e2e` runs `tests/e2e/cross-origin.test.mjs` (real headless
 Chromium) against the four local origins: it spawns `scripts/dev-cluster.mjs`
-when nothing answers yet, then runs four suites — a declined consent card sends
-zero requests to that peer; the full split-lot coalition through the Pareto
-breakdown, the irreversible commit dialog, and the per-peer write windows; a
-`$100` budget fails closed with a `BUDGET_INSUFFICIENT` banner while the
-`patientCohortNote` (`Clinic-Alpha-VIP`) never reaches a peer request; and a
-stale version is refused at both the desk and the Nordic hub. Run
-`npm run build:all` first so the local bundles carry the local origins.
+when nothing answers yet, then runs eight suites — a declined consent card
+sends zero requests to that peer; the full split-lot coalition through the
+Pareto breakdown and the irreversible commit dialog; all three peer write
+windows confirmed for real (Nordic `HOLD-NB-*`, Meridian `HOLD-MP-*`,
+CryoRoute `DISPATCH-CR-*`); the `Rabies IG` preset, where every solo leg breaks
+the 2h excursion ceiling and the `CR-MILKRUN-28` split wins; the `Ultra-Cold`
+preset, where the `CR-MILKRUN-M20` `-20C` split wins; a `390x844` phone viewport
+that must not scroll horizontally; a `$100` budget that fails closed with a
+`BUDGET_INSUFFICIENT` banner while the `patientCohortNote`
+(`Clinic-Alpha-VIP`) never reaches a peer request; and a stale version refused
+at both the desk and the Nordic hub. Run `npm run build:all` first so the local
+bundles carry the local origins, and rebuild local again after any
+`--target prod` build.
+
+The prod build rehearsal also scans the artifacts for local leftovers. Exit `0`
+from `verify-spec` means no `__ORIGIN_` token is left; check the origins too:
+
+```
+grep -n -E "127\.0\.0\.|localhost|\[::1\]|__ORIGIN_" \
+  apps/*/dist/agent-manifest.json \
+  apps/*/dist/*.network.json \
+  apps/*/dist/*.hocon \
+  apps/*/dist/bridge/bridge-actions.js \
+  apps/*/dist/bridge/write-window.js \
+  apps/*/dist/assets/*.js
+```
+
+That grep must print nothing before you deploy.
 
 ## Change Impact
 
 - **Hits:** `scripts/origins.mjs` (the origins and the `_headers` each deploy
   serves), `scripts/build-all.mjs` (the `dist` folders and their rendered
-  tokens), `tests/e2e/cross-origin.test.mjs`.
+  tokens), `tests/e2e/cross-origin.test.mjs` (the pre-deploy rehearsal: every
+  peer write window, both extra presets, and the phone viewport).
 - **Does not hit:** `vendor/agentic-web/**`, copied verbatim and never edited.
 - **External consumers:** the four Pages projects; a peer write window opens on
   the peer project's own origin.

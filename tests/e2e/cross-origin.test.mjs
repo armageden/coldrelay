@@ -97,8 +97,8 @@ after(async () => {
  * runtime signals wired: console errors, page errors, failed requests, and every
  * request that leaves for a peer origin.
  */
-async function openDesk() {
-  const context = await browser.newContext();
+async function openDesk({ viewport } = {}) {
+  const context = await browser.newContext(viewport ? { viewport } : {});
   const page = await context.newPage();
   const signals = {
     consoleErrors: [],
@@ -157,10 +157,24 @@ async function waitForSettled(page) {
 
 /** Reset the demo, load the insulin preset, and contact the peers as directed. */
 async function runFederation(page, decisionForOrigin) {
+  await runPreset(page, 'Insulin', decisionForOrigin);
+}
+
+/** Reset the demo, load one named preset, and contact the peers as directed. */
+async function runPreset(page, presetLabel, decisionForOrigin) {
   await page.click('#reset');
-  await page.click('#presets button:has-text("Insulin")');
+  await page.click(`#presets button:has-text("${presetLabel}")`);
   await answerConsentCards(page, decisionForOrigin);
   await waitForSettled(page);
+}
+
+/** Commit the visible Nash winner through the irreversible dialog and wait for the receipt. */
+async function commitWinner(page) {
+  await page.click('#commit-hold');
+  const dialog = page.locator('dialog.assistant-review');
+  await dialog.waitFor({ timeout: 30000 });
+  await dialog.locator('button:has-text("Commit the hold")').click();
+  await page.waitForSelector('#ledger .badge.verified', { timeout: 30000 });
 }
 
 /** The Nash winner breakdown badge, title, per-allocation lines, landed cost and delta. */
@@ -179,29 +193,44 @@ async function readBreakdown(page) {
     const cost = line.match(/Landed cost \$([\d.]+)/);
     if (cost) landedCost = cost[1];
   }
-  const delta = (await page.locator('#pareto .delta-line').textContent()) ?? '';
+  // The "why the coalition wins" delta block only renders when a solo candidate
+  // exists, so a preset with no surviving solo leg has no delta line.
+  const deltaNode = page.locator('#pareto .delta-line');
+  const delta = (await deltaNode.count()) > 0 ? ((await deltaNode.textContent()) ?? '') : '';
   return { badge, title, allocations, landedCost, delta };
 }
 
-/** Wait for the Nordic ledger row's status to match, polling plain DOM in the page. */
-async function waitForNordicStatus(page, pattern, timeout = 30000) {
+/** Wait for one peer ledger row's status to match, polling plain DOM in the page. */
+async function waitForPeerStatus(page, peerName, pattern, timeout = 30000) {
   await page.waitForFunction(
-    (source) => {
+    ({ name, source }) => {
       for (const row of document.querySelectorAll('#ledger .peer-row')) {
-        if (!row.textContent.includes('Nordic')) continue;
+        if (!row.textContent.includes(name)) continue;
         const text = row.querySelector('.peer-status')?.textContent ?? '';
         if (new RegExp(source).test(text)) return true;
       }
       return false;
     },
-    pattern.source,
+    { name: peerName, source: pattern.source },
     { timeout },
   );
 }
 
+/** Wait for the Nordic ledger row's status to match, polling plain DOM in the page. */
+async function waitForNordicStatus(page, pattern, timeout = 30000) {
+  await waitForPeerStatus(page, 'Nordic', pattern, timeout);
+}
+
+/** One peer ledger row's status text right now. */
+async function peerStatus(page, peerName) {
+  return (await page
+    .locator(`#ledger .peer-row:has-text("${peerName}") .peer-status`)
+    .textContent()) ?? '';
+}
+
 /** The Nordic ledger row's status text right now. */
 async function nordicStatus(page) {
-  return (await page.locator('#ledger .peer-row:has-text("Nordic") .peer-status').textContent()) ?? '';
+  return peerStatus(page, 'Nordic');
 }
 
 /** Open one peer's real write window from the ledger and return the popup. */
@@ -212,6 +241,28 @@ async function openPeerWindow(page, peerName) {
   await prompt.waitFor({ timeout: 30000 });
   await prompt.locator('button[data-d="open"]').click();
   return popupPromise;
+}
+
+/**
+ * Click one peer's ledger button, confirm in its real cross-origin write window, and
+ * resolve the ledger status text the desk captured.
+ *
+ * The peer either renders its confirm form (an acceptable write) or refuses the request
+ * outright (a stale version), so the form click is best-effort and the returned ledger
+ * status is the authoritative result.
+ */
+async function confirmPeerWrite(page, peerName, confirmLabel) {
+  const popup = await openPeerWindow(page, peerName);
+  const clicked = popup
+    .waitForSelector(`button:has-text("${confirmLabel}")`, { timeout: 30000 })
+    .then(() => popup.click(`button:has-text("${confirmLabel}")`))
+    .catch(() => null); // refused before the form rendered: nothing to click
+  await waitForPeerStatus(page, peerName, /✓|✕/);
+  const status = await peerStatus(page, peerName);
+  const popupUrl = popup.url();
+  await popup.close().catch(() => {});
+  await clicked;
+  return { status, popupUrl };
 }
 
 /**
@@ -375,6 +426,148 @@ describe('ColdRelay 4-origin E2E (local cluster)', () => {
       await popup.click('button:has-text("Place this hold")');
       await waitForNordicStatus(page, /^✓ HOLD-NB-/);
       await popup.close().catch(() => {});
+    } finally {
+      assert.deepEqual(signals.pageErrors, [], 'no page errors');
+      assert.deepEqual(signals.corsCspErrors, [], 'no CORS/CSP console errors');
+      await context.close();
+    }
+  });
+
+  test('all three peer write windows confirm a real split-lot coalition', async () => {
+    const { context, page, signals } = await openDesk();
+    try {
+      await runFederation(page, () => 'allow');
+      await commitWinner(page);
+
+      const ledger = (await page.locator('#ledger').textContent()) ?? '';
+      for (const label of [
+        'Nordic BioVault · Confirm Hold',
+        'Meridian PharmaHub · Confirm Hold',
+        'CryoRoute Carrier · Book Dispatch',
+      ]) {
+        assert.ok(
+          (await page.locator(`#ledger button:has-text("${label}")`).count()) === 1,
+          `the ledger shows one "${label}" button`,
+        );
+      }
+      assert.match(ledger, /Coalition: CR-MILKRUN-28\|/, 'the ledger names the sealed milk-run coalition');
+
+      // Nordic hub hold.
+      const nordic = await confirmPeerWrite(page, 'Nordic', 'Place this hold');
+      assert.ok(
+        nordic.popupUrl.startsWith(`${origins.nordic}/bridge/action-bridge.html`),
+        `the Nordic window runs on ${origins.nordic}: ${nordic.popupUrl}`,
+      );
+      assert.match(nordic.status, /^✓ HOLD-NB-/, `Nordic hold code: ${nordic.status}`);
+
+      // Meridian hub hold, its own origin and its own code prefix.
+      const meridian = await confirmPeerWrite(page, 'Meridian', 'Place this hold');
+      assert.ok(
+        meridian.popupUrl.startsWith(`${origins.meridian}/bridge/action-bridge.html`),
+        `the Meridian window runs on ${origins.meridian}: ${meridian.popupUrl}`,
+      );
+      assert.match(meridian.status, /^✓ HOLD-MP-/, `Meridian hold code: ${meridian.status}`);
+
+      // CryoRoute carrier dispatch, its own origin and its own code prefix.
+      const cryoroute = await confirmPeerWrite(page, 'CryoRoute', 'Book this dispatch');
+      assert.ok(
+        cryoroute.popupUrl.startsWith(`${origins.cryoroute}/bridge/action-bridge.html`),
+        `the CryoRoute window runs on ${origins.cryoroute}: ${cryoroute.popupUrl}`,
+      );
+      assert.match(cryoroute.status, /^✓ DISPATCH-CR-/, `CryoRoute dispatch code: ${cryoroute.status}`);
+    } finally {
+      assert.deepEqual(signals.pageErrors, [], 'no page errors');
+      assert.deepEqual(signals.corsCspErrors, [], 'no CORS/CSP console errors');
+      await context.close();
+    }
+  });
+
+  test('the Rabies IG preset gates every solo leg and splits via CR-MILKRUN-28', async () => {
+    const { context, page, signals } = await openDesk();
+    try {
+      await runPreset(page, 'Rabies IG', () => 'allow');
+      await page.waitForSelector('#pareto svg circle.dot.winner', { timeout: 30000 });
+
+      const breakdown = await readBreakdown(page);
+      assert.match(breakdown.title, /^nordic \+ meridian via CR-MILKRUN-28$/);
+      assert.ok(
+        breakdown.allocations.some((a) => a.lotId === 'NB-RAB-01' && a.hubId === 'nordic'),
+        'the split keeps the nordic rabies lot',
+      );
+      assert.ok(
+        breakdown.allocations.some((a) => a.lotId === 'MP-RAB-01' && a.hubId === 'meridian'),
+        'the split adds the meridian rabies lot',
+      );
+
+      // Every single-hub leg predicts more than the 2h excursion ceiling for this SKU,
+      // so the arbiter never even offers a solo candidate.
+      const solos = await page.evaluate(() =>
+        globalThis.coldrelayDesk.getLastResult().candidates.filter((c) => c.hubs.length === 1));
+      assert.deepEqual(solos, [], 'no single-hub candidate survives the 2h excursion gate');
+      assert.equal(breakdown.delta, '', 'no solo baseline exists to compare against');
+      assert.equal(
+        await page.locator('#pareto .delta-line').count(),
+        0,
+        'the chart draws no solo delta block',
+      );
+
+      assert.ok(await page.locator('#commit-hold').isEnabled(), 'the fresh split can be committed');
+    } finally {
+      assert.deepEqual(signals.pageErrors, [], 'no page errors');
+      assert.deepEqual(signals.corsCspErrors, [], 'no CORS/CSP console errors');
+      await context.close();
+    }
+  });
+
+  test('the Ultra-Cold preset splits via the -20C CR-MILKRUN-M20 corridor', async () => {
+    const { context, page, signals } = await openDesk();
+    try {
+      await runPreset(page, 'Ultra-Cold', () => 'allow');
+      await page.waitForSelector('#pareto svg circle.dot.winner', { timeout: 30000 });
+
+      const breakdown = await readBreakdown(page);
+      assert.match(breakdown.title, /^nordic \+ meridian via CR-MILKRUN-M20$/);
+      assert.ok(
+        breakdown.allocations.some((a) => a.lotId === 'NB-MRNA-01' && a.hubId === 'nordic'),
+        'the split keeps the nordic mRNA lot',
+      );
+      assert.ok(
+        breakdown.allocations.some((a) => a.lotId === 'MP-MRNA-01' && a.hubId === 'meridian'),
+        'the split adds the meridian mRNA lot',
+      );
+
+      const soloLegs = await page.evaluate(() =>
+        globalThis.coldrelayDesk.getLastResult().candidates
+          .filter((c) => c.hubs.length === 1)
+          .map((c) => c.legId));
+      assert.deepEqual(soloLegs, [], 'no solo -20C leg clears the gates');
+      assert.equal(
+        await page.locator('#pareto .delta-line').count(),
+        0,
+        'the chart draws no solo delta block',
+      );
+      assert.ok(await page.locator('#commit-hold').isEnabled(), 'the fresh split can be committed');
+    } finally {
+      assert.deepEqual(signals.pageErrors, [], 'no page errors');
+      assert.deepEqual(signals.corsCspErrors, [], 'no CORS/CSP console errors');
+      await context.close();
+    }
+  });
+
+  test('a 390x844 phone viewport never scrolls horizontally', async () => {
+    const { context, page, signals } = await openDesk({ viewport: { width: 390, height: 844 } });
+    try {
+      await runFederation(page, () => 'allow');
+      await page.waitForSelector('#pareto svg circle.dot.winner', { timeout: 30000 });
+
+      const widths = await page.evaluate(() => ({
+        scrollWidth: document.documentElement.scrollWidth,
+        innerWidth: window.innerWidth,
+      }));
+      assert.ok(
+        widths.scrollWidth <= widths.innerWidth,
+        `the page overflows: scrollWidth ${widths.scrollWidth} > innerWidth ${widths.innerWidth}`,
+      );
     } finally {
       assert.deepEqual(signals.pageErrors, [], 'no page errors');
       assert.deepEqual(signals.corsCspErrors, [], 'no CORS/CSP console errors');

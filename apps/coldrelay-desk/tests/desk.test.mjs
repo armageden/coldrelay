@@ -245,6 +245,123 @@ test('peerWritesFor falls back to carrier version 1 before the carrier reports o
   assert.equal(dispatch.args.expectedVersion, 1);
 });
 
+test('commit_coalition_hold fails closed on a non-finite total without mutating', async () => {
+  const d = solveInsulin();
+  d.solve();
+  const winner = d.getLastResult().nashWinner;
+  const defs = register(d);
+  const commit = defs.get('commit_coalition_hold');
+  const version = d.getDeskState().version;
+  const base = { coalitionId: winner.coalitionId, expectedVersion: version };
+
+  for (const [label, total] of [['NaN total', NaN], ['infinite total', Infinity]]) {
+    assert.equal(d.checkCommit({ ...base, expectedTotalUsd: total }).ok, false, `${label} must fail checkCommit`);
+    const outcome = await commit.execute({ ...base, expectedTotalUsd: total });
+    assert.equal(outcome.ok, false, `${label} must be refused`);
+    assert.ok(outcome.reason, `${label} must carry a reason`);
+    assert.equal(d.getDeskState().version, version, `${label} must not bump the version`);
+    assert.equal(d.receipts.length, 0, `${label} must not seal a receipt`);
+  }
+});
+
+test('getDeskState().solvedVersion tracks a fresh solve and goes stale on any edit', async () => {
+  const d = new ColdRelayDesk();
+  assert.equal(d.getDeskState().solvedVersion, null, 'no solve yet means no solved version');
+
+  d.setMandate({ ...SCENARIO_PRESETS.insulin400 });
+  d.ingestSupplierBundle(NORDIC_BUNDLE);
+  d.ingestSupplierBundle(MERIDIAN_BUNDLE);
+  d.ingestCarrierQuotes(CARRIER_QUOTES);
+  d.solve();
+  assert.equal(d.getDeskState().solvedVersion, d.getDeskState().version, 'a fresh solve matches the desk version');
+
+  d.setMandate({ requiredUnits: 401 });
+  assert.notEqual(d.getDeskState().solvedVersion, d.getDeskState().version, 'a mandate edit makes the solve stale');
+
+  d.solve();
+  const winner = d.getLastResult().nashWinner;
+  assert.ok(winner, 'the re-solve has a winner');
+  const committed = await d.commitCoalitionHold({
+    coalitionId: winner.coalitionId,
+    expectedVersion: d.getDeskState().version,
+    expectedTotalUsd: winner.totalCostUsd,
+  });
+  assert.equal(committed.ok, true);
+  assert.notEqual(d.getDeskState().solvedVersion, d.getDeskState().version, 'a commit makes the solve stale');
+
+  d.resetDemoState();
+  assert.equal(d.getDeskState().solvedVersion, null, 'a reset clears the solved version');
+});
+
+test('runZeroKeyFederation drops stale peer offers at the start of a fresh run', async () => {
+  class FakeBridgeClient {
+    constructor(url) { this.url = url; }
+    async connect() {}
+    async request(method, payload) {
+      const name = payload?.name;
+      if (name === 'get_sealed_offers') {
+        return this.url.includes('NORDIC')
+          ? { hubId: 'nordic-biovault', pickupHub: 'nordic', version: 1, offers: NORDIC_BUNDLE.offers }
+          : { hubId: 'meridian-pharmahub', pickupHub: 'meridian', version: 1, offers: MERIDIAN_BUNDLE.offers };
+      }
+      if (name === 'quote_cold_route') return CARRIER_QUOTES;
+      if (name === 'get_carrier_lanes') return { carrierId: 'cryoroute-carrier', version: 3, lanes: [] };
+      throw new Error(`unexpected action ${name}`);
+    }
+    dispose() {}
+  }
+  const fetchManifest = async (origin) => ({ manifest: { brand: 'Test' }, base: origin, url: `${origin}/agent-manifest.json` });
+  const deps = { ActionBridgeClient: FakeBridgeClient, fetchManifest };
+
+  const d = new ColdRelayDesk();
+  const first = await runZeroKeyFederation({ requestConsent: async () => 'allow' }, d, buildSanitizedPeerRequest, {}, deps);
+  assert.ok(first && first.feasible, 'the first run solves');
+  assert.equal(d.coalitionStore.suppliers.size, 2, 'both hubs answered the first run');
+  assert.ok(d.getDeskState().solvedVersion !== null, 'the first run recorded a solved version');
+
+  const declining = {
+    requestConsent: async (info) => (info.peerLabel.includes('Nordic') ? 'decline' : 'allow'),
+  };
+  await runZeroKeyFederation(declining, d, buildSanitizedPeerRequest, {}, deps);
+  assert.equal(d.coalitionStore.suppliers.has('nordic-biovault'), false, 'the declined hub leaves no stale offers');
+  assert.equal(d.coalitionStore.suppliers.size, 1, 'only the hub that answered this run is packed');
+});
+
+test('AssistantMount.ingestReceipts records the carrier version from get_carrier_lanes', () => {
+  desk.resetDemoState();
+  assert.equal(desk.coalitionStore.carrierVersion(), 1, 'the carrier version starts at 1');
+
+  AssistantMount.ingestReceipts(
+    [{ entry: { ref: 'lanes-1', name: 'get_carrier_lanes' } }],
+    [{ action: 'lanes-1', status: 'succeeded', result: { carrierId: 'cryoroute-carrier', version: 4, lanes: [] } }],
+  );
+  assert.equal(desk.coalitionStore.carrierVersion(), 4, 'the lanes receipt feeds the carrier version');
+  desk.resetDemoState();
+});
+
+test('AssistantMount.ingestReceipts ignores a get_carrier_lanes receipt with no result', () => {
+  desk.resetDemoState();
+  desk.coalitionStore.ingestCarrierVersion(4);
+  assert.equal(desk.coalitionStore.carrierVersion(), 4);
+
+  assert.doesNotThrow(() => {
+    AssistantMount.ingestReceipts(
+      [{ entry: { ref: 'lanes-null', name: 'get_carrier_lanes' } }],
+      [{ action: 'lanes-null', status: 'succeeded', result: null }],
+    );
+  }, 'a null lanes result must not throw');
+  assert.equal(desk.coalitionStore.carrierVersion(), 4, 'a null lanes result must not reset the version');
+
+  assert.doesNotThrow(() => {
+    AssistantMount.ingestReceipts(
+      [{ entry: { ref: 'lanes-missing', name: 'get_carrier_lanes' } }],
+      [{ action: 'lanes-missing', status: 'succeeded' }],
+    );
+  }, 'a missing lanes result must not throw');
+  assert.equal(desk.coalitionStore.carrierVersion(), 4, 'a missing lanes result must not reset the version');
+  desk.resetDemoState();
+});
+
 test('runZeroKeyFederation consents via requestConsent and executes with a requestId each', async () => {
   const executed = [];
   const consents = [];

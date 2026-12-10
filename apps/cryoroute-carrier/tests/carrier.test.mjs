@@ -115,6 +115,45 @@ test('book_cold_dispatch fails closed and never mutates on any refusal', () => {
   assert.equal(afterRejections.dispatches.length, 0, 'refusals must not record a dispatch');
 });
 
+test('book_cold_dispatch fails closed on a non-finite or negative price and total', () => {
+  const store = new CarrierStore();
+  const before = store.getState();
+  const leg = before.legs.find((candidate) => candidate.legId === 'CR-MILKRUN-28');
+  const args = {
+    legId: 'CR-MILKRUN-28',
+    agreedFreightUsd: 700,
+    mandateHash: 'sha256:feedface',
+    expectedVersion: before.version,
+    expectedTotalUsd: 700,
+  };
+
+  const cases = [
+    ['NaN freight', { agreedFreightUsd: NaN }],
+    ['negative freight', { agreedFreightUsd: -5 }],
+    ['NaN total', { expectedTotalUsd: NaN }],
+    ['infinite total', { expectedTotalUsd: Infinity }],
+  ];
+
+  for (const [label, override] of cases) {
+    const check = store.checkDispatch({ ...args, ...override });
+    assert.equal(check.ok, false, `${label} must fail checkDispatch`);
+    assert.ok(check.reason, `${label} must carry a reason`);
+
+    const outcome = store.bookColdDispatch({ ...args, ...override });
+    assert.equal(outcome.ok, false, `${label} must be refused`);
+    assert.ok(outcome.reason, `${label} must carry a reason`);
+
+    const state = store.getState();
+    assert.equal(state.version, before.version, `${label} must not bump the version`);
+    assert.equal(
+      state.legs.find((candidate) => candidate.legId === 'CR-MILKRUN-28').slotsAvailable,
+      leg.slotsAvailable,
+      `${label} must not change slots`,
+    );
+    assert.equal(state.dispatches.length, 0, `${label} must not record a dispatch`);
+  }
+});
+
 test('a valid dispatch decrements slots, bumps the version, and records a dispatch code', () => {
   const store = new CarrierStore();
   const before = store.getState();

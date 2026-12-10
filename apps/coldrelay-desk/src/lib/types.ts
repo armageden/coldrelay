@@ -62,6 +62,8 @@ export interface DeskLike {
   ingestSupplierBundle(bundle: unknown): boolean;
   ingestCarrierQuotes(quotes: unknown): boolean;
   ingestCarrierVersion?(version: number): void;
+  /** Drop the packed peer offers and the last solve, keeping the mandate and receipts. */
+  clearCoalition?(): void;
   solve(): SolverResult;
   checkCommit(args: { coalitionId: string; expectedVersion: number; expectedTotalUsd: number }): {
     ok: boolean;

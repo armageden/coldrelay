@@ -56,7 +56,10 @@ bundles a second copy.
 ## Zero-Key federation
 
 `runZeroKeyFederation` (in `apps/coldrelay-desk/src/lib/zero-key-runner.ts`)
-shows a real Consent Card per peer via `engine.requestConsent` (falling back to
+first calls `desk.clearCoalition?.()`: every run starts from an empty
+`CoalitionStore`, so a peer declined this time, or a new SKU, never solves over
+offers and legs packed by a previous run. It then shows a real Consent Card per
+peer via `engine.requestConsent` (falling back to
 `engine.onConsent`) with the runtime's network-consent payload
 (`kind: 'network'`, `peerLabel`, `peerOrigin`, `requestText`, and a zero-cost
 `est`). On "Decline" it never fetches that peer's manifest or bridge; on
@@ -72,6 +75,14 @@ fresh `crypto.randomUUID()` `requestId`. `openPeerConfirmationWindow` opens each
 peer's own `write-window` popup inside a click handler and captures its
 hold / dispatch code. Both functions take an injectable-transport `deps`
 argument so the whole flow runs in unit tests.
+
+`AssistantMount.ingestReceipts` (`apps/coldrelay-desk/public/site.js`) feeds the
+same store from the assistant's own tool runs: a succeeded `get_sealed_offers`
+calls `desk.ingestSupplierBundle`, a succeeded `quote_cold_route` calls
+`desk.ingestCarrierQuotes`, and a succeeded `get_carrier_lanes` (or any result
+with a `carrierId` and an integer `version`) calls
+`desk.ingestCarrierVersion`, so the LLM path pins the carrier version exactly
+like the Zero-Key path.
 
 ## Interaction
 
@@ -94,10 +105,15 @@ argument so the whole flow runs in unit tests.
   vault, is listed under `Kept local (sly_data)`, and never enters a peer
   request. Controls update the desk on `input` but announce on `change`, so
   dragging a slider or typing the note never destroys the control mid-edit.
-- Every vault edit bumps the desk version, so a quoted coalition goes stale:
-  `apps/coldrelay-desk/src/main.ts` tracks the version the arbiter solved at and
-  disables the commit button until the arbiter runs again, on top of
-  `checkCommit` itself.
+- Every vault edit bumps the desk version, so a quoted coalition goes stale.
+  `ColdRelayDesk` records `solvedVersion` in `solve()` and exposes it on
+  `getDeskState()` (`null` after `resetDemoState()`, `clearCoalition()`, or
+  before any solve). `apps/coldrelay-desk/src/main.ts` reads it from the desk
+  state and disables `#commit-hold` while
+  `solvedVersion === null || solvedVersion !== version`, on top of `checkCommit`
+  itself. Because the store owns the value, both the Zero-Key button and the
+  assistant's `solve_coalition` call enable the button, and any mandate edit or
+  commit disables it again.
 
 ## Invariants & Behavior
 
@@ -115,10 +131,15 @@ argument so the whole flow runs in unit tests.
 - **Carrier version.** `CoalitionStore` tracks the carrier's own version
   (`ingestCarrierVersion` / `carrierVersion`, `1` before any carrier read) so
   the `book_cold_dispatch` write fails closed on a stale carrier instead of a
-  hardcoded `1`.
+  hardcoded `1`. Both paths feed it: the runner's `get_carrier_lanes` read and
+  `AssistantMount.ingestReceipts`.
+- **Cleared coalition.** `clearCoalition()` empties the `CoalitionStore`, drops
+  `lastResult`, and resets `solvedVersion` to `null` — it keeps the mandate and
+  the receipts. `resetDemoState()` also clears `solvedVersion`.
 - **Fail-closed commit.** `commit_coalition_hold` runs `checkCommit` first: a
-  stale `expectedVersion` or a `totalCostUsd` gap over `$0.01` returns
-  `{ ok: false, reason }` without mutating; a valid commit seals a
+  stale `expectedVersion`, a non-finite or negative `expectedTotalUsd`, or a
+  `totalCostUsd` gap over `$0.01` returns `{ ok: false, reason }` without
+  mutating the store or bumping the version; a valid commit seals a
   `SignedReceipt`, verifies it, persists it, and bumps the version. The
   workbench's Commit button first asks `engine.onActionConfirm` (the
   `dialog.assistant-review` card) and seals nothing unless it returns `true`.
@@ -129,20 +150,29 @@ argument so the whole flow runs in unit tests.
 
 `apps/coldrelay-desk/tests/desk.test.mjs` covers the four tools, the privacy
 lock, the zero-JSON solve, the per-allocation write schema, the carrier-version
-fallback, the commit guard, the review dialog, and the HOCON rules.
+fallback, the commit guard (including a `NaN` / infinite total), the
+`solvedVersion` staleness rule, the per-run coalition reset, the
+`get_carrier_lanes` receipt ingest, the review dialog, and the HOCON rules.
 `tests/e2e/cross-origin.test.mjs` (run via `npm run test:e2e`) drives a real
 headless Chromium against the four live local origins — consent decline, the
-full split-lot coalition, the `$100`-budget fail-closed banner with the cohort
-note kept off the wire, and stale-version refusal at desk and hub — and is
-listed in `COVERAGE_GLOBS` in `scripts/docs-check.py`, so the docs gate tracks
-it too.
+full split-lot coalition through the commit dialog, all three peer write windows
+(Nordic `HOLD-NB-*`, Meridian `HOLD-MP-*`, CryoRoute `DISPATCH-CR-*`) on their
+own origins, the `Rabies IG` preset (every solo leg breaks the 2h excursion
+ceiling, so `CR-MILKRUN-28` splits), the `Ultra-Cold` preset (`CR-MILKRUN-M20`,
+`-20C`), a `390x844` phone viewport with zero horizontal overflow, the
+`$100`-budget fail-closed banner with the cohort note kept off the wire, and
+stale-version refusal at desk and hub — and is listed in `COVERAGE_GLOBS` in
+`scripts/docs-check.py`, so the docs gate tracks it too. Every suite also
+asserts zero page errors and zero CORS/CSP console errors.
 
 ## Change Impact
 
 - **Hits:** `apps/coldrelay-desk/tests/desk.test.mjs` asserts the four tools, the
   privacy lock, the zero-JSON solve, the per-allocation write schema, the
-  carrier-version fallback, the commit guard, the review dialog, and the HOCON
-  rules; `tests/e2e/cross-origin.test.mjs` drives the live cross-origin flow;
+  carrier-version fallback, the commit guard, the `solvedVersion` staleness rule,
+  the per-run coalition reset, the `get_carrier_lanes` receipt ingest, the review
+  dialog, and the HOCON rules; `tests/e2e/cross-origin.test.mjs` drives the live
+  cross-origin flow;
   `scripts/build-all.mjs` runs the Vite build and the prebuild vendor copy.
 - **Does not hit:** `vendor/agentic-web/**` (copied verbatim),
   `packages/multi-arbiter/**` (vendored read-only into
