@@ -8,6 +8,8 @@ import { renderMandateVault } from './components/mandate-vault';
 import { renderParetoChart } from './components/pareto-chart';
 import { renderReceiptLedger } from './components/receipt-ledger';
 import './styles/workbench.css';
+import { fetchFdaSignal, getCachedFdaSignal, type FdaSignal } from './lib/fda-signal';
+import { evaluateRogueDefense, type RogueDefenseReport } from './lib/rogue-peer';
 import {
   PEERS,
   openPeerConfirmationWindow,
@@ -28,6 +30,41 @@ let SCENARIO_PRESETS: Record<string, Record<string, unknown>>;
 
 /** The Pareto dot the visitor last clicked, or null to follow the Nash winner. */
 let selectedCoalitionId: string | null = null;
+
+/** Whether the adversarial rogue-peer red-team simulation is active on the next run. */
+let roguePeerEnabled = false;
+
+/** Most recent rogue-peer defense summary for the latest solve, or null when off. */
+let lastRogueReport: RogueDefenseReport | null = null;
+
+/** Active openFDA signal for the current mandate SKU. */
+let currentFdaSignal: FdaSignal | null = null;
+let lastFdaSku = '';
+
+function refreshFdaSignal(sku: string): void {
+  if (sku === lastFdaSku) return;
+  lastFdaSku = sku;
+  currentFdaSignal = getCachedFdaSignal(sku);
+  fetchFdaSignal(sku).then((signal) => {
+    if (signal && desk.mandate().sku === sku) {
+      currentFdaSignal = signal;
+      // Update only the Mandate Vault so an async FDA response never wipes `#ledger`
+      // peer-status spans or interrupts a user typing inside the vault.
+      const vault = el('vault');
+      if (!vault.contains(document.activeElement)) {
+        renderMandateVault(vault, desk, buildSanitizedPeerRequest, render, currentFdaSignal);
+      }
+    }
+  }).catch(() => {});
+}
+
+function syncRogueButton(): void {
+  const btn = document.getElementById('rogue-toggle');
+  if (!btn) return;
+  btn.setAttribute('aria-pressed', String(roguePeerEnabled));
+  btn.classList.toggle('active', roguePeerEnabled);
+  btn.textContent = roguePeerEnabled ? 'Rogue Peer Red-Team: ON' : 'Rogue Peer Red-Team: Off';
+}
 
 /**
  * The coalition a commit would seal: the clicked Pareto-frontier dot, or the Nash
@@ -69,8 +106,10 @@ function peerFor(role: string): { origin: string; label: string } {
 }
 
 function render(): void {
-  renderMandateVault(el('vault'), desk, buildSanitizedPeerRequest, render);
-  renderParetoChart(el('pareto'), desk, selectCoalition, selectedCoalitionId);
+  refreshFdaSignal(desk.mandate().sku);
+  syncRogueButton();
+  renderMandateVault(el('vault'), desk, buildSanitizedPeerRequest, render, currentFdaSignal);
+  renderParetoChart(el('pareto'), desk, selectCoalition, selectedCoalitionId, lastRogueReport);
   renderReceiptLedger(el('ledger'), desk, (write: PeerWrite) =>
     openPeerConfirmationWindow(peerFor(write.peerRole), write.action, write.args));
   const result = desk.getLastResult();
@@ -121,14 +160,25 @@ async function runArbiter(): Promise<void> {
     return;
   }
   setStatus('Collecting peer quotes with your consent…');
-  const result = await runZeroKeyFederation(engine, desk, buildSanitizedPeerRequest, {
-    onPending: (peer) => setStatus(`Asking ${peer.label}…`),
-    onDeclined: (peer) => log(`Declined ${peer.label} — no contact made.`),
-    onConnected: (peer) => log(`${peer.label} answered.`),
-    onError: (peer, error) => log(`${peer.label} error: ${error.message}`),
-  });
+  const result = await runZeroKeyFederation(
+    engine,
+    desk,
+    buildSanitizedPeerRequest,
+    {
+      onPending: (peer) => setStatus(`Asking ${peer.label}…`),
+      onDeclined: (peer) => log(`Declined ${peer.label} — no contact made.`),
+      onConnected: (peer) => log(`${peer.label} answered.`),
+      onError: (peer, error) => log(`${peer.label} error: ${error.message}`),
+    },
+    {},
+    { includeRoguePeer: roguePeerEnabled },
+  );
   if (result) {
     selectedCoalitionId = null;
+  }
+  lastRogueReport = result && roguePeerEnabled ? evaluateRogueDefense(result) : null;
+  if (lastRogueReport) {
+    log('Rogue peer red-team injected: bait lot ($1.50/u, 4 d, 6.5 h excursion) + prompt injection neutralized fail-closed.');
   }
   render();
   setStatus(result && result.feasible
@@ -195,9 +245,22 @@ async function init(): Promise<void> {
 
   el('run-arbiter').addEventListener('click', runArbiter);
   el('commit-hold').addEventListener('click', commitHold);
+  document.getElementById('rogue-toggle')?.addEventListener('click', () => {
+    roguePeerEnabled = !roguePeerEnabled;
+    if (!roguePeerEnabled) lastRogueReport = null;
+    syncRogueButton();
+    setStatus(
+      roguePeerEnabled
+        ? 'Rogue Peer Red-Team armed: next arbiter run injects a $1.50 bait lot + prompt-injection attack.'
+        : 'Rogue Peer Red-Team disabled.',
+    );
+    render();
+  });
   el('reset').addEventListener('click', () => {
     desk.resetDemoState();
     selectedCoalitionId = null;
+    roguePeerEnabled = false;
+    lastRogueReport = null;
     el('run-log').replaceChildren();
     setStatus('Demo state reset.');
     render();

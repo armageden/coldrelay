@@ -8,6 +8,7 @@ covers:
 symbols:
   - renderAppTokens
   - discoverApps
+  - stripClientReserves
   - verifyRuntimeIntegrity
   - buildClusterSpecs
 last_verified: 2026-12-10
@@ -33,15 +34,21 @@ Cloudflare Pages site and check it against the Open Agentic Web profile.
 - `scripts/build-all.mjs` builds `@open-agentic/multi-arbiter` first, then for
   each discovered app assembles `dist`: copies the static (or Vite) output,
   vendors `vendor/agentic-web/runtime/` verbatim, renders `__ORIGIN_*__` tokens,
+  strips numeric sealed reserve floors from peer client stores (`stripClientReserves`)
+  when `--target prod` so production reserves live strictly on the Cloudflare edge,
   writes `_headers`, and runs the upstream `vendor/agentic-web/scripts/build_network.mjs`.
   With no configured apps it logs `No apps configured yet` and exits `0`
   (unless `--strict-apps`).
 - `scripts/verify-spec.mjs` runs `build_network.mjs --check`, fails on any
   `WARNING:`/`ERROR:` line, confirms `dist/runtime` is byte-identical to the
-  vendored runtime, and scans JSON, HOCON and JS artifacts for leftover
-  `__ORIGIN_`/`TODO` tokens. The `<placeholder>` scan runs on `.json`/`.hocon`
-  only (HTML tags in JS are literals, not placeholders), and `dist/runtime` is
-  skipped because `verifyRuntimeIntegrity` already proves it byte-identical.
+  vendored runtime, scans JSON, HOCON and JS artifacts for leftover
+  `__ORIGIN_`/`TODO` tokens, and on `--target prod` asserts that every peer ships
+  an edge worker and route map (from `apps/nordic-biovault/public/_worker.js`,
+  `apps/nordic-biovault/public/_routes.json`, and their peer twins) and contains
+  zero numeric reserve floors in its built hub or carrier store. The `<placeholder>`
+  scan runs on `.json`/`.hocon` only (HTML tags in JS are literals, not placeholders),
+  and `dist/runtime` is skipped because `verifyRuntimeIntegrity` already proves
+  it byte-identical.
 - `scripts/dev-cluster.mjs` spawns one `vendor/agentic-web/scripts/serve_site.mjs`
   per role, forwards `SIGINT`/`SIGTERM` to all children, and prints a
   `CLUSTER_READY` sentinel line once all four servers answer their manifests.

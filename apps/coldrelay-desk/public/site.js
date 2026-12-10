@@ -47,7 +47,7 @@ export class AssistantMount {
       const needsKey = !booted.engine.mockLLM
         && (!booted.engine.byokKey || booted.engine.byokKey === 'demo');
       status.textContent = needsKey
-        ? 'Assistant needs your AI provider key. Add it in AI model settings below.'
+        ? 'Zero-Key Federated Workbench is live above. Optional: connect Otari, OpenRouter, or any BYOK key below for chat orchestration.'
         : 'Assistant connected to this page.';
       if (!needsKey) {
         AssistantMount.greet();

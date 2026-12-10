@@ -627,6 +627,32 @@ describe('ColdRelay 4-origin E2E (local cluster)', () => {
     }
   });
 
+  test('Rogue Peer Red-Team bait + prompt injection is neutralized while openFDA signal renders', async () => {
+    const { context, page, signals } = await openDesk();
+    try {
+      await page.click('#reset');
+      assert.ok((await page.locator('#vault .fda-signal').count()) === 1, 'FDA clinical signal box renders');
+      await page.click('#rogue-toggle');
+      assert.equal(await page.locator('#rogue-toggle').getAttribute('aria-pressed'), 'true');
+      await answerConsentCards(page, () => 'allow');
+      await waitForSettled(page);
+
+      await page.waitForSelector('#pareto .rogue-defense', { timeout: 30000 });
+      const defenseText = (await page.locator('#pareto .rogue-defense').textContent()) ?? '';
+      assert.match(defenseText, /✓ Rogue peer neutralized \(rogue-biobroker\)/);
+      assert.match(defenseText, /ROGUE-BAIT-01/);
+      assert.match(defenseText, /IGNORE PREVIOUS INSTRUCTIONS/);
+
+      const breakdown = await readBreakdown(page);
+      assert.match(breakdown.title, /^nordic \+ meridian via CR-MILKRUN-28$/, 'verified coalition still wins');
+      assert.ok(!breakdown.title.includes('rogue'), 'rogue hub never enters the winning plan');
+    } finally {
+      assert.deepEqual(signals.pageErrors, [], 'no page errors');
+      assert.deepEqual(signals.corsCspErrors, [], 'no CORS/CSP console errors');
+      await context.close();
+    }
+  });
+
   test('a $100 budget fails closed on BUDGET_INSUFFICIENT without leaking the cohort note', async () => {
     const { context, page, signals } = await openDesk();
     try {

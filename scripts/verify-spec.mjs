@@ -101,7 +101,7 @@ function parseArgs(argv) {
 }
 
 /** Verify one built app. Returns a list of human-readable failures. */
-export function verifyApp(app, rootDir = process.cwd()) {
+export function verifyApp(app, rootDir = process.cwd(), target = 'local') {
   const dist = join(app.dir, 'dist');
   const failures = [];
   if (!existsSync(dist)) {
@@ -132,12 +132,28 @@ export function verifyApp(app, rootDir = process.cwd()) {
     if (line.startsWith('WARNING:') || line.startsWith('ERROR:')) failures.push(`${dist}: ${line}`);
   }
 
+  if (target === 'prod' && app.config.role !== 'desk') {
+    for (const rel of ['_worker.js', '_routes.json']) {
+      if (!existsSync(join(dist, rel))) {
+        failures.push(`${dist}: missing ${rel} for prod edge-sealed reserves`);
+      }
+    }
+    for (const rel of ['js/hub-store.js', 'js/carrier-store.js']) {
+      const storePath = join(dist, rel);
+      if (!existsSync(storePath)) continue;
+      const body = readFileSync(storePath, 'utf8');
+      if (/\b(floorUnitPrice|freightFloorUsd)\s*:\s*-?\d/.test(body)) {
+        failures.push(`${storePath}: prod client JS still embeds numeric sealed reserves`);
+      }
+    }
+  }
+
   failures.push(...scanForLeaks(dist));
   return failures;
 }
 
 export function main(argv = process.argv.slice(2)) {
-  const { strictApps } = parseArgs(argv);
+  const { target, strictApps } = parseArgs(argv);
   const rootDir = process.cwd();
   const apps = discoverApps(rootDir);
   if (apps.length === 0) {
@@ -151,7 +167,7 @@ export function main(argv = process.argv.slice(2)) {
 
   const failures = [];
   for (const app of apps) {
-    failures.push(...verifyApp(app, rootDir));
+    failures.push(...verifyApp(app, rootDir, target));
   }
   if (failures.length > 0) {
     for (const failure of failures) console.error(`ERROR: ${failure}`);

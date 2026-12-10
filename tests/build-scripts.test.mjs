@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { renderAppTokens, discoverApps } from '../scripts/build-all.mjs';
+import { renderAppTokens, discoverApps, stripClientReserves } from '../scripts/build-all.mjs';
 import { verifyRuntimeIntegrity, findTokenLeaks } from '../scripts/verify-spec.mjs';
 import { buildClusterSpecs } from '../scripts/dev-cluster.mjs';
 import { resolveOrigins } from '../scripts/origins.mjs';
@@ -120,4 +120,13 @@ test('buildClusterSpecs maps each role to exact serve_site.mjs args', () => {
   assert.deepEqual(byRole.cryoroute.args, ['--host', '127.0.0.1', '--port', '8083']);
 
   assert.equal(byRole.desk.dir, join('apps/coldrelay-desk', 'dist'));
+});
+
+test('stripClientReserves replaces numeric reserve floors with null for prod bundles', () => {
+  const src = '{ lotId: "NB-INS-01", listUnitPrice: 10.5, floorUnitPrice: 6.2, freightFloorUsd: 640 }';
+  const stripped = stripClientReserves(src);
+  assert.ok(stripped.includes('listUnitPrice: 10.5'), 'list price remains');
+  assert.ok(stripped.includes('floorUnitPrice: null'), 'unit floor stripped');
+  assert.ok(stripped.includes('freightFloorUsd: null'), 'freight floor stripped');
+  assert.ok(!/\b(floorUnitPrice|freightFloorUsd)\s*:\s*\d/.test(stripped));
 });

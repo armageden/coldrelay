@@ -6,6 +6,7 @@
 // works under a Trusted Types policy.
 
 import type { BuildSanitizedPeerRequest, DeskLike } from '../lib/types';
+import type { FdaSignal } from '../lib/fda-signal';
 
 const SKUS = ['INS-GLAR-100', 'MCV4-CONJ-10', 'RAB-IG-150', 'MRNA-RESP-20'];
 const BANDS = ['2-8C', '-20C'];
@@ -77,6 +78,7 @@ export function renderMandateVault(
   desk: DeskLike,
   buildSanitizedPeerRequest: BuildSanitizedPeerRequest,
   onChange?: () => void,
+  fdaSignal?: FdaSignal | null,
 ): void {
   const mandate = desk.mandate();
   const vault = vaultSnapshot(desk);
@@ -106,6 +108,34 @@ export function renderMandateVault(
     ),
   );
   root.append(grid);
+
+  if (fdaSignal) {
+    const fda = document.createElement('div');
+    fda.className = 'fda-signal';
+    fda.setAttribute('aria-label', 'Live U.S. FDA clinical signal');
+    const head = document.createElement('div');
+    head.className = 'fda-signal-head';
+    const pill = document.createElement('span');
+    pill.className = `badge ${fdaSignal.source === 'openFDA live' ? 'verified' : 'selected'}`;
+    pill.textContent = fdaSignal.source === 'openFDA live' ? '● openFDA Live' : 'FDA Baseline';
+    const link = document.createElement('a');
+    link.href = fdaSignal.sourceUrl;
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    link.textContent = fdaSignal.endpointLabel;
+    head.append(pill, link);
+
+    const prod = document.createElement('p');
+    prod.className = 'fda-signal-product';
+    prod.textContent = fdaSignal.productName;
+
+    const meta = document.createElement('p');
+    meta.className = 'fda-signal-meta';
+    meta.textContent = `${fdaSignal.detail} · ${fdaSignal.company} (${fdaSignal.updated})`;
+
+    fda.append(head, prod, meta);
+    root.append(fda);
+  }
 
   const weights = document.createElement('div');
   weights.className = 'vault-weights';

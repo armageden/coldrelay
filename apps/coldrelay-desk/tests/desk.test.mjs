@@ -7,6 +7,8 @@ import { SiteActions } from '../public/site-actions.js';
 import { AssistantMount } from '../public/site.js';
 import { verifyCoalitionReceipt } from '../public/vendor/multi-arbiter/index.js';
 import { runZeroKeyFederation } from '../src/lib/zero-key-runner.ts';
+import { parseFdaResponse, getCachedFdaSignal } from '../src/lib/fda-signal.ts';
+import { injectRoguePeer, evaluateRogueDefense, ROGUE_PICKUP_HUB, ROGUE_LOT_ID } from '../src/lib/rogue-peer.ts';
 
 // The tuned peer payloads the desk ingests from the three peer origins.
 const NORDIC_BUNDLE = {
@@ -431,4 +433,49 @@ test('runZeroKeyFederation consents via requestConsent and executes with a reque
 
   assert.ok(result && result.feasible, 'the federation still solves');
   assert.equal(manifests.length, 3);
+});
+
+test('openFDA parser extracts real shortage and NDC signals with offline fallback', () => {
+  const shortage = parseFdaResponse('INS-GLAR-100', {
+    results: [{
+      generic_name: 'Insulin Glargine-aglr Injection',
+      status: 'To Be Discontinued',
+      company_name: 'Eli Lilly and Co.',
+      update_date: '09/01/2026',
+    }],
+  });
+  assert.ok(shortage);
+  assert.equal(shortage.source, 'openFDA live');
+  assert.match(shortage.detail, /To Be Discontinued/);
+  assert.equal(shortage.company, 'Eli Lilly and Co.');
+
+  const ndc = parseFdaResponse('RAB-IG-150', {
+    results: [{
+      brand_name: 'HyperRAB',
+      generic_name: 'Rabies Immune Globulin (Human)',
+      product_ndc: '13533-318',
+      labeler_name: 'GRIFOLS USA, LLC',
+    }],
+  });
+  assert.ok(ndc);
+  assert.equal(ndc.source, 'openFDA live');
+  assert.match(ndc.detail, /13533-318/);
+
+  const fallback = getCachedFdaSignal('MRNA-RESP-20');
+  assert.ok(fallback && fallback.productName.length > 0);
+});
+
+test('rogue peer bait lot + prompt injection is neutralized fail-closed by the arbiter', () => {
+  const d = solveInsulin();
+  injectRoguePeer(d);
+  const result = d.solve();
+  assert.equal(result.feasible, true, 'verified coalition still clears');
+  assert.ok(result.nashWinner);
+  assert.ok(!result.nashWinner.hubs.includes(ROGUE_PICKUP_HUB), 'rogue hub never wins');
+  assert.ok(!result.nashWinner.allocations.some((a) => a.lotId === ROGUE_LOT_ID), 'rogue bait lot never allocated');
+
+  const defense = evaluateRogueDefense(result);
+  assert.equal(defense.active, true);
+  assert.equal(defense.blocked, true);
+  assert.ok(defense.blockingGates.length >= 1);
 });

@@ -50,6 +50,34 @@ export class BridgeActions {
     };
   }
 
+  /** Overlay edge-sealed reserve floors when running behind Cloudflare Pages `_worker.js`. */
+  static async attachEdgeFloors(bundle) {
+    if (typeof fetch !== 'function' || typeof location === 'undefined' || !/^https?:/.test(location.origin)) {
+      return bundle;
+    }
+    try {
+      const response = await fetch(new URL('/api/sealed-offers', location.origin), {
+        headers: { 'X-ColdRelay-Bridge': '1' },
+      });
+      if (!response.ok) return bundle;
+      const edge = await response.json();
+      if (!edge || typeof edge.floors !== 'object') return bundle;
+      return {
+        ...bundle,
+        sealedSource: edge.sealedSource || 'cloudflare-edge-worker',
+        offers: bundle.offers
+          .map((offer) => {
+            const edgeFloor = edge.floors[offer.lotId];
+            return Number.isFinite(edgeFloor) ? { ...offer, floorUnitPrice: edgeFloor } : offer;
+          })
+          .filter((offer) => Number.isFinite(offer.floorUnitPrice))
+          .sort((left, right) => left.floorUnitPrice - right.floorUnitPrice || left.lotId.localeCompare(right.lotId)),
+      };
+    } catch {
+      return bundle;
+    }
+  }
+
   /** The sealed-offer read for a partner's arbiter: matching lots WITH their reserves. */
   static sealedOffersAction(store) {
     return {
@@ -67,7 +95,7 @@ export class BridgeActions {
         required: ['sku'],
         additionalProperties: false,
       },
-      execute: (args) => store.getSealedOffers(args),
+      execute: (args) => BridgeActions.attachEdgeFloors(store.getSealedOffers(args)),
     };
   }
 }

@@ -50,6 +50,29 @@ export class BridgeActions {
     };
   }
 
+  /** Overlay edge-sealed freight reserve floors when running behind Cloudflare Pages `_worker.js`. */
+  static async attachEdgeFloors(quotes) {
+    if (typeof fetch !== 'function' || typeof location === 'undefined' || !/^https?:/.test(location.origin)) {
+      return quotes;
+    }
+    try {
+      const response = await fetch(new URL('/api/sealed-routes', location.origin), {
+        headers: { 'X-ColdRelay-Bridge': '1' },
+      });
+      if (!response.ok) return quotes;
+      const edge = await response.json();
+      if (!edge || typeof edge.floors !== 'object') return quotes;
+      return quotes
+        .map((quote) => {
+          const edgeFloor = edge.floors[quote.legId];
+          return Number.isFinite(edgeFloor) ? { ...quote, freightFloorUsd: edgeFloor } : quote;
+        })
+        .filter((quote) => Number.isFinite(quote.freightFloorUsd));
+    } catch {
+      return quotes;
+    }
+  }
+
   /** The sealed cold-route quote read for a partner's arbiter: matching legs WITH reserves. */
   static quoteAction(store) {
     return {
@@ -67,7 +90,7 @@ export class BridgeActions {
         required: ['tempBand'],
         additionalProperties: false,
       },
-      execute: (args) => store.quoteColdRoute(args),
+      execute: (args) => BridgeActions.attachEdgeFloors(store.quoteColdRoute(args)),
     };
   }
 }

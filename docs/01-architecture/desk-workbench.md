@@ -151,28 +151,25 @@ like the Zero-Key path.
   `dialog.assistant-review` card) and seals nothing unless it returns `true`.
 - **Preview-only reads.** The bridge shares only `get_desk_state`
   (`callerOrigins: ["*"]`); the mandate and peer floors never cross it.
+- **Live openFDA grounding & Rogue-Peer Red-Team.** `apps/coldrelay-desk/src/lib/fda-signal.ts`
+  fetches live U.S. FDA Drug Shortages and NDC records (`api.fda.gov`, CORS `*`,
+  offline baseline fallback) for the Mandate Vault without re-rendering `#ledger`.
+  `apps/coldrelay-desk/src/lib/rogue-peer.ts` powers the optional topbar red-team
+  toggle, injecting a `$1.50` bait lot (`4d`, `6.5h` excursion) + prompt-injection
+  text so judges watch `@open-agentic/multi-arbiter` neutralize it fail-closed.
 
 ## Tests
 
-`apps/coldrelay-desk/tests/desk.test.mjs` covers the four tools, the privacy
-lock, the zero-JSON solve, the per-allocation write schema, the carrier-version
-fallback, the commit guard (including a `NaN` / infinite total), the
-`solvedVersion` staleness rule, the per-run coalition reset, the
-`get_carrier_lanes` receipt ingest, the review dialog, and the HOCON rules.
-`tests/e2e/cross-origin.test.mjs` (run via `npm run test:e2e`) drives a real
-headless Chromium against the four live local origins — consent decline, the
-full split-lot coalition through the commit dialog, all three peer write windows
-(Nordic `HOLD-NB-*`, Meridian `HOLD-MP-*`, CryoRoute `DISPATCH-CR-*`) on their
-own origins, the `Rabies IG` preset (every solo leg breaks the 2h excursion
-ceiling, so `CR-MILKRUN-28` splits), the `Ultra-Cold` preset (`CR-MILKRUN-M20`,
-`-20C`), a `390x844` phone viewport with zero horizontal overflow, a
-`1440x900` desktop run that commits the 64-char SHA-256 digest and asserts no
-page overflow, every vault input inside the Mandate Vault, and at most three
-anchor labels inside the plot, the
-`$100`-budget fail-closed banner with the cohort note kept off the wire, and
-stale-version refusal at desk and hub — and is listed in `COVERAGE_GLOBS` in
-`scripts/docs-check.py`, so the docs gate tracks it too. Every suite also
-asserts zero page errors and zero CORS/CSP console errors.
+`apps/coldrelay-desk/tests/desk.test.mjs` covers the four tools, privacy lock,
+zero-JSON solve, per-allocation write schema, carrier-version fallback, commit
+guard (`NaN`/infinite totals), `solvedVersion` staleness, per-run coalition
+reset, `get_carrier_lanes` ingest, openFDA parsing, rogue-peer neutralization,
+review dialog, and HOCON rules. `tests/e2e/cross-origin.test.mjs` (`npm run test:e2e`)
+runs ten real headless Chromium suites across the four local origins (including
+Rogue Peer Red-Team + openFDA signal, `1440x900` desktop and `390x844` mobile
+zero-overflow, all three peer write windows, extra presets, `$100` fail-closed
+`sly_data` wire audit, and stale-version refusal). Every suite asserts zero page
+and CORS/CSP errors.
 
 ## Change Impact
 
@@ -198,6 +195,8 @@ asserts zero page errors and zero CORS/CSP console errors.
 - Mount: `apps/coldrelay-desk/public/site.js`
 - Bridge: `apps/coldrelay-desk/public/bridge/bridge-actions.js`
 - Runner: `apps/coldrelay-desk/src/lib/zero-key-runner.ts`
+- openFDA signal: `apps/coldrelay-desk/src/lib/fda-signal.ts`
+- Rogue peer red-team: `apps/coldrelay-desk/src/lib/rogue-peer.ts`
 - Types: `apps/coldrelay-desk/src/lib/types.ts`
 - Entry: `apps/coldrelay-desk/src/main.ts`
 - Vault: `apps/coldrelay-desk/src/components/mandate-vault.ts`

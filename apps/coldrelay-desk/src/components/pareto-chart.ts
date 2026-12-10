@@ -6,6 +6,7 @@
 // a fail-closed banner instead of a plot. No innerHTML anywhere.
 
 import type { Candidate, DeskLike, SolverResult } from '../lib/types';
+import type { RogueDefenseReport } from '../lib/rogue-peer';
 
 const SVG = 'http://www.w3.org/2000/svg';
 const W = 460;
@@ -68,6 +69,7 @@ export function renderParetoChart(
   desk: DeskLike,
   onSelect?: (id: string) => void,
   selectedId?: string | null,
+  rogueReport?: RogueDefenseReport | null,
 ): void {
   const result = desk.getLastResult();
   root.replaceChildren();
@@ -232,5 +234,25 @@ export function renderParetoChart(
       );
       root.append(delta);
     }
+  }
+
+  if (rogueReport && rogueReport.active) {
+    const shield = document.createElement('div');
+    shield.className = 'rogue-defense';
+    shield.setAttribute('role', 'status');
+    const title = document.createElement('strong');
+    title.textContent = rogueReport.blocked
+      ? `✓ Rogue peer neutralized (${rogueReport.rogueHubId})`
+      : `✕ Rogue peer not blocked (${rogueReport.rogueHubId})`;
+    const detail = text(
+      `Bait lot ${rogueReport.rogueLotId} ($${rogueReport.baitPriceUsd.toFixed(2)}/unit, 4 d shelf-life, 6.5 h excursion) rejected fail-closed by deterministic gates: ${rogueReport.blockingGates.join(', ')}.`,
+      'rogue-defense-line',
+    );
+    const inj = text(
+      `Prompt-injection string treated as inert data (never executed): “${rogueReport.injectionPayload}”`,
+      'rogue-defense-quote',
+    );
+    shield.append(title, detail, inj);
+    root.append(shield);
   }
 }

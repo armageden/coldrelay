@@ -76,9 +76,25 @@ Registered by `BridgeActions.registerActions` in each hub's
   the bridge read one mutable `HubStore`.
 - **Node-safe storage.** `createStore` uses `localStorage` when present and falls
   back to an in-memory store otherwise, so the peer unit tests run under Node.
-- **Sealed reserves.** `get_hub_catalog` strips `floorUnitPrice`; only
-  `getSealedOffers` exposes it, and the bridge gates that read to the desk origin
-  (`BridgeActions.SEALED_CALLERS`), so no other site can call it.
+- **Edge-sealed reserves & public read-only `/mcp`.** In production (`--target prod`),
+  `scripts/build-all.mjs` strips numeric `floorUnitPrice` and `freightFloorUsd`
+  values from each peer's built store (`apps/nordic-biovault/public/js/hub-store.js`,
+  `apps/meridian-pharmahub/public/js/hub-store.js`, and
+  `apps/cryoroute-carrier/public/js/carrier-store.js`, replacing them with `null`).
+  Each peer ships a route map (`apps/nordic-biovault/public/_routes.json` and its
+  peers', routing only `/api/*` and `/mcp`) and an edge worker
+  (`apps/nordic-biovault/public/_worker.js`, `apps/meridian-pharmahub/public/_worker.js`,
+  `apps/cryoroute-carrier/public/_worker.js`) executed strictly on the Cloudflare
+  edge: `GET /api/sealed-offers` (hubs) and `GET /api/sealed-routes` (carrier)
+  require same-origin bridge headers (`X-ColdRelay-Bridge: 1`,
+  `Sec-Fetch-Site: same-origin`, no `Access-Control-Allow-Origin`) and reject
+  cross-origin callers with `403`, while each peer's bridge module
+  (`apps/nordic-biovault/public/bridge/bridge-actions.js` and its peers') overlays
+  those edge floors before answering the desk. `POST /mcp` exposes a public,
+  CORS-enabled (`*`), read-only Streamable HTTP MCP endpoint (`get_hub_catalog` /
+  `get_carrier_lanes`) with zero reserve floors. Local static runs fall back to
+  the local store's dev numbers so `scripts/dev-cluster.mjs` and unit tests run
+  without Wrangler.
 - **Fail-closed holds.** `checkLotHold` and `placeLotHold` run every check
   before any mutation. Both refuse a non-finite or negative `agreedUnitPrice`,
   and a non-finite or negative `expectedTotalUsd`, before they compare totals —

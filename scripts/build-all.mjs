@@ -92,8 +92,23 @@ function run(command, args, cwd) {
   }
 }
 
+/** Strip sealed reserve numbers from browser-served peer stores in prod builds. */
+export function stripClientReserves(text) {
+  return text.replace(/\b(floorUnitPrice|freightFloorUsd)\s*:\s*-?\d+(?:\.\d+)?/g, '$1: null');
+}
+
+function stripReservesInPeerDist(dist) {
+  for (const rel of ['js/hub-store.js', 'js/carrier-store.js']) {
+    const file = join(dist, rel);
+    if (!existsSync(file)) continue;
+    const before = readFileSync(file, 'utf8');
+    const after = stripClientReserves(before);
+    if (after !== before) writeFileSync(file, after);
+  }
+}
+
 /** Build one app into its `dist/` directory. */
-export function buildApp(app, origins, rootDir = process.cwd()) {
+export function buildApp(app, origins, rootDir = process.cwd(), target = 'local') {
   const dist = join(app.dir, 'dist');
   rmSync(dist, { recursive: true, force: true });
   mkdirSync(dist, { recursive: true });
@@ -108,6 +123,7 @@ export function buildApp(app, origins, rootDir = process.cwd()) {
 
   cpSync(join(rootDir, 'vendor/agentic-web/runtime'), join(dist, 'runtime'), { recursive: true });
   renderTokensInTree(dist, origins);
+  if (target === 'prod') stripReservesInPeerDist(dist);
 
   const peerOrigins = (app.config.partnerRoles ?? []).map((role) => origins[role]).filter(Boolean);
   const networkJsonPath = `/${app.config.network}.network.json`;
@@ -154,7 +170,7 @@ export function main(argv = process.argv.slice(2)) {
 
   const origins = resolveOrigins(target);
   for (const app of apps) {
-    const dist = buildApp(app, origins, rootDir);
+    const dist = buildApp(app, origins, rootDir, target);
     console.log(`built ${app.config.role} -> ${dist}`);
   }
   return 0;

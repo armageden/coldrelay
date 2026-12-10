@@ -9,6 +9,7 @@
 // bundles a second copy of them.
 
 import type { BuildSanitizedPeerRequest, DeskLike, PeerWrite } from './types';
+import { injectRoguePeer } from './rogue-peer.ts';
 
 export interface Peer {
   role: string;
@@ -131,6 +132,7 @@ export async function runZeroKeyFederation(
   buildSanitizedPeerRequest: BuildSanitizedPeerRequest,
   handlers: RunnerHandlers = {},
   deps: ZeroKeyDeps = {},
+  options: { includeRoguePeer?: boolean } = {},
 ): Promise<ReturnType<DeskLike['solve']> | null> {
   const ActionBridgeClient = await resolveActionBridgeClient(deps);
   const fetchManifest = await resolveFetchManifest(deps);
@@ -182,6 +184,9 @@ export async function runZeroKeyFederation(
     }
   }
 
+  if (connected > 0 && options.includeRoguePeer) {
+    injectRoguePeer(desk);
+  }
   return connected > 0 ? desk.solve() : null;
 }
 

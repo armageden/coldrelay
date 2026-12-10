@@ -50,12 +50,18 @@ npx wrangler pages deploy apps/cryoroute-carrier/dist --project-name=cryoroute-c
 npx wrangler pages deploy apps/coldrelay-desk/dist --project-name=coldrelay-desk --branch=main
 ```
 
-Each project serves its `dist` as-is. Pages honors the `dist/_headers` file
-(`scripts/origins.mjs`, `buildHeadersFile`): the public agent JSONs get
-`Access-Control-Allow-Origin: *`, `/bridge/*` stays framable with the CORS
-header and no `X-Frame-Options`, and `/runtime/sandbox-worker.js` keeps its
-blob-only worker CSP. Never add an `X-Frame-Options` or `frame-ancestors`
-header in the dashboard: it would block the cross-origin action bridge.
+Each project serves its `dist` as-is. Pages honors `dist/_headers`
+(`scripts/origins.mjs`, `buildHeadersFile`) for all static paths because each peer's
+route map (`apps/nordic-biovault/public/_routes.json` and its peers') routes only
+`/api/*` and `/mcp` into its edge worker (`apps/nordic-biovault/public/_worker.js`
+and its peers'):
+the public agent JSONs get `Access-Control-Allow-Origin: *`, `/bridge/*` stays
+framable with CORS and no `X-Frame-Options`, `/runtime/sandbox-worker.js` keeps
+its blob-only worker CSP, `/api/sealed-offers` and `/api/sealed-routes` stay
+same-origin edge-only (403 cross-origin), and `POST /mcp` serves public read-only
+catalogs/lanes with CORS `*` and zero reserve floors. Never add an
+`X-Frame-Options` or `frame-ancestors` header in the dashboard: it would block
+the cross-origin action bridge.
 
 ## When a slug differs
 
@@ -88,19 +94,15 @@ the live public origins. It is the post-deploy smoke test for Task 7.
 
 `npm run test:e2e` runs `tests/e2e/cross-origin.test.mjs` (real headless
 Chromium) against the four local origins: it spawns `scripts/dev-cluster.mjs`
-when nothing answers yet, then runs eight suites — a declined consent card
-sends zero requests to that peer; the full split-lot coalition through the
-Pareto breakdown and the irreversible commit dialog; all three peer write
-windows confirmed for real (Nordic `HOLD-NB-*`, Meridian `HOLD-MP-*`,
-CryoRoute `DISPATCH-CR-*`); the `Rabies IG` preset, where every solo leg breaks
-the 2h excursion ceiling and the `CR-MILKRUN-28` split wins; the `Ultra-Cold`
-preset, where the `CR-MILKRUN-M20` `-20C` split wins; a `390x844` phone viewport
-that must not scroll horizontally; a `$100` budget that fails closed with a
-`BUDGET_INSUFFICIENT` banner while the `patientCohortNote`
-(`Clinic-Alpha-VIP`) never reaches a peer request; and a stale version refused
-at both the desk and the Nordic hub. Run `npm run build:all` first so the local
-bundles carry the local origins, and rebuild local again after any
-`--target prod` build.
+when nothing answers yet, then runs ten suites — consent decline, the full
+split-lot coalition through the Pareto breakdown and commit dialog, all three
+peer write windows (`HOLD-NB-*`, `HOLD-MP-*`, `DISPATCH-CR-*`), the `Rabies IG`
+and `Ultra-Cold` presets, `390x844` phone and `1440x900` desktop zero-overflow
+checks, Rogue Peer Red-Team neutralization with the openFDA signal box, the
+`$100` `BUDGET_INSUFFICIENT` fail-closed banner with `Clinic-Alpha-VIP` kept
+off the wire, and stale-version refusal at desk and hub. Run `npm run build:all`
+first so the local bundles carry the local origins, and rebuild local again
+after any `--target prod` build.
 
 The prod build rehearsal also scans the artifacts for local leftovers. Exit `0`
 from `verify-spec` means no `__ORIGIN_` token is left; check the origins too:

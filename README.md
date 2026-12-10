@@ -20,21 +20,29 @@ the visitor confirms on the peer's own site.
 Open [coldrelay-desk.pages.dev](https://coldrelay-desk.pages.dev) and use only
 the workbench. No provider key is needed.
 
-1. **Insulin split-lot.** Keep the Insulin preset (400 units, 2-8°C) and click
-   *Run Coalition Arbiter (Zero-Key Live)*. Allow the three consent cards. The
-   Nash winner is a split between `nordic` and `meridian` that beats any single
-   hub on landed cost and shelf-life.
-2. **Budget fail-closed.** Set Budget USD to `100` and run again. The solve
-   fails closed with `BUDGET_INSUFFICIENT` and `EXCURSION_EXCEEDED` and no
-   winner is chosen.
-3. **Rabies IG excursion gate.** The Rabies IG preset (250 units, 2-8°C) is
-   checked against a 2-hour predicted-excursion limit; a leg over that limit is
-   rejected with `EXCURSION_EXCEEDED`.
-4. **Ultra-Cold corridor.** The Ultra-Cold preset (180 units, −20°C) is checked
-   against a 1.5-hour excursion limit in the `-20C` band.
-5. **Per-peer popups.** Commit the hold, then confirm each write on its own
-   site. Each button opens that peer's confirmation window, so the write
-   happens on the peer's origin, not on the desk.
+1. **Insulin split-lot + live openFDA signal.** Keep the Insulin preset (400 units,
+   2-8°C) — the Mandate Vault fetches live U.S. FDA Drug Shortages data from
+   `api.fda.gov` — and click *Run Coalition Arbiter (Zero-Key Live)*. Allow the
+   three consent cards. Each peer's Cloudflare Pages edge worker (for example
+   `apps/nordic-biovault/public/_worker.js`) supplies its sealed reserves only
+   to same-origin bridge execution (stripped from client JS in production), and
+   the Nash winner splits across `nordic` and `meridian` to beat any solo hub on
+   landed cost (`−$984.26`) and shelf-life (`+20 d`).
+2. **Rogue Peer Red-Team.** Toggle *Rogue Peer Red-Team: ON* in the header and
+   run again. A malicious peer injects a `$1.50/unit` bait lot (`4 d` shelf-life,
+   `6.5 h` excursion) carrying a prompt-injection string; deterministic gates
+   neutralize it fail-closed while the verified `nordic + meridian` coalition
+   still wins.
+3. **Budget fail-closed.** Click *Reset Demo*, set Budget USD to `100`, and run
+   again. The solve fails closed with `BUDGET_INSUFFICIENT` and no winner is
+   chosen.
+4. **Rabies IG & Ultra-Cold corridors.** The Rabies IG preset (250 units, 2-8°C)
+   enforces a 2-hour excursion ceiling; the Ultra-Cold preset (180 units, −20°C)
+   enforces a 1.5-hour ceiling on the `-20C` corridor.
+5. **Per-peer popups & public `/mcp`.** Commit the hold, then confirm each write
+   on its own peer origin (`HOLD-NB-*`, `HOLD-MP-*`, `DISPATCH-CR-*`). All three
+   peers also expose a public, CORS-enabled, read-only Streamable HTTP `/mcp`
+   endpoint serving catalogs/lanes with zero reserve floors.
 
 ## The four origins
 
@@ -73,8 +81,13 @@ API and the receipt verification contract.
 
 Privacy invariants, enforced end to end: buyer `sly_data` (`maxBudgetUsd`,
 `minRemainingShelfLifeDays`, weights, `patientCohortNote`) never leaves the desk;
-peer floors (`floorUnitPrice`, `freightFloorUsd`) stay inside sealed
-arbiter-only payloads and never enter a prompt, a request, or the rendered UI.
+in production, peer reserve floors (`floorUnitPrice`, `freightFloorUsd`) are
+stripped from browser-served JS and served exclusively by each peer's edge
+worker (`apps/nordic-biovault/public/_worker.js`,
+`apps/meridian-pharmahub/public/_worker.js`, and
+`apps/cryoroute-carrier/public/_worker.js`) to same-origin bridge requests
+(`403` cross-origin), never entering public `/mcp`, prompts, receipts, or
+rendered UI.
 
 ## Two ways to run the desk
 

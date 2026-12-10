@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 
 import { CARRIER_ID, INITIAL_LEGS, CarrierStore } from '../public/js/carrier-store.js';
 import { BridgeActions } from '../public/bridge/bridge-actions.js';
+import { handleRequest } from '../public/_worker.js';
 
 // The exact tuned route legs. Change a number here only with the arbiter fixtures: the
 // split-lot milk-run proof and the fail-closed excursion gate depend on them.
@@ -204,4 +205,30 @@ test('bridge lane read is public but sealed reserves and the dispatch write are 
   assert.equal(dispatch.confirmsInWindow, true);
   assert.deepEqual(dispatch.callerOrigins, ['__ORIGIN_DESK__']);
   assert.ok(!dispatch.callerOrigins.includes('*'), 'the dispatch write must never be open to every site');
+});
+
+test('edge _worker gates /api/sealed-routes to same-origin bridge and serves floor-free /mcp', async () => {
+  const crossOrigin = await handleRequest(new Request('https://cryoroute-carrier.pages.dev/api/sealed-routes', {
+    headers: { Origin: 'https://evil.example', 'Sec-Fetch-Site': 'cross-site', 'X-ColdRelay-Bridge': '1' },
+  }));
+  assert.equal(crossOrigin.status, 403);
+  assert.equal(crossOrigin.headers.get('Access-Control-Allow-Origin'), null);
+
+  const sameOrigin = await handleRequest(new Request('https://cryoroute-carrier.pages.dev/api/sealed-routes?tempBand=2-8C', {
+    headers: { 'Sec-Fetch-Site': 'same-origin', 'X-ColdRelay-Bridge': '1' },
+  }));
+  assert.equal(sameOrigin.status, 200);
+  const sealedBody = await sameOrigin.json();
+  assert.equal(sealedBody.floors['CR-MILKRUN-28'], 640);
+
+  const mcpCall = await handleRequest(new Request('https://cryoroute-carrier.pages.dev/mcp', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'get_carrier_lanes', arguments: { tempBand: '2-8C' } } }),
+  }));
+  assert.equal(mcpCall.status, 200);
+  assert.equal(mcpCall.headers.get('Access-Control-Allow-Origin'), '*');
+  const mcpText = await mcpCall.text();
+  assert.ok(mcpText.includes('CR-MILKRUN-28'));
+  assert.ok(!mcpText.includes('freightFloorUsd'), 'public /mcp must never leak freight reserve floors');
 });

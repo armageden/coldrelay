@@ -1,0 +1,182 @@
+// Cloudflare Pages edge Worker for Meridian PharmaHub.
+//
+// Executed strictly on the Cloudflare edge (never served publicly). Routed via
+// `_routes.json` for `/api/*` and `/mcp` only so all static assets keep `_headers`.
+//
+// 1. GET /api/sealed-offers: returns edge-sealed reserve floors strictly to same-origin
+//    bridge requests (rejects cross-origin callers with 403, never sets CORS *).
+// 2. POST /mcp: public read-only Streamable HTTP MCP (2025-06-18) exposing the public
+//    lot catalog (`get_hub_catalog`), never exposing `floorUnitPrice`.
+
+const HUB_ID = 'meridian-pharmahub';
+const PICKUP_HUB = 'meridian';
+const PROTOCOL_VERSION = '2025-06-18';
+
+const PUBLIC_LOTS = [
+  { lotId: 'MP-INS-01', sku: 'INS-GLAR-100', unitsAvailable: 220, listUnitPrice: 11.0, remainingShelfLifeDays: 72, tempBand: '2-8C', pickupHub: PICKUP_HUB },
+  { lotId: 'MP-INS-02', sku: 'INS-GLAR-100', unitsAvailable: 200, listUnitPrice: 27.5, remainingShelfLifeDays: 52, tempBand: '2-8C', pickupHub: PICKUP_HUB },
+  { lotId: 'MP-MCV-01', sku: 'MCV4-CONJ-10', unitsAvailable: 250, listUnitPrice: 13.5, remainingShelfLifeDays: 78, tempBand: '2-8C', pickupHub: PICKUP_HUB },
+  { lotId: 'MP-RAB-01', sku: 'RAB-IG-150', unitsAvailable: 150, listUnitPrice: 34.5, remainingShelfLifeDays: 65, tempBand: '2-8C', pickupHub: PICKUP_HUB },
+  { lotId: 'MP-MRNA-01', sku: 'MRNA-RESP-20', unitsAvailable: 120, listUnitPrice: 42.0, remainingShelfLifeDays: 92, tempBand: '-20C', pickupHub: PICKUP_HUB },
+];
+
+// Authoritative sealed reserve floors: edge-only in production, stripped from client JS.
+const SEALED_FLOORS = Object.freeze({
+  'MP-INS-01': 6.6,
+  'MP-INS-02': 19.0,
+  'MP-MCV-01': 8.8,
+  'MP-RAB-01': 23.0,
+  'MP-MRNA-01': 29.5,
+});
+
+const MCP_CORS = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+  'Access-Control-Allow-Headers': 'Content-Type, Accept, Mcp-Session-Id',
+};
+
+function json(body, status = 200, extraHeaders = {}) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/json; charset=utf-8', ...extraHeaders },
+  });
+}
+
+function isSameOriginBridgeRequest(request, url) {
+  if (request.headers.get('X-ColdRelay-Bridge') !== '1') return false;
+  const fetchSite = request.headers.get('Sec-Fetch-Site');
+  if (fetchSite && fetchSite !== 'same-origin') return false;
+  const origin = request.headers.get('Origin');
+  if (origin && origin !== url.origin) return false;
+  const referer = request.headers.get('Referer');
+  if (referer) {
+    try {
+      if (new URL(referer).origin !== url.origin) return false;
+    } catch {
+      return false;
+    }
+  }
+  return true;
+}
+
+function handleSealedOffers(request, url) {
+  if (request.method !== 'GET') {
+    return json({ ok: false, reason: 'Method not allowed.' }, 405, { 'Cache-Control': 'no-store' });
+  }
+  if (!isSameOriginBridgeRequest(request, url)) {
+    return json(
+      { ok: false, reason: 'Sealed reserves are restricted to same-origin bridge execution.' },
+      403,
+      { 'Cache-Control': 'no-store' },
+    );
+  }
+  const sku = url.searchParams.get('sku') || '';
+  const floors = {};
+  for (const lot of PUBLIC_LOTS) {
+    if (!sku || lot.sku === sku) floors[lot.lotId] = SEALED_FLOORS[lot.lotId];
+  }
+  return json(
+    { hubId: HUB_ID, pickupHub: PICKUP_HUB, sealedSource: 'cloudflare-edge-worker', floors },
+    200,
+    { 'Cache-Control': 'no-store', Vary: 'Origin, Sec-Fetch-Site' },
+  );
+}
+
+async function handleMcp(request) {
+  if (request.method === 'OPTIONS') {
+    return new Response(null, { status: 204, headers: MCP_CORS });
+  }
+  if (request.method === 'GET') {
+    return json(
+      {
+        name: HUB_ID,
+        protocol: 'mcp-streamable-http',
+        protocolVersion: PROTOCOL_VERSION,
+        readOnly: true,
+        tools: ['get_hub_catalog'],
+      },
+      200,
+      MCP_CORS,
+    );
+  }
+  if (request.method !== 'POST') {
+    return json({ jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Use POST for JSON-RPC.' } }, 405, MCP_CORS);
+  }
+
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Invalid JSON.' } }, 400, MCP_CORS);
+  }
+
+  const id = body?.id ?? null;
+  const method = body?.method;
+
+  if (method === 'initialize') {
+    return json({
+      jsonrpc: '2.0',
+      id,
+      result: {
+        protocolVersion: PROTOCOL_VERSION,
+        capabilities: { tools: {} },
+        serverInfo: { name: HUB_ID, version: '1.0.0' },
+      },
+    }, 200, MCP_CORS);
+  }
+
+  if (method === 'notifications/initialized') {
+    return new Response(null, { status: 202, headers: MCP_CORS });
+  }
+
+  if (method === 'tools/list') {
+    return json({
+      jsonrpc: '2.0',
+      id,
+      result: {
+        tools: [
+          {
+            name: 'get_hub_catalog',
+            description: 'Read Meridian PharmaHub public biologics lot catalog (list prices, shelf life, temperature band; never sealed reserves).',
+            inputSchema: {
+              type: 'object',
+              properties: { sku: { type: 'string', description: 'Optional SKU filter.' } },
+              additionalProperties: false,
+            },
+          },
+        ],
+      },
+    }, 200, MCP_CORS);
+  }
+
+  if (method === 'tools/call') {
+    const toolName = body?.params?.name;
+    const args = body?.params?.arguments || {};
+    if (toolName !== 'get_hub_catalog') {
+      return json({ jsonrpc: '2.0', id, error: { code: -32602, message: `Unknown tool: ${toolName}` } }, 200, MCP_CORS);
+    }
+    const sku = typeof args.sku === 'string' && args.sku ? args.sku : '';
+    const lots = PUBLIC_LOTS.filter((lot) => (sku ? lot.sku === sku : true));
+    const payload = { hubId: HUB_ID, pickupHub: PICKUP_HUB, lots };
+    return json({
+      jsonrpc: '2.0',
+      id,
+      result: {
+        content: [{ type: 'text', text: JSON.stringify(payload) }],
+        structuredContent: payload,
+      },
+    }, 200, MCP_CORS);
+  }
+
+  return json({ jsonrpc: '2.0', id, error: { code: -32601, message: `Method not found: ${method}` } }, 200, MCP_CORS);
+}
+
+export async function handleRequest(request, env = null) {
+  const url = new URL(request.url);
+  if (url.pathname === '/api/sealed-offers') return handleSealedOffers(request, url);
+  if (url.pathname === '/mcp') return handleMcp(request);
+  if (env?.ASSETS) return env.ASSETS.fetch(request);
+  return json({ ok: false, reason: 'Not found.' }, 404);
+}
+
+export default { fetch: handleRequest };

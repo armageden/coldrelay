@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 
 import { HUB_ID, PICKUP_HUB, INITIAL_LOTS, HubStore } from '../public/js/hub-store.js';
 import { BridgeActions } from '../public/bridge/bridge-actions.js';
+import { handleRequest } from '../public/_worker.js';
 
 // The exact tuned inventory. Change a number here only with the arbiter fixtures: the
 // split-lot Pareto proof depends on these complementary sizes and expiries.
@@ -190,4 +191,30 @@ test('bridge catalog read is public but sealed reserves and the hold write are d
   assert.equal(hold.confirmsInWindow, true);
   assert.deepEqual(hold.callerOrigins, ['__ORIGIN_DESK__']);
   assert.ok(!hold.callerOrigins.includes('*'), 'the hold write must never be open to every site');
+});
+
+test('edge _worker gates /api/sealed-offers to same-origin bridge and serves floor-free /mcp', async () => {
+  const crossOrigin = await handleRequest(new Request('https://meridian-pharmahub.pages.dev/api/sealed-offers', {
+    headers: { Origin: 'https://evil.example', 'Sec-Fetch-Site': 'cross-site', 'X-ColdRelay-Bridge': '1' },
+  }));
+  assert.equal(crossOrigin.status, 403);
+  assert.equal(crossOrigin.headers.get('Access-Control-Allow-Origin'), null);
+
+  const sameOrigin = await handleRequest(new Request('https://meridian-pharmahub.pages.dev/api/sealed-offers?sku=INS-GLAR-100', {
+    headers: { 'Sec-Fetch-Site': 'same-origin', 'X-ColdRelay-Bridge': '1' },
+  }));
+  assert.equal(sameOrigin.status, 200);
+  const sealedBody = await sameOrigin.json();
+  assert.equal(sealedBody.floors['MP-INS-01'], 6.6);
+
+  const mcpCall = await handleRequest(new Request('https://meridian-pharmahub.pages.dev/mcp', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'get_hub_catalog', arguments: { sku: 'INS-GLAR-100' } } }),
+  }));
+  assert.equal(mcpCall.status, 200);
+  assert.equal(mcpCall.headers.get('Access-Control-Allow-Origin'), '*');
+  const mcpText = await mcpCall.text();
+  assert.ok(mcpText.includes('MP-INS-01'));
+  assert.ok(!mcpText.includes('floorUnitPrice'));
 });
