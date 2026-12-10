@@ -93,6 +93,12 @@ like the Zero-Key path.
   coalition` badge, keeps the Nash recommendation badged and priced, and the
   commit button seals the selected Pareto-frontier coalition instead of the
   Nash winner. Clicking the same dot again returns to the Nash recommendation.
+- Dots are drawn in z-order: dominated, then frontier, then the Nash winner on
+  top. Permanent `dot-label` text sits only on anchor dots (`Nash winner`,
+  `Selected`, `Best solo (…)`), never on every dot. A label flips to end at its
+  dot near the right edge, and a label that would collide with an earlier one is
+  nudged vertically, kept clear of the bottom axis. Four numeric ticks mark the
+  cost and shelf-life range, and a legend sits under the plot.
 - An infeasible solve replaces the plot with a fail-closed alert banner
   (`role="alert"`) that names every rejection reason (for example
   `BUDGET_INSUFFICIENT`) and why no coalition cleared; nothing can be committed
@@ -159,7 +165,10 @@ full split-lot coalition through the commit dialog, all three peer write windows
 (Nordic `HOLD-NB-*`, Meridian `HOLD-MP-*`, CryoRoute `DISPATCH-CR-*`) on their
 own origins, the `Rabies IG` preset (every solo leg breaks the 2h excursion
 ceiling, so `CR-MILKRUN-28` splits), the `Ultra-Cold` preset (`CR-MILKRUN-M20`,
-`-20C`), a `390x844` phone viewport with zero horizontal overflow, the
+`-20C`), a `390x844` phone viewport with zero horizontal overflow, a
+`1440x900` desktop run that commits the 64-char SHA-256 digest and asserts no
+page overflow, every vault input inside the Mandate Vault, and at most three
+anchor labels inside the plot, the
 `$100`-budget fail-closed banner with the cohort note kept off the wire, and
 stale-version refusal at desk and hub — and is listed in `COVERAGE_GLOBS` in
 `scripts/docs-check.py`, so the docs gate tracks it too. Every suite also

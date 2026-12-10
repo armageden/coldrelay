@@ -575,6 +575,58 @@ describe('ColdRelay 4-origin E2E (local cluster)', () => {
     }
   });
 
+  test('a 1440x900 desktop never overflows, the vault stays contained, and Pareto labels stay readable', async () => {
+    const viewport = { width: 1440, height: 900 };
+    const { context, page, signals } = await openDesk({ viewport });
+    try {
+      await runFederation(page, () => 'allow');
+      await page.waitForSelector('#pareto svg circle.dot.winner', { timeout: 30000 });
+      await commitWinner(page);
+
+      const layout = await page.evaluate(() => {
+        const vault = document.querySelector('#vault').getBoundingClientRect();
+        const inputs = [...document.querySelectorAll('#vault input, #vault select')]
+          .map((node) => ({ name: node.id || node.name || node.tagName, right: node.getBoundingClientRect().right }));
+        const svg = document.querySelector('#pareto svg').getBoundingClientRect();
+        const labels = [...document.querySelectorAll('#pareto svg text.dot-label')]
+          .map((node) => ({ text: node.textContent, right: node.getBoundingClientRect().right }));
+        const digest = document.querySelector('#ledger .digest');
+        return {
+          scrollWidth: document.documentElement.scrollWidth,
+          innerWidth: window.innerWidth,
+          vaultRight: vault.right,
+          inputs,
+          svgRight: svg.right,
+          labels,
+          digestLength: digest ? (digest.textContent.match(/[0-9a-f]{64}/) ?? [''])[0].length : 0,
+        };
+      });
+
+      assert.ok(
+        layout.scrollWidth <= layout.innerWidth,
+        `the page overflows at 1440px: scrollWidth ${layout.scrollWidth} > innerWidth ${layout.innerWidth}`,
+      );
+      assert.equal(layout.digestLength, 64, 'the 64-char SHA-256 digest renders in the ledger');
+      for (const input of layout.inputs) {
+        assert.ok(
+          input.right <= layout.vaultRight + 1,
+          `vault input "${input.name}" stays inside the Mandate Vault (right ${input.right} > ${layout.vaultRight})`,
+        );
+      }
+      assert.ok(layout.labels.length <= 3, `at most 3 anchor labels, got ${layout.labels.length}`);
+      for (const label of layout.labels) {
+        assert.ok(
+          label.right <= layout.svgRight + 1,
+          `label "${label.text}" stays inside the SVG (right ${label.right} > ${layout.svgRight})`,
+        );
+      }
+    } finally {
+      assert.deepEqual(signals.pageErrors, [], 'no page errors');
+      assert.deepEqual(signals.corsCspErrors, [], 'no CORS/CSP console errors');
+      await context.close();
+    }
+  });
+
   test('a $100 budget fails closed on BUDGET_INSUFFICIENT without leaking the cohort note', async () => {
     const { context, page, signals } = await openDesk();
     try {

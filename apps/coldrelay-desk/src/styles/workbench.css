@@ -92,18 +92,23 @@ body {
   border: 1px solid var(--line);
   border-radius: 12px;
   padding: 1rem 1.1rem;
+  min-width: 0;
 }
 
 .stage {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 1rem;
   align-content: start;
+  min-width: 0;
 }
 
 .drawer {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 1rem;
   align-content: start;
+  min-width: 0;
 }
 
 h1, h2, h3 {
@@ -117,7 +122,7 @@ h2 {
 
 .vault-grid {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: 0.5rem 0.75rem;
 }
 
@@ -133,10 +138,13 @@ h2 {
   gap: 0.2rem;
   font-size: 0.8rem;
   color: var(--muted);
+  min-width: 0;
 }
 
 .vault-field input,
 .vault-field select {
+  width: 100%;
+  min-width: 0;
   font: inherit;
   color: var(--ink);
   padding: 0.35rem 0.45rem;
@@ -152,10 +160,15 @@ h2 {
 
 .vault-weight-row {
   display: grid;
-  grid-template-columns: 120px 1fr;
+  grid-template-columns: 104px minmax(0, 1fr);
   align-items: center;
   gap: 0.5rem;
   font-size: 0.85rem;
+}
+
+.vault-weight-row input[type="range"] {
+  width: 100%;
+  min-width: 0;
 }
 
 .privacy-lock {
@@ -208,9 +221,40 @@ h2 {
 .dot.winner { fill: var(--amber); stroke: var(--ink); }
 
 .dot-label {
+  fill: var(--ink);
+  font-size: 11px;
+  font-weight: 600;
+  paint-order: stroke;
+  stroke: #fff;
+  stroke-width: 3px;
+}
+
+.axis-tick {
   fill: var(--muted);
   font-size: 10px;
 }
+
+.pareto-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem 0.9rem;
+  margin-top: 0.4rem;
+  font-size: 0.75rem;
+  color: var(--muted);
+}
+
+.pareto-legend .swatch {
+  display: inline-block;
+  width: 0.7rem;
+  height: 0.7rem;
+  margin-right: 0.3rem;
+  border-radius: 50%;
+  vertical-align: middle;
+}
+
+.pareto-legend .swatch.winner { background: var(--amber); }
+.pareto-legend .swatch.frontier { background: var(--teal); }
+.pareto-legend .swatch.dominated { background: #cbd5e1; }
 
 .breakdown,
 .delta {
@@ -343,12 +387,14 @@ button.ghost {
 .ledger-line {
   margin: 0.15rem 0;
   font-size: 0.82rem;
-  word-break: break-all;
+  overflow-wrap: anywhere;
 }
 
-.ledger-line.digest {
+.ledger-line.digest,
+.digest {
   font-family: ui-monospace, "SFMono-Regular", Menlo, monospace;
   color: var(--muted);
+  overflow-wrap: anywhere;
 }
 
 .peer-writes-title {
@@ -358,6 +404,7 @@ button.ghost {
 
 .peer-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 0.5rem;
   margin: 0.35rem 0;

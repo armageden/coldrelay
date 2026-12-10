@@ -6,6 +6,36 @@ one cold-chain carrier for sealed offers, solves a split-lot coalition that
 dominates any single-hub deal, and seals each settlement as a WebCrypto receipt
 the visitor confirms on the peer's own site.
 
+## Live Production Origins (4 Distinct Cloudflare Pages Hosts)
+
+| Origin | App | Live URL |
+|---|---|---|
+| desk | `coldrelay_desk` | [coldrelay-desk.pages.dev](https://coldrelay-desk.pages.dev) |
+| nordic | `nordic_biovault` | [nordic-biovault.pages.dev](https://nordic-biovault.pages.dev) |
+| meridian | `meridian_pharmahub` | [meridian-pharmahub.pages.dev](https://meridian-pharmahub.pages.dev) |
+| cryoroute | `cryoroute_carrier` | [cryoroute-carrier.pages.dev](https://cryoroute-carrier.pages.dev) |
+
+## 5-Second Judge Walkthrough (Zero API Key)
+
+Open [coldrelay-desk.pages.dev](https://coldrelay-desk.pages.dev) and use only
+the workbench. No provider key is needed.
+
+1. **Insulin split-lot.** Keep the Insulin preset (400 units, 2-8°C) and click
+   *Run Coalition Arbiter (Zero-Key Live)*. Allow the three consent cards. The
+   Nash winner is a split between `nordic` and `meridian` that beats any single
+   hub on landed cost and shelf-life.
+2. **Budget fail-closed.** Set Budget USD to `100` and run again. The solve
+   fails closed with `BUDGET_INSUFFICIENT` and `EXCURSION_EXCEEDED` and no
+   winner is chosen.
+3. **Rabies IG excursion gate.** The Rabies IG preset (250 units, 2-8°C) is
+   checked against a 2-hour predicted-excursion limit; a leg over that limit is
+   rejected with `EXCURSION_EXCEEDED`.
+4. **Ultra-Cold corridor.** The Ultra-Cold preset (180 units, −20°C) is checked
+   against a 1.5-hour excursion limit in the `-20C` band.
+5. **Per-peer popups.** Commit the hold, then confirm each write on its own
+   site. Each button opens that peer's confirmation window, so the write
+   happens on the peer's origin, not on the desk.
+
 ## The four origins
 
 | App | Role | What it does |
@@ -19,6 +49,12 @@ All four run from four distinct origins — locally `127.0.0.2:8080`,
 `localhost:8081`, `[::1]:8082`, `127.0.0.1:8083` — because same-host deployment
 would share cookies and break the cross-origin demonstration.
 
+## Screenshots
+
+![Pareto workbench after a Zero-Key federation, with the Nash winner and Privacy Lock](assets/screenshots/01-pareto-workbench.png)
+
+![Receipt Ledger with a verified ECDSA P-256 receipt and the three peer confirmation buttons](assets/screenshots/03-peer-write-window.png)
+
 ## The arbiter
 
 `@open-agentic/multi-arbiter` (`packages/multi-arbiter`) is a zero-dependency
@@ -27,6 +63,13 @@ time, and thermal margin, a 1:1 Nash bargaining winner over the feasible range,
 four hard fail-closed gates (`THERMAL_BAND_MISMATCH`, `EXCURSION_EXCEEDED`,
 `SHELF_LIFE_EXPIRED`, `BUDGET_INSUFFICIENT`), and WebCrypto SHA-256 digest plus
 ephemeral ECDSA P-256 receipt sealing with tamper detection.
+
+## Reusable Package: `@open-agentic/multi-arbiter`
+
+The arbiter lives in this monorepo as a standalone package, so other procurement
+or logistics tools can reuse the solver, gates, and receipts without the desk.
+See [packages/multi-arbiter/README.md](packages/multi-arbiter/README.md) for the
+API and the receipt verification contract.
 
 Privacy invariants, enforced end to end: buyer `sly_data` (`maxBudgetUsd`,
 `minRemainingShelfLifeDays`, weights, `patientCohortNote`) never leaves the desk;

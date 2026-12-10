@@ -3,6 +3,7 @@ description: How to build, deploy, and verify the four ColdRelay origins on Clou
 universe: live
 covers:
   - tests/e2e/cross-origin.test.mjs
+  - scripts/smoke-flow2.mjs
 last_verified: 2026-12-10
 ---
 
@@ -21,6 +22,7 @@ Each of the four origins is its own Cloudflare Pages project, built from its own
 - [When a slug differs](#when-a-slug-differs)
 - [Verify after deploy](#verify-after-deploy)
 - [Local rehearsal before the deploy](#local-rehearsal-before-the-deploy)
+- [Live LLM Flow 2 smoke test](#live-llm-flow-2-smoke-test)
 
 ## Build for production
 
@@ -115,12 +117,51 @@ grep -n -E "127\.0\.0\.|localhost|\[::1\]|__ORIGIN_" \
 
 That grep must print nothing before you deploy.
 
+## Live LLM Flow 2 smoke test
+
+`scripts/smoke-flow2.mjs` drives Flow 2 — Live LLM mode — against a live desk
+URL instead of the local cluster. It is opt-in: it spends a real provider key
+and needs the deployed origins, so it is not part of `npm test`.
+
+```
+COLDRELAY_LLM_KEY=<your-key> node scripts/smoke-flow2.mjs
+```
+
+It reads four environment variables, and the key is the only required one:
+
+| Variable | Default |
+|---|---|
+| `COLDRELAY_LLM_KEY` | none; the script prints usage and exits `2` |
+| `COLDRELAY_LLM_ROUTER` | `https://api.otari.ai/api/v1` |
+| `COLDRELAY_LLM_MODEL` | `alibaba/qwen3.8-flash` |
+| `COLDRELAY_DESK_URL` | `https://coldrelay-desk.pages.dev` |
+
+The script seeds the tab's BYOK setup in `sessionStorage` before the page boots,
+so the key never goes in a URL. It then runs two chat turns: the first asks the
+assistant to collect sealed offers and solve the coalition, and every `.ns-consent`
+card is approved as it appears. The first turn must consent all three peers, keep
+each card's request under 140 characters with no cohort note, budget or `6000` in
+it, send no peer request carrying the cohort note, keep `floorUnitPrice` and
+`freightFloorUsd` out of the reply, plot the Pareto winner, and enable
+`#commit-hold`. An enabled button there is the Flow 2 check: the assistant's own
+`solve_coalition` call, not a Zero-Key run, recorded the solved version. The
+second turn asks for the commit, asserts the review dialog names the lots and the
+total, confirms it, then requires the verified receipt badge and the Nordic,
+Meridian and CryoRoute confirm buttons. It prints a JSON summary that never
+holds the key, and exits `1` on any assertion, page error, or CORS/CSP console
+error. A turn counts as in progress while `#ns-msgs .ns-turn-status` is present,
+and bot replies are read from `.ns-msg.bot` minus consent cards and status lines.
+The one tolerated CORS error is the runtime's optional
+`<router origin>/agent-manifest.json` probe; a CORS or CSP error naming any
+ColdRelay origin still fails the run.
+
 ## Change Impact
 
 - **Hits:** `scripts/origins.mjs` (the origins and the `_headers` each deploy
   serves), `scripts/build-all.mjs` (the `dist` folders and their rendered
   tokens), `tests/e2e/cross-origin.test.mjs` (the pre-deploy rehearsal: every
-  peer write window, both extra presets, and the phone viewport).
+  peer write window, both extra presets, and the phone viewport),
+  `scripts/smoke-flow2.mjs` (the opt-in Live LLM smoke test against a live URL).
 - **Does not hit:** `vendor/agentic-web/**`, copied verbatim and never edited.
 - **External consumers:** the four Pages projects; a peer write window opens on
   the peer project's own origin.
