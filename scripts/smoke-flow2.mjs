@@ -14,10 +14,17 @@
 //   COLDRELAY_LLM_KEY=<your-key> node scripts/smoke-flow2.mjs
 //
 // `COLDRELAY_LLM_ROUTER`, `COLDRELAY_LLM_MODEL` and `COLDRELAY_DESK_URL` have
-// defaults. The key is read from the environment only: it is never printed and
-// never put in a URL. Not part of `npm test` or `npm run test:e2e`.
+// defaults. Two more variables are opt-in: `COLDRELAY_LLM_FALLBACK_MODELS` lists
+// the models tried in order when the model before them throws, and
+// `COLDRELAY_IGNORE_HTTPS_ERRORS` turns TLS verification off for a sandbox desk.
+//
+// The key is read from the environment only: it is never printed and never put
+// in a URL. The live run is not part of `npm test` or `npm run test:e2e`;
+// `tests/smoke-flow2.test.mjs` imports the helpers only, so the CLI runner
+// stays behind the `import.meta.url` guard at the bottom.
 
 import assert from 'node:assert/strict';
+import { pathToFileURL } from 'node:url';
 
 import { chromium } from 'playwright';
 
@@ -54,13 +61,17 @@ Optional, with defaults:
   COLDRELAY_LLM_MODEL   default alibaba/qwen3.8-flash
   COLDRELAY_DESK_URL    default https://coldrelay-desk.pages.dev
 
-Provider examples (router and model only; the key stays in the environment):
+Optional, off by default:
+
+  COLDRELAY_LLM_FALLBACK_MODELS  comma-separated model IDs, tried in order when the model before them throws
+  COLDRELAY_IGNORE_HTTPS_ERRORS  1 or true: the browser context accepts invalid certificates (sandboxes only)
+
+Provider examples (the key stays in the environment):
 
   Otari       COLDRELAY_LLM_ROUTER=https://api.otari.ai/api/v1 COLDRELAY_LLM_MODEL=alibaba/qwen3.8-flash
   OpenRouter  COLDRELAY_LLM_ROUTER=https://openrouter.ai/api/v1 COLDRELAY_LLM_MODEL=anthropic/claude-sonnet-4.5
-  DeepSeek    COLDRELAY_LLM_ROUTER=https://tokenharbor.ai/v1 COLDRELAY_LLM_MODEL=deepseek-v4.1-flash:free
-  StepFun     COLDRELAY_LLM_ROUTER=https://tokenharbor.ai/v1 COLDRELAY_LLM_MODEL=step-3.5-flash
-  Token Harbor COLDRELAY_LLM_ROUTER=https://tokenharbor.ai/v1 COLDRELAY_LLM_MODEL=deepseek-v4.1-flash:free`;
+  Token Harbor COLDRELAY_LLM_ROUTER=https://tokenharbor.ai/v1 COLDRELAY_LLM_MODEL=deepseek-v4.1-flash:free
+               COLDRELAY_LLM_FALLBACK_MODELS=deepseek-v4.1-flash,glm-5.3-flash`;
 
 /** Console-error text that means a cross-origin / CSP failure, not a plain 404. */
 function isCorsOrCsp(text) {
@@ -68,23 +79,40 @@ function isCorsOrCsp(text) {
     .test(text);
 }
 
+/** Split a comma-separated environment value into its trimmed, non-empty items. */
+function splitList(value) {
+  return String(value ?? '').split(',').map((item) => item.trim()).filter(Boolean);
+}
+
 /** Read the config from the environment. Exits 2 when the key is absent. */
-function readConfig(env) {
+export function readConfig(env) {
   const key = String(env.COLDRELAY_LLM_KEY ?? '').trim();
   if (!key) {
     console.error(USAGE);
     process.exit(2);
   }
+  // Exact matches only, so no other spelling of the flag turns TLS verification off.
+  const ignoreFlag = env.COLDRELAY_IGNORE_HTTPS_ERRORS;
   return {
     key,
     router: String(env.COLDRELAY_LLM_ROUTER ?? 'https://api.otari.ai/api/v1').trim(),
     model: String(env.COLDRELAY_LLM_MODEL ?? 'alibaba/qwen3.8-flash').trim(),
     deskUrl: String(env.COLDRELAY_DESK_URL ?? 'https://coldrelay-desk.pages.dev').trim(),
+    fallbackModels: splitList(env.COLDRELAY_LLM_FALLBACK_MODELS),
+    ignoreHttpsErrors: ignoreFlag === '1' || ignoreFlag === 'true',
   };
 }
 
+/** The primary model, then each fallback once, in the order they are tried. */
+export function resolveModelChain(config) {
+  const chain = [config.model, ...(config.fallbackModels ?? [])]
+    .map((model) => String(model).trim())
+    .filter(Boolean);
+  return [...new Set(chain)];
+}
+
 /** Remove the key from any text that may be printed. */
-function redact(value, key) {
+export function redact(value, key) {
   const text = typeof value === 'string' ? value : JSON.stringify(value);
   return key ? text.split(key).join('[redacted]') : text;
 }
@@ -183,14 +211,14 @@ async function latestBotText(page) {
   return (await messages.last().textContent()) ?? '';
 }
 
-/** Run the two turns and every assertion. Throws on the first failure. */
-async function smoke(config) {
+/** Run the two turns and every assertion with one model. Throws on the first failure. */
+async function smoke(config, model) {
   const browser = await chromium.launch({ headless: true });
   const summary = {
     ok: false,
     deskUrl: config.deskUrl,
     router: config.router,
-    model: config.model,
+    model,
     consents: [],
     peerRequestCount: 0,
     peerRequestRoles: [],
@@ -206,7 +234,7 @@ async function smoke(config) {
     requestFailures: [],
   };
   try {
-    const context = await browser.newContext();
+    const context = await browser.newContext({ ignoreHTTPSErrors: config.ignoreHttpsErrors });
     const page = await context.newPage();
     const signals = watch(page, new URL(config.router).origin);
     const state = { approved: new Set(), consents: summary.consents };
@@ -229,7 +257,7 @@ async function smoke(config) {
       looseKeyItem: TAB_ITEMS.looseKey,
       modelItem: TAB_ITEMS.model,
       routerItem: TAB_ITEMS.router,
-      model: config.model,
+      model,
       router: config.router,
     });
 
@@ -333,22 +361,55 @@ async function smoke(config) {
   }
 }
 
-const config = readConfig(process.env);
-try {
-  const summary = await smoke(config);
-  console.log(JSON.stringify(summary, null, 2));
-  process.exit(0);
-} catch (error) {
-  const diagnostics = {
-    ok: false,
-    deskUrl: config.deskUrl,
-    router: config.router,
-    model: config.model,
-    error: redact(error?.message ?? String(error), config.key),
-    stack: redact(error?.stack ?? '', config.key).split('\n').slice(0, 6).join('\n'),
-  };
+/**
+ * Try each model in the chain in order and keep the first run that passes.
+ *
+ * A run that throws moves to the next model, so a primary that is unavailable or
+ * drives the desk badly costs one attempt instead of the whole run. Each attempt
+ * is recorded with the key removed from its error. Throws only when every model
+ * failed: the thrown error is the last failure, so its stack still points at what
+ * broke, and it carries `attempts`.
+ */
+export async function runModelChain(config, runOne = smoke) {
+  const chain = resolveModelChain(config);
+  if (chain.length === 0) throw new Error('no model to run: set COLDRELAY_LLM_MODEL');
+  const attempts = [];
+  let last = null;
+  for (const model of chain) {
+    try {
+      const summary = await runOne(config, model);
+      attempts.push({ model, ok: true });
+      return { ...summary, attempts };
+    } catch (error) {
+      const failure = error instanceof Error ? error : new Error(String(error));
+      attempts.push({ model, ok: false, error: redact(failure.message, config.key) });
+      last = failure;
+    }
+  }
+  last.message = `every model in the chain failed; last error: ${last.message}`;
+  last.attempts = attempts;
+  throw last;
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const config = readConfig(process.env);
+  try {
+    const summary = await runModelChain(config);
+    console.log(JSON.stringify(summary, null, 2));
+    process.exit(0);
+  } catch (error) {
+    const diagnostics = {
+      ok: false,
+      deskUrl: config.deskUrl,
+      router: config.router,
+      model: config.model,
+      attempts: error?.attempts ?? [],
+      error: redact(error?.message ?? String(error), config.key),
+      stack: redact(error?.stack ?? '', config.key).split('\n').slice(0, 6).join('\n'),
+    };
   console.error('Flow 2 smoke test failed.');
   console.error(JSON.stringify(diagnostics, null, 2));
-  console.error('Check the desk URL, the provider key, the router and the model, then run again.');
-  process.exit(1);
+    console.error('Check the desk URL, the provider key, the router and the model, then run again.');
+    process.exit(1);
+  }
 }

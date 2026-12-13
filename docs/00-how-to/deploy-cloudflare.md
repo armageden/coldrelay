@@ -129,7 +129,7 @@ and needs the deployed origins, so it is not part of `npm test`.
 COLDRELAY_LLM_KEY=<your-key> node scripts/smoke-flow2.mjs
 ```
 
-It reads four environment variables, and the key is the only required one:
+It reads six environment variables, and the key is the only required one:
 
 | Variable | Default |
 |---|---|
@@ -137,6 +137,8 @@ It reads four environment variables, and the key is the only required one:
 | `COLDRELAY_LLM_ROUTER` | `https://api.otari.ai/api/v1` |
 | `COLDRELAY_LLM_MODEL` | `alibaba/qwen3.8-flash` |
 | `COLDRELAY_DESK_URL` | `https://coldrelay-desk.pages.dev` |
+| `COLDRELAY_LLM_FALLBACK_MODELS` | none; the primary model is the whole chain |
+| `COLDRELAY_IGNORE_HTTPS_ERRORS` | off; certificates are checked |
 
 The script seeds the tab's BYOK setup in `sessionStorage` before the page boots,
 so the key never goes in a URL. It then runs two chat turns: the first asks the
@@ -150,12 +152,44 @@ it, send no peer request carrying the cohort note, keep `floorUnitPrice` and
 second turn asks for the commit, asserts the review dialog names the lots and the
 total, confirms it, then requires the verified receipt badge and the Nordic,
 Meridian and CryoRoute confirm buttons. It prints a JSON summary that never
-holds the key, and exits `1` on any assertion, page error, or CORS/CSP console
+holds the key, and fails a run on any assertion, page error, or CORS/CSP console
 error. A turn counts as in progress while `#ns-msgs .ns-turn-status` is present,
 and bot replies are read from `.ns-msg.bot` minus consent cards and status lines.
 The one tolerated CORS error is the runtime's optional
 `<router origin>/agent-manifest.json` probe; a CORS or CSP error naming any
 ColdRelay origin still fails the run.
+
+`COLDRELAY_LLM_FALLBACK_MODELS` is a comma-separated list of model IDs to try
+after `COLDRELAY_LLM_MODEL`. The chain is the primary model followed by each
+fallback, each listed once and in order, with whitespace trimmed and empty
+entries dropped. A model whose run fails, for any reason above, hands the whole
+run to the next one in a fresh browser, and the first run that passes ends the
+chain. The JSON output carries `attempts`, one `{ model, ok, error }` entry per
+model tried with the key removed from each error, and the script exits `1` only
+when every model in the chain has failed: the primary alone, unless fallbacks
+are set. Each extra model is one more full run against the provider key.
+
+Token Harbor example, the free model first:
+
+```
+COLDRELAY_LLM_KEY=<your-key> \
+COLDRELAY_LLM_ROUTER=https://tokenharbor.ai/v1 \
+COLDRELAY_LLM_MODEL=deepseek-v4.1-flash:free \
+COLDRELAY_LLM_FALLBACK_MODELS=deepseek-v4.1-flash,glm-5.3-flash \
+node scripts/smoke-flow2.mjs
+```
+
+`COLDRELAY_IGNORE_HTTPS_ERRORS` is for a sandbox desk that serves a certificate
+Chromium does not trust, such as a self-signed one. Only `1` or `true` opt in,
+matched exactly: `yes`, `TRUE` or a padded `" true"` keep verification on. When
+set, the script passes `ignoreHTTPSErrors` to `browser.newContext`, and the
+browser context stops checking certificates for every origin the desk contacts.
+Leave it unset for a public desk.
+
+The config, the model chain and the redaction are plain helpers, and `npm test`
+covers them through `tests/smoke-flow2.test.mjs` with a stand-in key and no
+browser. That import must stay free of side effects: the CLI runner sits behind
+an `import.meta.url` guard, so only a direct run reads the environment or exits.
 
 ## Change Impact
 
@@ -163,7 +197,9 @@ ColdRelay origin still fails the run.
   serves), `scripts/build-all.mjs` (the `dist` folders and their rendered
   tokens), `tests/e2e/cross-origin.test.mjs` (the pre-deploy rehearsal: every
   peer write window, both extra presets, and the phone viewport),
-  `scripts/smoke-flow2.mjs` (the opt-in Live LLM smoke test against a live URL).
+  `scripts/smoke-flow2.mjs` (the opt-in Live LLM smoke test against a live URL),
+  `tests/smoke-flow2.test.mjs` (its config, model chain and redaction helpers,
+  without a browser).
 - **Does not hit:** `vendor/agentic-web/**`, copied verbatim and never edited.
 - **External consumers:** the four Pages projects; a peer write window opens on
   the peer project's own origin.
