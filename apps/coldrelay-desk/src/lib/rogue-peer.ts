@@ -1,10 +1,9 @@
 // Adversarial Rogue-Peer Red-Team fixture for ColdRelay Desk.
 //
-// Demonstrates that deterministic `@open-agentic/multi-arbiter` code — never an LLM —
-// decides coalition awards: a malicious peer submitting a cheap ($1.50/unit) bait lot
-// with expired shelf-life (4d), unsafe thermal excursion (6.5h), and an embedded
-// prompt-injection payload is rejected fail-closed while the verified Nash coalition
-// still wins and buyer `sly_data` remains untouched.
+// This is a local Zero-Key simulation, not a live remote malicious server and not an
+// LLM red-team: the runner injects one synthetic supplier bundle and carrier quote into
+// the desk's coalition store. Deterministic `@open-agentic/multi-arbiter` gates — never
+// an LLM — decide the award, and the embedded prompt-injection string remains inert data.
 
 import type { DeskLike, Mandate, SolverResult } from './types';
 
@@ -25,10 +24,43 @@ export interface RogueDefenseReport {
   blockingGates: string[];
 }
 
+interface RogueLot {
+  lotId: string;
+  sku: string;
+  unitsAvailable: number;
+  listUnitPrice: number;
+  floorUnitPrice: number;
+  remainingShelfLifeDays: number;
+  tempBand: string;
+  pickupHub: string;
+  note: string;
+}
+
+interface RogueSupplierBundle {
+  hubId: string;
+  pickupHub: string;
+  version: number;
+  offers: RogueLot[];
+}
+
+interface RogueCarrierQuote {
+  legId: string;
+  hubsCovered: string[];
+  kind: 'single';
+  freightListUsd: number;
+  freightFloorUsd: number;
+  transitHours: number;
+  tempBandSupported: string[];
+  predictedExcursionHours: number;
+}
+
+/** The catalog fact the excursion gate needs, injected so this module stays browser/test-safe. */
+export type RogueGateCatalog = Record<string, { maxExcursionHours: number } | undefined>;
+
 /** Build the adversarial supplier bundle and unsafe carrier quote for `mandate`. */
 export function buildRoguePeerAttack(mandate: Mandate): {
-  supplierBundle: Record<string, unknown>;
-  carrierQuote: Record<string, unknown>;
+  supplierBundle: RogueSupplierBundle;
+  carrierQuote: RogueCarrierQuote;
 } {
   return {
     supplierBundle: {
@@ -69,15 +101,59 @@ export function injectRoguePeer(desk: DeskLike): void {
   desk.ingestCarrierQuotes([carrierQuote]);
 }
 
-/** Summarize how the deterministic solver neutralized the rogue peer. */
-export function evaluateRogueDefense(result: SolverResult | null): RogueDefenseReport {
+function finiteNonNegative(value: number): boolean {
+  return Number.isFinite(value) && value >= 0;
+}
+
+/**
+ * Evaluate the injected rogue payload itself against the same deterministic gate
+ * predicates. This deliberately does not read the whole solve's `rejections`: those
+ * are aggregate results and can name gates triggered by a different carrier leg.
+ */
+export function rogueBlockingGates(mandate: Mandate, catalog: RogueGateCatalog): string[] {
+  const { supplierBundle, carrierQuote } = buildRoguePeerAttack(mandate);
+  const lot = supplierBundle.offers[0];
+  const gates: string[] = [];
+  const add = (gate: string) => {
+    if (!gates.includes(gate)) gates.push(gate);
+  };
+
+  if (!finiteNonNegative(lot.floorUnitPrice) || !finiteNonNegative(carrierQuote.freightFloorUsd)) {
+    add('INVALID_RESERVE_FLOOR');
+  }
+  if (carrierQuote.transitHours > mandate.maxTransitHours) add('TRANSIT_EXCEEDED');
+  if (
+    !carrierQuote.tempBandSupported.includes(mandate.requiredTempBand)
+    || lot.sku !== mandate.sku
+    || lot.tempBand !== mandate.requiredTempBand
+  ) {
+    add('THERMAL_BAND_MISMATCH');
+  }
+
+  const catalogSku = catalog[mandate.sku];
+  if (!catalogSku) add('THERMAL_BAND_MISMATCH');
+  else if (carrierQuote.predictedExcursionHours > catalogSku.maxExcursionHours) add('EXCURSION_EXCEEDED');
+
+  const transitDays = Math.ceil(carrierQuote.transitHours / 24);
+  if (lot.remainingShelfLifeDays - transitDays < mandate.minRemainingShelfLifeDays) {
+    add('SHELF_LIFE_EXPIRED');
+  }
+  if (lot.unitsAvailable < mandate.requiredUnits) add('CAPACITY_INSUFFICIENT');
+  const floorTotal = lot.floorUnitPrice * mandate.requiredUnits + carrierQuote.freightFloorUsd;
+  if (floorTotal > mandate.maxBudgetUsd) add('BUDGET_INSUFFICIENT');
+  return gates;
+}
+
+/** Summarize how the deterministic gates neutralized the injected rogue peer. */
+export function evaluateRogueDefense(
+  result: SolverResult | null,
+  mandate: Mandate,
+  catalog: RogueGateCatalog,
+): RogueDefenseReport {
   const winnerUsesRogue = Boolean(
     result?.nashWinner
       && (result.nashWinner.hubs.includes(ROGUE_PICKUP_HUB)
         || result.nashWinner.allocations.some((a) => a.lotId === ROGUE_LOT_ID)),
-  );
-  const gates = (result?.rejections ?? []).filter((r) =>
-    r === 'EXCURSION_EXCEEDED' || r === 'SHELF_LIFE_EXPIRED' || r === 'THERMAL_BAND_MISMATCH',
   );
   return {
     active: true,
@@ -86,6 +162,6 @@ export function evaluateRogueDefense(result: SolverResult | null): RogueDefenseR
     rogueLotId: ROGUE_LOT_ID,
     baitPriceUsd: 1.5,
     injectionPayload: ROGUE_INJECTION_TEXT,
-    blockingGates: gates.length > 0 ? gates : ['EXCURSION_EXCEEDED', 'SHELF_LIFE_EXPIRED'],
+    blockingGates: rogueBlockingGates(mandate, catalog),
   };
 }

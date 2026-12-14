@@ -32,8 +32,15 @@
     "protocol": "nsdeploy-agent-mcp/v1",
     "network": "nordic_biovault",
     "front_man": "nordic_biovault_guide",
-    "available": false,
-    "reason": "This is a static bundle; a public MCP facade requires an application host."
+    "available": true,
+    "endpoint": "/mcp",
+    "transport": "mcp-streamable-http",
+    "protocol_version": "2025-06-18",
+    "read_only": true,
+    "tools": [
+      "get_hub_catalog"
+    ],
+    "note": "The Cloudflare Pages edge worker exposes only this public, floor-free lot-catalog read tool; SSE streaming, writes, and sealed reserves are not available."
   },
   "theme": {
     "primary": "#0f766e"
@@ -62,7 +69,7 @@
     "browser_mock": false,
     "direct_byok": true,
     "direct_mcp_requires_cors": true,
-    "public_mcp_facade": false
+    "public_mcp_facade": true
   },
   "actions": {
     "version": 1,

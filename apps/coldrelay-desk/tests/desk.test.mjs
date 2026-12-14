@@ -5,10 +5,10 @@ import { readFileSync } from 'node:fs';
 import { SCENARIO_PRESETS, ColdRelayDesk, buildSanitizedPeerRequest, round2, desk } from '../public/js/desk-store.js';
 import { SiteActions } from '../public/site-actions.js';
 import { AssistantMount } from '../public/site.js';
-import { verifyCoalitionReceipt } from '../public/vendor/multi-arbiter/index.js';
+import { verifyCoalitionReceipt, COLDCHAIN_CATALOG } from '../public/vendor/multi-arbiter/index.js';
 import { runZeroKeyFederation } from '../src/lib/zero-key-runner.ts';
 import { parseFdaResponse, getCachedFdaSignal } from '../src/lib/fda-signal.ts';
-import { injectRoguePeer, evaluateRogueDefense, ROGUE_PICKUP_HUB, ROGUE_LOT_ID } from '../src/lib/rogue-peer.ts';
+import { injectRoguePeer, evaluateRogueDefense, rogueBlockingGates, ROGUE_PICKUP_HUB, ROGUE_LOT_ID } from '../src/lib/rogue-peer.ts';
 
 // The tuned peer payloads the desk ingests from the three peer origins.
 const NORDIC_BUNDLE = {
@@ -31,6 +31,7 @@ const CARRIER_QUOTES = [
   { legId: 'CR-NORDIC-28', hubsCovered: ['nordic'], kind: 'single', freightListUsd: 700, freightFloorUsd: 600, transitHours: 20, tempBandSupported: ['2-8C'], predictedExcursionHours: 2.5 },
   { legId: 'CR-MERIDIAN-28', hubsCovered: ['meridian'], kind: 'single', freightListUsd: 750, freightFloorUsd: 650, transitHours: 24, tempBandSupported: ['2-8C'], predictedExcursionHours: 3.0 },
   { legId: 'CR-MILKRUN-28', hubsCovered: ['nordic', 'meridian'], kind: 'consolidated', freightListUsd: 740, freightFloorUsd: 640, transitHours: 18, tempBandSupported: ['2-8C'], predictedExcursionHours: 1.5 },
+  { legId: 'CR-MILKRUN-ECON28', hubsCovered: ['nordic', 'meridian'], kind: 'consolidated', freightListUsd: 640, freightFloorUsd: 540, transitHours: 30, tempBandSupported: ['2-8C'], predictedExcursionHours: 2.8 },
 ];
 
 const SECRETS = ['maxBudgetUsd', 'minRemainingShelfLifeDays', 'patientCohortNote', 'floorUnitPrice', 'freightFloorUsd', 'Northwind'];
@@ -41,13 +42,22 @@ function register(store) {
   return defs;
 }
 
-function solveInsulin() {
-  const d = new ColdRelayDesk();
+function solveInsulin(storage = null) {
+  const d = new ColdRelayDesk(storage);
   d.setMandate({ ...SCENARIO_PRESETS.insulin400, patientCohortNote: 'Oncology ward B', clinicName: 'Northwind Clinic' });
   d.ingestSupplierBundle(NORDIC_BUNDLE);
   d.ingestSupplierBundle(MERIDIAN_BUNDLE);
   d.ingestCarrierQuotes(CARRIER_QUOTES);
   return d;
+}
+
+function memoryStorage() {
+  const data = new Map();
+  return {
+    getItem: (key) => (data.has(key) ? data.get(key) : null),
+    setItem: (key, value) => data.set(key, String(value)),
+    removeItem: (key) => data.delete(key),
+  };
 }
 
 test('site actions register the four agentTools with the right effects', () => {
@@ -92,7 +102,7 @@ test('solve_coalition runs on empty JSON args and returns a split-lot Nash winne
   const summary = defs.get('solve_coalition').execute({});
   assert.equal(summary.ok, true);
   assert.equal(summary.feasible, true);
-  assert.ok(summary.paretoCount >= 1);
+  assert.ok(summary.paretoCount >= 2, 'the insulin preset exposes a multi-point frontier');
 
   const json = JSON.stringify(summary);
   assert.ok(!json.includes('floorUnitPrice'));
@@ -102,11 +112,27 @@ test('solve_coalition runs on empty JSON args and returns a split-lot Nash winne
   assert.equal(full.feasible, true);
   assert.ok(full.nashWinner, 'a Nash winner exists');
   assert.deepEqual([...full.nashWinner.hubs].sort(), ['meridian', 'nordic'], 'the winner is a two-hub split');
+  assert.equal(full.nashWinner.legId, 'CR-MILKRUN-28');
+  assert.equal(full.nashWinner.totalCostUsd, 4097.5);
+  assert.equal(full.nashWinner.surplus, 0.5);
+  assert.ok(full.nashWinner.surplus > 0 && full.nashWinner.surplus < 1, 'the default preset settles inside the bargaining range');
+  assert.equal(full.paretoFrontier.length, 2, 'fast/safe and cheaper/slower milk-runs are both non-dominated');
+  const economy = full.paretoFrontier.find((candidate) => candidate.legId === 'CR-MILKRUN-ECON28');
+  assert.ok(economy, 'the economy milk-run reaches the frontier');
+  assert.equal(economy.totalCostUsd, 3997.5);
+  assert.equal(economy.effectiveShelfLifeDays, 66);
+  assert.equal(economy.transitHours, 30);
+  assert.ok(economy.totalCostUsd < full.nashWinner.totalCostUsd, 'the economy point is the cheaper trade-off');
+
   const solos = full.candidates.filter((candidate) => candidate.hubs.length === 1);
   assert.ok(solos.length > 0, 'solo coalitions were considered');
   for (const solo of solos) {
     assert.equal(solo.dominated, true, `${solo.coalitionId} must be dominated by the split`);
   }
+  const bestSolo = solos.reduce((best, solo) => (solo.totalCostUsd < best.totalCostUsd ? solo : best));
+  assert.equal(bestSolo.totalCostUsd, 5536.38);
+  assert.equal(round2(bestSolo.totalCostUsd - full.nashWinner.totalCostUsd), 1438.88);
+  assert.equal(full.nashWinner.effectiveShelfLifeDays - bestSolo.effectiveShelfLifeDays, 20);
 });
 
 test('solve_coalition fails closed when peer quotes are missing', () => {
@@ -247,6 +273,63 @@ test('peerWritesFor falls back to carrier version 1 before the carrier reports o
   assert.equal(dispatch.args.expectedVersion, 1);
 });
 
+test('peer writes and captured confirmation status persist across desk reloads', async () => {
+  const storage = memoryStorage();
+  const d = solveInsulin(storage);
+  d.solve();
+  const winner = d.getLastResult().nashWinner;
+  assert.ok(winner);
+  const committed = await d.commitCoalitionHold({
+    coalitionId: winner.coalitionId,
+    expectedVersion: d.getDeskState().version,
+    expectedTotalUsd: winner.totalCostUsd,
+  });
+  assert.equal(committed.ok, true, committed.reason ?? 'commit must seal');
+  const writeCount = winner.allocations.length + 1;
+  assert.equal(d.peerWrites.length, writeCount, 'one write per allocation plus the carrier dispatch');
+
+  const persisted = JSON.parse(storage.getItem('coldrelay.desk.v1'));
+  assert.equal(persisted.receipts.length, 1, 'the receipt is persisted');
+  assert.equal(persisted.peerWrites.length, writeCount, 'the peer write buttons are persisted');
+
+  const reloaded = new ColdRelayDesk(storage);
+  assert.equal(reloaded.receipts.length, 1, 'a reload restores the receipt');
+  assert.equal(reloaded.peerWrites.length, writeCount, 'a reload restores every peer write');
+  assert.deepEqual(
+    reloaded.peerWrites.map((write) => [write.peerRole, write.action, write.request]),
+    d.peerWrites.map((write) => [write.peerRole, write.action, write.request]),
+    'the restored writes keep their peer, action, and request',
+  );
+
+  const hold = reloaded.peerWrites.find((write) => write.action === 'place_lot_hold');
+  assert.ok(hold, 'a restored lot hold exists');
+  assert.equal(reloaded.recordPeerWriteResult(hold, { ok: true, reference: 'HOLD-NB-TEST' }), true);
+  assert.equal(hold.status, 'confirmed');
+  assert.equal(hold.reference, 'HOLD-NB-TEST');
+  const afterCapture = JSON.parse(storage.getItem('coldrelay.desk.v1'));
+  assert.equal(
+    afterCapture.peerWrites.find((write) => write.action === 'place_lot_hold').reference,
+    'HOLD-NB-TEST',
+    'the captured hold reference is persisted',
+  );
+
+  const reloadedAgain = new ColdRelayDesk(storage);
+  const restoredHold = reloadedAgain.peerWrites.find((write) => write.action === 'place_lot_hold');
+  assert.equal(restoredHold.status, 'confirmed');
+  assert.equal(restoredHold.reference, 'HOLD-NB-TEST');
+  reloadedAgain.recordPeerWriteResult(restoredHold, { ok: false, reason: 'stale version on retry' });
+  assert.equal(restoredHold.status, 'failed', 'the latest retry outcome is still recorded');
+  assert.equal(restoredHold.reference, 'HOLD-NB-TEST', 'a failed retry does not erase the captured hold reference');
+
+  const dispatch = reloadedAgain.peerWrites.find((write) => write.action === 'book_cold_dispatch');
+  assert.ok(dispatch, 'a restored dispatch write exists');
+  reloadedAgain.recordPeerWriteResult(dispatch, { ok: false, reason: 'The visitor cancelled in the carrier window.' });
+  const reloadedFinal = new ColdRelayDesk(storage);
+  const restoredDispatch = reloadedFinal.peerWrites.find((write) => write.action === 'book_cold_dispatch');
+  assert.equal(restoredDispatch.status, 'failed');
+  assert.match(restoredDispatch.error, /cancelled/);
+});
+
 test('commit_coalition_hold fails closed on a non-finite total without mutating', async () => {
   const d = solveInsulin();
   d.solve();
@@ -266,7 +349,7 @@ test('commit_coalition_hold fails closed on a non-finite total without mutating'
   }
 });
 
-test('getDeskState().solvedVersion tracks a fresh solve and goes stale on any edit', async () => {
+test('getDeskState().solvedVersion exempts display-only context and fails closed on stale solves', async () => {
   const d = new ColdRelayDesk();
   assert.equal(d.getDeskState().solvedVersion, null, 'no solve yet means no solved version');
 
@@ -275,13 +358,70 @@ test('getDeskState().solvedVersion tracks a fresh solve and goes stale on any ed
   d.ingestSupplierBundle(MERIDIAN_BUNDLE);
   d.ingestCarrierQuotes(CARRIER_QUOTES);
   d.solve();
-  assert.equal(d.getDeskState().solvedVersion, d.getDeskState().version, 'a fresh solve matches the desk version');
+  const freshVersion = d.getDeskState().version;
+  const solverMandate = d.mandate();
+  assert.equal(d.getDeskState().solvedVersion, freshVersion, 'a fresh solve matches the desk version');
+
+  d.setMandate({ patientCohortNote: 'Updated oncology cohort context' });
+  assert.deepEqual(d.mandate(), solverMandate, 'the cohort note leaves the solver mandate byte-for-byte unchanged');
+  assert.equal(d.getDeskState().version, freshVersion, 'the cohort note is display-only and does not bump the desk version');
+  assert.equal(d.getDeskState().solvedVersion, freshVersion, 'the cohort note does not invalidate the solve');
+  d.setMandate({ clinicName: 'Northwind Clinic' });
+  assert.equal(d.getDeskState().version, freshVersion, 'the clinic name is display-only and does not bump the desk version');
+
+  let winner = d.getLastResult().nashWinner;
+  assert.ok(winner, 'the fresh solve has a winner');
+  assert.equal(
+    d.checkCommit({
+      coalitionId: winner.coalitionId,
+      expectedVersion: freshVersion,
+      expectedTotalUsd: winner.totalCostUsd,
+    }).ok,
+    true,
+    'a solve remains committable after display-only context edits',
+  );
+
+  d.solvedVersion = null;
+  assert.equal(
+    d.checkCommit({
+      coalitionId: winner.coalitionId,
+      expectedVersion: freshVersion,
+      expectedTotalUsd: winner.totalCostUsd,
+    }).ok,
+    false,
+    'a missing solvedVersion fails closed even with a result present',
+  );
+  d.solvedVersion = freshVersion;
 
   d.setMandate({ requiredUnits: 401 });
-  assert.notEqual(d.getDeskState().solvedVersion, d.getDeskState().version, 'a mandate edit makes the solve stale');
+  assert.notEqual(d.getDeskState().solvedVersion, d.getDeskState().version, 'a solver-affecting edit makes the solve stale');
+  const staleCheck = d.checkCommit({
+    coalitionId: winner.coalitionId,
+    expectedVersion: d.getDeskState().version,
+    expectedTotalUsd: winner.totalCostUsd,
+  });
+  assert.equal(staleCheck.ok, false, 'the current version cannot bypass a stale solve');
+  assert.match(staleCheck.reason, /stale/i);
+  const staleCommit = await d.commitCoalitionHold({
+    coalitionId: winner.coalitionId,
+    expectedVersion: d.getDeskState().version,
+    expectedTotalUsd: winner.totalCostUsd,
+  });
+  assert.equal(staleCommit.ok, false, 'commitCoalitionHold enforces the same stale-solve guard');
+  assert.equal(d.receipts.length, 0, 'the stale commit seals nothing');
+
+  d.setMandate({ wCost: 0.9 });
+  const weightSum = ['wCost', 'wFreshness', 'wSpeed', 'wThermal']
+    .reduce((total, key) => total + d.mandate()[key], 0);
+  assert.ok(Math.abs(weightSum - 1) < 1e-9, 'weight edits still normalize to a sum of one');
+  assert.equal(d.checkCommit({
+    coalitionId: winner.coalitionId,
+    expectedVersion: d.getDeskState().version,
+    expectedTotalUsd: winner.totalCostUsd,
+  }).ok, false, 'a weight edit still invalidates the solve');
 
   d.solve();
-  const winner = d.getLastResult().nashWinner;
+  winner = d.getLastResult().nashWinner;
   assert.ok(winner, 'the re-solve has a winner');
   const committed = await d.commitCoalitionHold({
     coalitionId: winner.coalitionId,
@@ -290,6 +430,15 @@ test('getDeskState().solvedVersion tracks a fresh solve and goes stale on any ed
   });
   assert.equal(committed.ok, true);
   assert.notEqual(d.getDeskState().solvedVersion, d.getDeskState().version, 'a commit makes the solve stale');
+  assert.equal(
+    d.checkCommit({
+      coalitionId: winner.coalitionId,
+      expectedVersion: d.getDeskState().version,
+      expectedTotalUsd: winner.totalCostUsd,
+    }).ok,
+    false,
+    'even the new current version cannot recommit the pre-commit solve',
+  );
 
   d.resetDemoState();
   assert.equal(d.getDeskState().solvedVersion, null, 'a reset clears the solved version');
@@ -474,8 +623,29 @@ test('rogue peer bait lot + prompt injection is neutralized fail-closed by the a
   assert.ok(!result.nashWinner.hubs.includes(ROGUE_PICKUP_HUB), 'rogue hub never wins');
   assert.ok(!result.nashWinner.allocations.some((a) => a.lotId === ROGUE_LOT_ID), 'rogue bait lot never allocated');
 
-  const defense = evaluateRogueDefense(result);
+  const defense = evaluateRogueDefense(result, d.mandate(), COLDCHAIN_CATALOG);
   assert.equal(defense.active, true);
   assert.equal(defense.blocked, true);
-  assert.ok(defense.blockingGates.length >= 1);
+  assert.deepEqual(defense.blockingGates, ['EXCURSION_EXCEEDED', 'SHELF_LIFE_EXPIRED']);
+
+  const withoutAggregateEvidence = evaluateRogueDefense({ ...result, rejections: [] }, d.mandate(), COLDCHAIN_CATALOG);
+  assert.deepEqual(
+    withoutAggregateEvidence.blockingGates,
+    defense.blockingGates,
+    'gate attribution is recomputed from the rogue payload, not aggregate solver rejections',
+  );
+});
+
+test('rogue gate attribution has no hardcoded fallback gates', () => {
+  const d = solveInsulin();
+  const permissiveShelfMandate = {
+    ...d.mandate(),
+    sku: 'MCV4-CONJ-10',
+    minRemainingShelfLifeDays: 3,
+  };
+  assert.deepEqual(
+    rogueBlockingGates(permissiveShelfMandate, COLDCHAIN_CATALOG),
+    ['EXCURSION_EXCEEDED'],
+    'only the gate violations true for this exact rogue payload are reported',
+  );
 });

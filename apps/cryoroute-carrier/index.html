@@ -17,22 +17,24 @@
     <main>
       <section aria-labelledby="lanes-heading">
         <h1 id="lanes-heading">Live cold-chain lanes</h1>
-        <p>Public list freight, transit time, supported temperature bands and thermal excursion rating for every route leg. Sealed freight reserves stay with the arbiter and never appear here.</p>
-        <table>
-          <thead>
-            <tr>
-              <th scope="col">Leg</th>
-              <th scope="col">Hubs</th>
-              <th scope="col">Kind</th>
-              <th scope="col">List freight</th>
-              <th scope="col">Transit</th>
-              <th scope="col">Temp bands</th>
-              <th scope="col">Excursion</th>
-              <th scope="col">Slots</th>
-            </tr>
-          </thead>
-          <tbody id="lane-rows"></tbody>
-        </table>
+        <p>Public list freight, transit time, supported temperature bands and thermal excursion rating for every route leg. Sealed freight reserves are released only to the same-origin arbiter bridge and never appear in this public catalog.</p>
+        <div class="table-scroll">
+          <table>
+            <thead>
+              <tr>
+                <th scope="col">Leg</th>
+                <th scope="col">Hubs</th>
+                <th scope="col">Kind</th>
+                <th scope="col">List freight</th>
+                <th scope="col">Transit</th>
+                <th scope="col">Temp bands</th>
+                <th scope="col">Excursion</th>
+                <th scope="col">Slots</th>
+              </tr>
+            </thead>
+            <tbody id="lane-rows"></tbody>
+          </table>
+        </div>
       </section>
 
       <section aria-labelledby="dispatch-heading" class="panel">

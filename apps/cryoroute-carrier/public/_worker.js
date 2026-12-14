@@ -15,6 +15,7 @@ const PUBLIC_LEGS = [
   { legId: 'CR-NORDIC-28', hubsCovered: ['nordic'], kind: 'single', freightListUsd: 700, transitHours: 20, tempBandSupported: ['2-8C'], predictedExcursionHours: 2.5, slotsAvailable: 5 },
   { legId: 'CR-MERIDIAN-28', hubsCovered: ['meridian'], kind: 'single', freightListUsd: 750, transitHours: 24, tempBandSupported: ['2-8C'], predictedExcursionHours: 3.0, slotsAvailable: 5 },
   { legId: 'CR-MILKRUN-28', hubsCovered: ['nordic', 'meridian'], kind: 'consolidated', freightListUsd: 740, transitHours: 18, tempBandSupported: ['2-8C'], predictedExcursionHours: 1.5, slotsAvailable: 5 },
+  { legId: 'CR-MILKRUN-ECON28', hubsCovered: ['nordic', 'meridian'], kind: 'consolidated', freightListUsd: 640, transitHours: 30, tempBandSupported: ['2-8C'], predictedExcursionHours: 2.8, slotsAvailable: 5 },
   { legId: 'CR-MILKRUN-M20', hubsCovered: ['nordic', 'meridian'], kind: 'consolidated', freightListUsd: 1180, transitHours: 22, tempBandSupported: ['-20C'], predictedExcursionHours: 1.0, slotsAvailable: 4 },
   { legId: 'CR-NORDIC-M20', hubsCovered: ['nordic'], kind: 'single', freightListUsd: 1050, transitHours: 26, tempBandSupported: ['-20C'], predictedExcursionHours: 1.2, slotsAvailable: 4 },
   { legId: 'CR-EXPRESS-UNSAFE', hubsCovered: ['nordic'], kind: 'single', freightListUsd: 550, transitHours: 10, tempBandSupported: ['2-8C'], predictedExcursionHours: 5.0, slotsAvailable: 5 },
@@ -25,6 +26,7 @@ const SEALED_FLOORS = Object.freeze({
   'CR-NORDIC-28': 600,
   'CR-MERIDIAN-28': 650,
   'CR-MILKRUN-28': 640,
+  'CR-MILKRUN-ECON28': 540,
   'CR-MILKRUN-M20': 980,
   'CR-NORDIC-M20': 880,
   'CR-EXPRESS-UNSAFE': 460,
@@ -32,7 +34,7 @@ const SEALED_FLOORS = Object.freeze({
 
 const MCP_CORS = {
   'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+  'Access-Control-Allow-Methods': 'POST, OPTIONS',
   'Access-Control-Allow-Headers': 'Content-Type, Accept, Mcp-Session-Id',
 };
 
@@ -45,12 +47,11 @@ function json(body, status = 200, extraHeaders = {}) {
 
 function isSameOriginBridgeRequest(request, url) {
   if (request.headers.get('X-ColdRelay-Bridge') !== '1') return false;
-  const fetchSite = request.headers.get('Sec-Fetch-Site');
-  if (fetchSite && fetchSite !== 'same-origin') return false;
+  if (request.headers.get('Sec-Fetch-Site') !== 'same-origin') return false;
   const origin = request.headers.get('Origin');
-  if (origin && origin !== url.origin) return false;
+  if (origin !== null && origin !== url.origin) return false;
   const referer = request.headers.get('Referer');
-  if (referer) {
+  if (referer !== null) {
     try {
       if (new URL(referer).origin !== url.origin) return false;
     } catch {
@@ -58,6 +59,18 @@ function isSameOriginBridgeRequest(request, url) {
     }
   }
   return true;
+}
+
+function isPlainObject(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const prototype = Object.getPrototypeOf(value);
+  return prototype === Object.prototype || prototype === null;
+}
+
+function validToolArguments(args, filterKey) {
+  if (args === undefined) return true;
+  if (!isPlainObject(args)) return false;
+  return Object.keys(args).every((key) => key === filterKey && typeof args[key] === 'string');
 }
 
 function handleSealedRoutes(request, url) {
@@ -89,19 +102,17 @@ async function handleMcp(request) {
   }
   if (request.method === 'GET') {
     return json(
-      {
-        name: CARRIER_ID,
-        protocol: 'mcp-streamable-http',
-        protocolVersion: PROTOCOL_VERSION,
-        readOnly: true,
-        tools: ['get_carrier_lanes'],
-      },
-      200,
-      MCP_CORS,
+      { ok: false, reason: 'SSE streaming is not supported on this read-only facade; use POST for JSON-RPC.' },
+      405,
+      { ...MCP_CORS, Allow: 'POST, OPTIONS' },
     );
   }
   if (request.method !== 'POST') {
-    return json({ jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Use POST for JSON-RPC.' } }, 405, MCP_CORS);
+    return json(
+      { jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Use POST for JSON-RPC.' } },
+      405,
+      { ...MCP_CORS, Allow: 'POST, OPTIONS' },
+    );
   }
 
   let body;
@@ -152,11 +163,18 @@ async function handleMcp(request) {
 
   if (method === 'tools/call') {
     const toolName = body?.params?.name;
-    const args = body?.params?.arguments || {};
+    const args = body?.params?.arguments;
     if (toolName !== 'get_carrier_lanes') {
       return json({ jsonrpc: '2.0', id, error: { code: -32602, message: `Unknown tool: ${toolName}` } }, 200, MCP_CORS);
     }
-    const tempBand = typeof args.tempBand === 'string' && args.tempBand ? args.tempBand : '';
+    if (!validToolArguments(args, 'tempBand')) {
+      return json(
+        { jsonrpc: '2.0', id, error: { code: -32602, message: 'Invalid arguments: expected an optional plain object with only optional string tempBand.' } },
+        200,
+        MCP_CORS,
+      );
+    }
+    const tempBand = args?.tempBand || '';
     const lanes = PUBLIC_LEGS.filter((leg) => (tempBand ? leg.tempBandSupported.includes(tempBand) : true));
     const payload = { carrierId: CARRIER_ID, lanes };
     return json({

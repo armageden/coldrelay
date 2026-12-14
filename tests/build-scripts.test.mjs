@@ -130,3 +130,29 @@ test('stripClientReserves replaces numeric reserve floors with null for prod bun
   assert.ok(stripped.includes('freightFloorUsd: null'), 'freight floor stripped');
   assert.ok(!/\b(floorUnitPrice|freightFloorUsd)\s*:\s*\d/.test(stripped));
 });
+
+test('peer manifests advertise the scoped edge MCP facade', () => {
+  const expectedTools = {
+    'nordic-biovault': 'get_hub_catalog',
+    'meridian-pharmahub': 'get_hub_catalog',
+    'cryoroute-carrier': 'get_carrier_lanes',
+  };
+  for (const [peer, tool] of Object.entries(expectedTools)) {
+    const manifest = JSON.parse(readFileSync(new URL(`../apps/${peer}/public/agent-manifest.json`, import.meta.url), 'utf8'));
+    assert.equal(manifest.agent_mcp.available, true, `${peer} agent_mcp must advertise the edge facade`);
+    assert.equal(manifest.agent_mcp.endpoint, '/mcp');
+    assert.equal(manifest.agent_mcp.transport, 'mcp-streamable-http');
+    assert.equal(manifest.agent_mcp.protocol_version, '2025-06-18');
+    assert.equal(manifest.agent_mcp.read_only, true);
+    assert.deepEqual(manifest.agent_mcp.tools, [tool]);
+    assert.equal(manifest.deployment.public_mcp_facade, true, `${peer} deployment metadata must match the edge facade`);
+  }
+});
+
+test('peer write schemas call mandateHash deterministic rather than SHA-256', () => {
+  for (const peer of ['nordic-biovault', 'meridian-pharmahub', 'cryoroute-carrier']) {
+    const source = readFileSync(new URL(`../apps/${peer}/public/bridge/write-window.js`, import.meta.url), 'utf8');
+    assert.ok(source.includes('Deterministic mandate hash'), `${peer} uses the accurate hash description`);
+    assert.ok(!source.includes('SHA-256 hash of the buyer mandate'), `${peer} must not describe djb2 as SHA-256`);
+  }
+});

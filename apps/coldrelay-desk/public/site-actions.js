@@ -122,7 +122,7 @@ export class SiteActions {
   static commitAction(store) {
     return {
       name: 'commit_coalition_hold',
-      description: 'Commit the settled coalition: seal a SHA-256 receipt and expose a per-peer confirmation button. First call website_solve_coalition in the same turn and wait: this needs its current version and the winner total. The browser asks the visitor to confirm. The desk refuses a stale expectedVersion or a total that no longer matches. Returns the sealed receipt, the new version, and the peer write buttons.',
+      description: 'Commit the settled coalition: seal a SHA-256 receipt and expose a per-peer confirmation button. First call website_solve_coalition in the same turn and wait: this needs its current version and the winner total. The browser asks the visitor to confirm. The desk refuses a stale solve, stale expectedVersion, or a total that no longer matches. Returns the sealed receipt, the new version, and the peer write buttons.',
       effect: 'irreversible',
       inputSchema: {
         type: 'object',

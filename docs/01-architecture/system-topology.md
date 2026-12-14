@@ -6,7 +6,7 @@ covers:
 symbols:
   - resolveOrigins
   - buildHeadersFile
-last_verified: 2026-12-08
+last_verified: 2026-12-14
 ---
 
 **Back:** [00-overview](./00-overview.md)
@@ -43,17 +43,28 @@ four hostnames stay distinct, so cookie/localStorage isolation is preserved.
 - `buildHeadersFile(allowedPeers, protocolName, networkJsonPath)` marks the
   public agent JSON artifacts (`/agent-manifest.json`, `/links.json`,
   `/agent-mcp.json`, `/.well-known/<protocol>.json`, `/.well-known/<protocol>-agent.json`,
-  plus an optional network JSON path) as cross-origin readable, and locks
-  `/runtime/sandbox-worker.js` to a blob-only worker CSP.
-- `/bridge/*` sends only `Access-Control-Allow-Origin: *` and deliberately sets
-  **no** `X-Frame-Options` and **no** `frame-ancestors`, so read-only bridges
-  (`callerOrigins: ["*"]`) stay framable by external callers.
+  plus an optional network JSON path) as cross-origin readable. Its global `/*`
+  rule also anti-frames ordinary pages with `X-Frame-Options: DENY` and
+  `Content-Security-Policy: frame-ancestors 'none'`.
+- Cloudflare Pages combines every matching `_headers` rule in file order rather
+  than letting a narrower block replace a broader one. `/bridge/*` therefore
+  explicitly detaches `X-Frame-Options` and `Content-Security-Policy` before
+  setting `Access-Control-Allow-Origin: *`; after those detaches it has **no**
+  `X-Frame-Options` and **no** `frame-ancestors`, so read-only bridges
+  (`callerOrigins: ["*"]`) stay framable by external callers. The splat covers
+  both `/bridge/action-bridge.html` and Cloudflare's pretty-URL target
+  `/bridge/action-bridge`.
+- `/runtime/sandbox-worker.js` first detaches the global anti-framing CSP and
+  then sets exactly one blob-only worker CSP:
+  `default-src 'none'; script-src blob:; connect-src 'none'; worker-src 'none'`.
 - `vendor/agentic-web/runtime/` is a verbatim copy of upstream and is never edited.
 
 ## Change Impact
 
-- **Hits:** `tests/origins.test.mjs` asserts the exact local/prod origins and the
-  `_headers` rules; any downstream build script consumes `resolveOrigins`.
+- **Hits:** `tests/origins.test.mjs` asserts the exact local/prod origins, the
+  anti-framing headers applied to `/` and `/index.html`, the detached framable
+  `/bridge/*` exception, the exact sandbox-worker CSP, and the public CORS rules;
+  any downstream build script consumes `resolveOrigins`.
 - **Does not hit:** `vendor/agentic-web/runtime/`, which is upstream and untouched.
 - **External consumers:** Cloudflare Pages reads the generated `_headers` at deploy time.
 

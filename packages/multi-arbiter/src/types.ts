@@ -87,6 +87,8 @@ export interface CoalitionAllocation {
 /** Fail-closed rejection codes for infeasible coalitions. */
 export type RejectionReason =
   | 'INVALID_WEIGHTS'
+  | 'INVALID_RESERVE_FLOOR'
+  | 'TRANSIT_EXCEEDED'
   | 'THERMAL_BAND_MISMATCH'
   | 'EXCURSION_EXCEEDED'
   | 'SHELF_LIFE_EXPIRED'
@@ -178,6 +180,14 @@ export interface SignedReceipt {
   signatureBase64: string;
   publicKeyJwk: JsonWebKey;
   algorithm: 'ECDSA-P256-SHA256';
+}
+
+/** Options for receipt verification. */
+export interface ReceiptVerificationOptions {
+  /** Verification clock override; useful for deterministic tests. */
+  now?: number | string | Date;
+  /** Whether an expired receipt is invalid. Defaults to true. */
+  requireUnexpired?: boolean;
 }
 
 /** Result of verifying a receipt. */

@@ -11,6 +11,7 @@ const EXPECTED_LEGS = [
   { legId: 'CR-NORDIC-28', hubsCovered: ['nordic'], kind: 'single', freightListUsd: 700, freightFloorUsd: 600, transitHours: 20, tempBandSupported: ['2-8C'], predictedExcursionHours: 2.5 },
   { legId: 'CR-MERIDIAN-28', hubsCovered: ['meridian'], kind: 'single', freightListUsd: 750, freightFloorUsd: 650, transitHours: 24, tempBandSupported: ['2-8C'], predictedExcursionHours: 3.0 },
   { legId: 'CR-MILKRUN-28', hubsCovered: ['nordic', 'meridian'], kind: 'consolidated', freightListUsd: 740, freightFloorUsd: 640, transitHours: 18, tempBandSupported: ['2-8C'], predictedExcursionHours: 1.5 },
+  { legId: 'CR-MILKRUN-ECON28', hubsCovered: ['nordic', 'meridian'], kind: 'consolidated', freightListUsd: 640, freightFloorUsd: 540, transitHours: 30, tempBandSupported: ['2-8C'], predictedExcursionHours: 2.8 },
   { legId: 'CR-MILKRUN-M20', hubsCovered: ['nordic', 'meridian'], kind: 'consolidated', freightListUsd: 1180, freightFloorUsd: 980, transitHours: 22, tempBandSupported: ['-20C'], predictedExcursionHours: 1.0 },
   { legId: 'CR-NORDIC-M20', hubsCovered: ['nordic'], kind: 'single', freightListUsd: 1050, freightFloorUsd: 880, transitHours: 26, tempBandSupported: ['-20C'], predictedExcursionHours: 1.2 },
   { legId: 'CR-EXPRESS-UNSAFE', hubsCovered: ['nordic'], kind: 'single', freightListUsd: 550, freightFloorUsd: 460, transitHours: 10, tempBandSupported: ['2-8C'], predictedExcursionHours: 5.0 },
@@ -22,7 +23,22 @@ function registeredDefinitions(store) {
   return defs;
 }
 
-test('all six tuned route legs exist with the exact fields', () => {
+async function withBrowserEnvironment(origin, fetchImplementation, run) {
+  const fetchDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'fetch');
+  const locationDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'location');
+  Object.defineProperty(globalThis, 'fetch', { value: fetchImplementation, configurable: true, writable: true });
+  Object.defineProperty(globalThis, 'location', { value: { origin }, configurable: true, writable: true });
+  try {
+    return await run();
+  } finally {
+    if (fetchDescriptor) Object.defineProperty(globalThis, 'fetch', fetchDescriptor);
+    else delete globalThis.fetch;
+    if (locationDescriptor) Object.defineProperty(globalThis, 'location', locationDescriptor);
+    else delete globalThis.location;
+  }
+}
+
+test('all seven tuned route legs exist with the exact fields', () => {
   assert.equal(INITIAL_LEGS.length, EXPECTED_LEGS.length);
   const byId = new Map(INITIAL_LEGS.map((leg) => [leg.legId, leg]));
   for (const expected of EXPECTED_LEGS) {
@@ -64,6 +80,7 @@ test('quote_cold_route returns arbiter-compatible CarrierQuotes', () => {
   const cold = store.quoteColdRoute({ tempBand: '2-8C', maxTransitHours: 30 });
   const ids = cold.map((quote) => quote.legId);
   assert.ok(ids.includes('CR-MILKRUN-28'), 'consolidated 2-8C milk-run is quoted');
+  assert.ok(ids.includes('CR-MILKRUN-ECON28'), 'the cheaper economy milk-run is quoted for the Pareto trade-off');
   assert.ok(ids.includes('CR-EXPRESS-UNSAFE'), 'the unsafe express leg is quoted so the arbiter gates it');
 
   const keys = ['legId', 'hubsCovered', 'kind', 'freightListUsd', 'freightFloorUsd', 'transitHours', 'tempBandSupported', 'predictedExcursionHours'];
@@ -207,6 +224,118 @@ test('bridge lane read is public but sealed reserves and the dispatch write are 
   assert.ok(!dispatch.callerOrigins.includes('*'), 'the dispatch write must never be open to every site');
 });
 
+test('bridge edge floor overlay keeps finite local dev floors when the edge API is absent', async () => {
+  const quotes = [{ legId: 'CR-MILKRUN-28', freightFloorUsd: 640 }];
+  const result = await withBrowserEnvironment(
+    'http://127.0.0.1:8083',
+    async () => new Response('not found', { status: 404 }),
+    () => BridgeActions.attachEdgeFloors(quotes),
+  );
+  assert.equal(result, quotes, 'local dev quotes with finite floors pass through unchanged');
+});
+
+test('bridge edge floor overlay uses production edge floors', async () => {
+  const quotes = [{ legId: 'CR-MILKRUN-28', freightFloorUsd: null }];
+  const result = await withBrowserEnvironment(
+    'https://cryoroute-carrier.pages.dev',
+    async () => new Response(JSON.stringify({ sealedSource: 'cloudflare-edge-worker', floors: { 'CR-MILKRUN-28': 640 } }), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    }),
+    () => BridgeActions.attachEdgeFloors(quotes),
+  );
+  assert.equal(result[0].freightFloorUsd, 640);
+});
+
+test('bridge edge floor overlay fails closed when edge floors cannot be hydrated', async () => {
+  const nullFloorQuotes = [{ legId: 'CR-MILKRUN-28', freightFloorUsd: null }];
+  const failures = [
+    ['a non-200 edge response', async () => new Response('edge unavailable', { status: 503 })],
+    ['a thrown edge fetch', async () => { throw new TypeError('network unavailable'); }],
+    ['an edge response without floors', async () => new Response('{}', { status: 200, headers: { 'Content-Type': 'application/json' } })],
+  ];
+  for (const [label, fetchImplementation] of failures) {
+    await withBrowserEnvironment('https://cryoroute-carrier.pages.dev', fetchImplementation, async () => {
+      await assert.rejects(
+        BridgeActions.attachEdgeFloors(nullFloorQuotes),
+        /refusing to quote without finite floors/,
+        `${label} must not turn null production floors into zero-dollar freight quotes`,
+      );
+    });
+  }
+});
+
+test('edge _worker rejects bridge-only requests and mismatched origin hints', async () => {
+  const target = 'https://cryoroute-carrier.pages.dev/api/sealed-routes';
+  const bridgeOnly = await handleRequest(new Request(target, {
+    headers: { 'X-ColdRelay-Bridge': '1' },
+  }));
+  assert.equal(bridgeOnly.status, 403, 'the bridge header without Sec-Fetch-Site must be rejected');
+
+  const missingFetchSite = await handleRequest(new Request(target, {
+    headers: {
+      'X-ColdRelay-Bridge': '1',
+      Origin: 'https://cryoroute-carrier.pages.dev',
+      Referer: 'https://cryoroute-carrier.pages.dev/bridge/action-bridge',
+    },
+  }));
+  assert.equal(missingFetchSite.status, 403, 'matching Origin and Referer cannot replace Sec-Fetch-Site');
+
+  for (const [label, headers] of [
+    ['mismatched Origin', { Origin: 'https://evil.example' }],
+    ['mismatched Referer', { Referer: 'https://evil.example/bridge/action-bridge' }],
+  ]) {
+    const response = await handleRequest(new Request(target, {
+      headers: { 'Sec-Fetch-Site': 'same-origin', 'X-ColdRelay-Bridge': '1', ...headers },
+    }));
+    assert.equal(response.status, 403, `${label} must be rejected`);
+  }
+
+  const sameOriginHints = await handleRequest(new Request(target, {
+    headers: {
+      'Sec-Fetch-Site': 'same-origin',
+      'X-ColdRelay-Bridge': '1',
+      Origin: 'https://cryoroute-carrier.pages.dev',
+      Referer: 'https://cryoroute-carrier.pages.dev/bridge/action-bridge',
+    },
+  }));
+  assert.equal(sameOriginHints.status, 200, 'matching optional Origin and Referer hints are accepted');
+});
+
+test('GET /mcp is method-not-allowed and tools/call validates arguments', async () => {
+  const get = await handleRequest(new Request('https://cryoroute-carrier.pages.dev/mcp'));
+  assert.equal(get.status, 405, 'GET must fail because this facade does not support SSE');
+  assert.equal(get.headers.get('Allow'), 'POST, OPTIONS');
+
+  const invalidArguments = [
+    null,
+    '2-8C',
+    [],
+    1,
+    { tempBand: 1 },
+    { tempBand: '2-8C', extra: true },
+  ];
+  for (const argumentsValue of invalidArguments) {
+    const response = await handleRequest(new Request('https://cryoroute-carrier.pages.dev/mcp', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 'invalid', method: 'tools/call', params: { name: 'get_carrier_lanes', arguments: argumentsValue } }),
+    }));
+    assert.equal(response.status, 200);
+    const body = await response.json();
+    assert.equal(body.error?.code, -32602, `invalid arguments ${JSON.stringify(argumentsValue)} must return -32602`);
+  }
+
+  const omitted = await handleRequest(new Request('https://cryoroute-carrier.pages.dev/mcp', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 'valid', method: 'tools/call', params: { name: 'get_carrier_lanes' } }),
+  }));
+  assert.equal(omitted.status, 200);
+  const omittedBody = await omitted.json();
+  assert.ok(omittedBody.result, 'omitted arguments remain valid');
+});
+
 test('edge _worker gates /api/sealed-routes to same-origin bridge and serves floor-free /mcp', async () => {
   const crossOrigin = await handleRequest(new Request('https://cryoroute-carrier.pages.dev/api/sealed-routes', {
     headers: { Origin: 'https://evil.example', 'Sec-Fetch-Site': 'cross-site', 'X-ColdRelay-Bridge': '1' },
@@ -220,6 +349,7 @@ test('edge _worker gates /api/sealed-routes to same-origin bridge and serves flo
   assert.equal(sameOrigin.status, 200);
   const sealedBody = await sameOrigin.json();
   assert.equal(sealedBody.floors['CR-MILKRUN-28'], 640);
+  assert.equal(sealedBody.floors['CR-MILKRUN-ECON28'], 540);
 
   const mcpCall = await handleRequest(new Request('https://cryoroute-carrier.pages.dev/mcp', {
     method: 'POST',
@@ -230,5 +360,6 @@ test('edge _worker gates /api/sealed-routes to same-origin bridge and serves flo
   assert.equal(mcpCall.headers.get('Access-Control-Allow-Origin'), '*');
   const mcpText = await mcpCall.text();
   assert.ok(mcpText.includes('CR-MILKRUN-28'));
+  assert.ok(mcpText.includes('CR-MILKRUN-ECON28'), 'the public MCP lane list includes the economy trade-off leg');
   assert.ok(!mcpText.includes('freightFloorUsd'), 'public /mcp must never leak freight reserve floors');
 });

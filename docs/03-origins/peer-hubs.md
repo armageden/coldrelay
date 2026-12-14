@@ -5,12 +5,21 @@ covers:
   - apps/nordic-biovault/public/site-actions.js
   - apps/nordic-biovault/public/js/hub-store.js
   - apps/nordic-biovault/public/bridge/bridge-actions.js
+  - apps/nordic-biovault/public/bridge/write-window.js
   - apps/meridian-pharmahub/public/site-actions.js
   - apps/meridian-pharmahub/public/js/hub-store.js
   - apps/meridian-pharmahub/public/bridge/bridge-actions.js
+  - apps/meridian-pharmahub/public/bridge/write-window.js
   - apps/cryoroute-carrier/public/site-actions.js
   - apps/cryoroute-carrier/public/js/carrier-store.js
   - apps/cryoroute-carrier/public/bridge/bridge-actions.js
+  - apps/cryoroute-carrier/public/bridge/write-window.js
+  - apps/nordic-biovault/public/_worker.js
+  - apps/meridian-pharmahub/public/_worker.js
+  - apps/cryoroute-carrier/public/_worker.js
+  - apps/nordic-biovault/public/agent-manifest.json
+  - apps/meridian-pharmahub/public/agent-manifest.json
+  - apps/cryoroute-carrier/public/agent-manifest.json
 symbols:
   - HubStore
   - CarrierStore
@@ -22,7 +31,7 @@ symbols:
   - resetDemoState
   - BridgeActions
   - WriteWindow
-last_verified: 2026-12-10
+last_verified: 2026-12-14
 ---
 
 **Back:** [00-overview](./00-overview.md)
@@ -76,7 +85,11 @@ Registered by `BridgeActions.registerActions` in each hub's
   the bridge read one mutable `HubStore`.
 - **Node-safe storage.** `createStore` uses `localStorage` when present and falls
   back to an in-memory store otherwise, so the peer unit tests run under Node.
-- **Edge-sealed reserves & public read-only `/mcp`.** In production (`--target prod`),
+- **Contained mobile tables.** Each peer's wide inventory/lane table sits inside
+  `.table-scroll` (`overflow-x: auto; max-width: 100%`), and `main`/`section`
+  have `min-width: 0`; the table may scroll inside its card but the page itself
+  must not overflow horizontally at `390x844`.
+- **Strictly gated edge-sealed reserves.** In production (`--target prod`),
   `scripts/build-all.mjs` strips numeric `floorUnitPrice` and `freightFloorUsd`
   values from each peer's built store (`apps/nordic-biovault/public/js/hub-store.js`,
   `apps/meridian-pharmahub/public/js/hub-store.js`, and
@@ -85,16 +98,38 @@ Registered by `BridgeActions.registerActions` in each hub's
   peers', routing only `/api/*` and `/mcp`) and an edge worker
   (`apps/nordic-biovault/public/_worker.js`, `apps/meridian-pharmahub/public/_worker.js`,
   `apps/cryoroute-carrier/public/_worker.js`) executed strictly on the Cloudflare
-  edge: `GET /api/sealed-offers` (hubs) and `GET /api/sealed-routes` (carrier)
-  require same-origin bridge headers (`X-ColdRelay-Bridge: 1`,
-  `Sec-Fetch-Site: same-origin`, no `Access-Control-Allow-Origin`) and reject
-  cross-origin callers with `403`, while each peer's bridge module
+  edge. `GET /api/sealed-offers` (hubs) and `GET /api/sealed-routes` (carrier)
+  require `X-ColdRelay-Bridge: 1` and exactly `Sec-Fetch-Site: same-origin`;
+  a missing fetch-site header is a `403`, and the responses never carry
+  `Access-Control-Allow-Origin`. `Origin` and `Referer` must match the peer
+  origin when present, but are not required: Chromium's same-origin `fetch()`
+  from the generated action-bridge page omits `Origin` on this GET, and the
+  site's `Referrer-Policy: no-referrer` can omit `Referer`. This edge gate keeps
+  floors out of static client JS and cross-origin browser reads; once a legitimate
+  bridge read returns them to the desk, it does not conceal them from that browser's
+  local user or from a visitor-selected Flow 2 LLM provider.
+- **Fail-closed floor hydration.** Each peer's bridge module
   (`apps/nordic-biovault/public/bridge/bridge-actions.js` and its peers') overlays
-  those edge floors before answering the desk. `POST /mcp` exposes a public,
-  CORS-enabled (`*`), read-only Streamable HTTP MCP endpoint (`get_hub_catalog` /
-  `get_carrier_lanes`) with zero reserve floors. Local static runs fall back to
-  the local store's dev numbers so `scripts/dev-cluster.mjs` and unit tests run
-  without Wrangler.
+  the edge floors before answering the desk. In a browser, if any floor remains
+  `null` or otherwise non-finite after that attempt — whether the edge endpoint
+  fails, returns non-200, or returns malformed/missing floor data — the action
+  throws instead of letting JavaScript treat the missing reserve as a `$0.00`
+  floor. Local static runs keep their finite dev numbers, so the absent local
+  edge endpoint leaves `scripts/dev-cluster.mjs` and unit-test behavior unchanged.
+- **Public read-only `/mcp`.** `POST /mcp` exposes a public, CORS-enabled (`*`),
+  read-only Streamable HTTP MCP endpoint (`get_hub_catalog` /
+  `get_carrier_lanes`) with zero reserve floors. SSE is not implemented, so
+  `GET /mcp` returns `405` with `Allow: POST, OPTIONS`. `tools/call`
+  `params.arguments` may be omitted or be a plain object whose only optional
+  string key is `sku` (hubs) or `tempBand` (carrier); strings, arrays, numbers,
+  `null`, wrong value types, and extra keys receive JSON-RPC `-32602`. The peer
+  manifests therefore advertise `agent_mcp.available: true` and
+  `deployment.public_mcp_facade: true`, scoped by `read_only`, the `/mcp`
+  endpoint, and the single public tool.
+- **Deterministic mandate ids.** The write-window schemas describe `mandateHash`
+  as a deterministic mandate hash, not SHA-256: the solver's synchronous djb2
+  stable id is only an anti-stale correlation value, while the receipt payload's
+  separate `digestHex` is the real SHA-256 digest.
 - **Fail-closed holds.** `checkLotHold` and `placeLotHold` run every check
   before any mutation. Both refuse a non-finite or negative `agreedUnitPrice`,
   and a non-finite or negative `expectedTotalUsd`, before they compare totals —
@@ -108,11 +143,15 @@ Registered by `BridgeActions.registerActions` in each hub's
 
 ## Carrier
 
-`cryoroute-carrier` runs the cold-chain route legs. `INITIAL_LEGS` holds six tuned
-legs — single and consolidated (`CR-MILKRUN-28`, `CR-MILKRUN-M20`) across the
-`nordic` and `meridian` hubs, in `2-8C` and `-20C` bands. `CR-EXPRESS-UNSAFE`
-deliberately predicts a `5.0h` excursion so the arbiter's fail-closed
-`EXCURSION_EXCEEDED` gate is provably exercised for strict SKUs.
+`cryoroute-carrier` runs the cold-chain route legs. `INITIAL_LEGS` holds seven tuned
+legs — single and consolidated (`CR-MILKRUN-28`, `CR-MILKRUN-ECON28`,
+`CR-MILKRUN-M20`) across the `nordic` and `meridian` hubs, in `2-8C` and `-20C`
+bands. `CR-MILKRUN-ECON28` is the cheaper but slower and less thermally safe
+2-8C milk-run ($640 list / $540 reserve, 30 h, 2.8 h predicted excursion) that
+keeps the insulin Pareto frontier multi-point while the faster `CR-MILKRUN-28`
+remains the Nash winner. Its 2.8 h excursion still fails the Rabies IG 2 h gate.
+`CR-EXPRESS-UNSAFE` deliberately predicts a `5.0h` excursion so the arbiter's
+fail-closed `EXCURSION_EXCEEDED` gate is provably exercised for strict SKUs.
 
 Registered by `BridgeActions.registerActions` in
 `apps/cryoroute-carrier/public/bridge/bridge-actions.js`:
@@ -141,15 +180,22 @@ decrements `slotsAvailable`, bumps `version`, and records a `dispatchCode`.
 `apps/cryoroute-carrier/tests/carrier.test.mjs` each pin the non-finite /
 negative price and total refusals: `NaN`, `undefined`, `Infinity`, and a
 negative amount all fail closed with no version bump and no inventory or slot
-change.
+change. They also pin the strict sealed-floor gate (`X-ColdRelay-Bridge: 1`
+without `Sec-Fetch-Site` is `403`, and mismatched `Origin`/`Referer` hints are
+rejected), failed edge hydration with `null` production floors, local finite-floor
+fallback, `GET /mcp` `405`, and malformed `tools/call` arguments.
 
 ## Change Impact
 
 - **Hits:** `apps/<hub>/tests/peer.test.mjs` and
   `apps/cryoroute-carrier/tests/carrier.test.mjs` assert the lot/leg numbers, the
-  catalog/sealed-offer/quote shapes, hold and dispatch semantics, and bridge
-  `callerOrigins`; `scripts/build-all.mjs` renders `__ORIGIN_DESK__` in each
-  built bridge.
+  catalog/sealed-offer/quote shapes, hold and dispatch semantics, bridge
+  `callerOrigins`, edge-worker gates, floor hydration, and `/mcp` validation;
+  `apps/<peer>/public/_worker.js` owns the edge floor gate and public MCP facade;
+  `apps/<peer>/public/agent-manifest.json` advertises that facade;
+  `apps/<peer>/index.html` and `apps/<peer>/styles.css` own the mobile table
+  containment checked by `tests/e2e/cross-origin.test.mjs`;
+  `scripts/build-all.mjs` renders `__ORIGIN_DESK__` in each built bridge.
 - **Does not hit:** `vendor/agentic-web/**`, copied verbatim; `packages/multi-arbiter/**`.
 - **External consumers:** the ColdRelay desk calls the bridge reads and the
   window-confirmed hold and dispatch.

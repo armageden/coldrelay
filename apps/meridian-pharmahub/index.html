@@ -17,21 +17,23 @@
     <main>
       <section aria-labelledby="inventory-heading">
         <h1 id="inventory-heading">Live lot inventory</h1>
-        <p>Public list prices and remaining shelf life for every lot this hub holds. Sealed reserves stay with the arbiter and never appear here.</p>
-        <table>
-          <thead>
-            <tr>
-              <th scope="col">Lot</th>
-              <th scope="col">SKU</th>
-              <th scope="col">Units</th>
-              <th scope="col">List / unit</th>
-              <th scope="col">Shelf life</th>
-              <th scope="col">Temp band</th>
-              <th scope="col">Pickup hub</th>
-            </tr>
-          </thead>
-          <tbody id="inventory-rows"></tbody>
-        </table>
+        <p>Public list prices and remaining shelf life for every lot this hub holds. Sealed reserves are released only to the same-origin arbiter bridge and never appear in this public catalog.</p>
+        <div class="table-scroll">
+          <table>
+            <thead>
+              <tr>
+                <th scope="col">Lot</th>
+                <th scope="col">SKU</th>
+                <th scope="col">Units</th>
+                <th scope="col">List / unit</th>
+                <th scope="col">Shelf life</th>
+                <th scope="col">Temp band</th>
+                <th scope="col">Pickup hub</th>
+              </tr>
+            </thead>
+            <tbody id="inventory-rows"></tbody>
+          </table>
+        </div>
       </section>
 
       <section aria-labelledby="holds-heading" class="panel">

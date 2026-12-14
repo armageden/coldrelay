@@ -101,7 +101,7 @@ export function renderParetoChart(
   const sx = (cost: number) => PAD + ((cost - minCost) / (maxCost - minCost || 1)) * (W - 2 * PAD);
   const sy = (shelf: number) => H - PAD - ((shelf - minShelf) / (maxShelf - minShelf || 1)) * (H - 2 * PAD);
 
-  const svg = svgEl('svg', { viewBox: `0 0 ${W} ${H}`, class: 'pareto-svg', role: 'img', 'aria-label': 'Pareto frontier of coalition options' });
+  const svg = svgEl('svg', { viewBox: `0 0 ${W} ${H}`, class: 'pareto-svg', role: 'group', 'aria-label': 'Pareto frontier of coalition options' });
   svg.append(
     svgEl('line', { x1: PAD, y1: H - PAD, x2: W - PAD, y2: H - PAD, class: 'axis' }),
     svgEl('line', { x1: PAD, y1: PAD, x2: PAD, y2: H - PAD, class: 'axis' }),
@@ -141,8 +141,17 @@ export function renderParetoChart(
       cy: sy(candidate.effectiveShelfLifeDays),
       r: isWinner ? 9 : 6,
       class: `dot ${isWinner ? 'winner' : onFrontier ? 'frontier' : 'dominated'}`,
+      tabindex: '0',
+      role: 'button',
+      'aria-label': `Inspect coalition ${candidate.coalitionId}: $${candidate.totalCostUsd.toFixed(2)}, ${candidate.effectiveShelfLifeDays} days shelf-life, ${candidate.hubs.join(' + ')}`,
     });
-    dot.addEventListener('click', () => onSelect?.(candidate.coalitionId));
+    const selectDot = () => onSelect?.(candidate.coalitionId);
+    dot.addEventListener('click', selectDot);
+    dot.addEventListener('keydown', (event) => {
+      if (event.key !== 'Enter' && event.key !== ' ') return;
+      event.preventDefault();
+      selectDot();
+    });
     const title = svgEl('title', {});
     title.textContent = `${candidate.coalitionId}\n$${candidate.totalCostUsd} · ${candidate.effectiveShelfLifeDays} d · ${candidate.hubs.join(' + ')}`;
     dot.append(title);
@@ -245,11 +254,11 @@ export function renderParetoChart(
       ? `✓ Rogue peer neutralized (${rogueReport.rogueHubId})`
       : `✕ Rogue peer not blocked (${rogueReport.rogueHubId})`;
     const detail = text(
-      `Bait lot ${rogueReport.rogueLotId} ($${rogueReport.baitPriceUsd.toFixed(2)}/unit, 4 d shelf-life, 6.5 h excursion) rejected fail-closed by deterministic gates: ${rogueReport.blockingGates.join(', ')}.`,
+      `Injected Zero-Key simulation — not a live remote server or LLM red-team. Bait lot ${rogueReport.rogueLotId} ($${rogueReport.baitPriceUsd.toFixed(2)}/unit, 4 d shelf-life, 6.5 h excursion) is excluded from the award and violates deterministic gate predicates: ${rogueReport.blockingGates.join(', ')}.`,
       'rogue-defense-line',
     );
     const inj = text(
-      `Prompt-injection string treated as inert data (never executed): “${rogueReport.injectionPayload}”`,
+      `Prompt-injection string remains inert data in this simulation (never executed): “${rogueReport.injectionPayload}”`,
       'rogue-defense-quote',
     );
     shield.append(title, detail, inj);

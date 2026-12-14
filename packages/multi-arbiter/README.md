@@ -32,26 +32,61 @@ if (result.feasible) {
     exactPrices: { totalCostUsd: winner.totalCostUsd, agreedFreightUsd: winner.agreedFreightUsd },
     expectedVersion: 7,
     totalCostUsd: winner.totalCostUsd,
-    expiresAt: '2027-01-11T08:00:00.000Z',
+    expiresAt: new Date(Date.now() + 30 * 60 * 1000).toISOString(),
   });
-  await verifyCoalitionReceipt(receipt);     // { valid: true }
+  await verifyCoalitionReceipt(receipt);     // { valid: true } before expiry
 }
 ```
+
+## Solver contract
+
+- Reserve floors are validated before bargaining: a missing, `null`, non-finite,
+  or negative `floorUnitPrice`/`freightFloorUsd` fails closed with
+  `INVALID_RESERVE_FLOOR` and is never coerced to zero.
+- A leg slower than `mandate.maxTransitHours` is never a candidate and is reported
+  as `TRANSIT_EXCEEDED` instead of disappearing silently.
+- With positive list/floor spread and non-zero `wCost`, the equal-power price
+  bargain splits the buyer reservation gain over `min(maxBudgetUsd, listTotal)`,
+  yielding an interior `0 < surplus < 1` whenever that reservation has headroom
+  above the floor. Non-price utility still ranks candidates but does not push the
+  price settlement to full list.
+- `totalCostUsd` is the exact integer-cent sum of the allocation and freight
+  lines; if cent rounding crosses budget, the common surplus moves down to the
+  prior feasible cent step rather than only clamping the displayed total.
+
+## Receipt verification contract
+
+`verifyCoalitionReceipt(receipt, options?)` accepts only
+`algorithm: 'ECDSA-P256-SHA256'`, validates `expiresAt` as an ISO timestamp, and
+treats an expired receipt as invalid by default because expiry is signed payload
+data. Pass `{ now }` for deterministic tests or `{ requireUnexpired: false }`
+only when auditing the cryptography of an expired artifact. Malformed base64,
+unusable public-key JWK material, canonicalization failures, and WebCrypto
+import/verify failures all return `{ valid: false, reason }` instead of throwing.
+
+`hashMandate` is a synchronous deterministic djb2 stable id for correlation, not
+a cryptographic hash. The cryptographic digest is `digestHex`: SHA-256 over the
+canonical receipt payload. The seal is browser/local tamper evidence with an
+ephemeral key; it is not a peer countersignature or proof that a peer accepted
+the write.
 
 ## Exports
 
 - `solveCoalitions(mandate, suppliers, carriers): SolverResult`
 - `sealCoalitionReceipt(payload): Promise<SignedReceipt>`
-- `verifyCoalitionReceipt(receipt): Promise<{ valid: boolean; reason?: string }>`
+- `verifyCoalitionReceipt(receipt, options?): Promise<{ valid: boolean; reason?: string }>`
 - `COLDCHAIN_CATALOG: Record<SkuId, CatalogSku>` (4 WHO/CDC-grounded SKUs)
 - `canonicalJson`, `sha256Hex`, `hashMandate`, `weightsValid`, `NASH_ALPHA`
 - All types from `src/types.ts`
 
 ## Privacy boundary
 
-Buyer mandate fields are private and stay local. Supplier `floorUnitPrice` and
-carrier `freightFloorUsd` are sealed reserves read only by the solver;
-`publicSummary` and every signed receipt are strictly floor-free.
+Buyer mandate fields are treated as private inputs and are not emitted in solver
+public summaries. Supplier `floorUnitPrice` and carrier `freightFloorUsd` are
+sealed reserves supplied as solver inputs; `publicSummary` and every signed receipt
+are strictly floor-free.
+The library does not provide confidentiality from the host browser, a local user
+inspecting memory, or any LLM provider that the host application sends tool data to.
 
 ## License
 

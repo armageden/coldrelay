@@ -104,8 +104,8 @@ const PUBLIC_CORS_PATHS = Object.freeze(['/agent-manifest.json', '/links.json', 
  * Build a Cloudflare Pages `_headers` file body.
  *
  * - Public agent JSON artifacts are readable cross-origin (`Access-Control-Allow-Origin: *`).
- * - `/bridge/*` is framable (no `X-Frame-Options`) and only frameable by the
- *   listed peer origins.
+ * - Every response is anti-framed by default, except `/bridge/*`, which explicitly
+ *   detaches those headers so read-only bridges stay framable by external callers.
  * - `/runtime/sandbox-worker.js` is locked down to a blob-only worker CSP.
  *
  * @param {string[]} [allowedPeers] Origins permitted to frame `/bridge/*`.
@@ -122,6 +122,8 @@ export function buildHeadersFile(allowedPeers = [], protocolName = 'nsdeploy', n
   lines.push('/*');
   lines.push('  X-Content-Type-Options: nosniff');
   lines.push('  Referrer-Policy: no-referrer');
+  lines.push('  X-Frame-Options: DENY');
+  lines.push("  Content-Security-Policy: frame-ancestors 'none'");
   lines.push('');
 
   const corsPaths = [
@@ -139,13 +141,17 @@ export function buildHeadersFile(allowedPeers = [], protocolName = 'nsdeploy', n
   }
 
   // Read-only bridges are framed cross-origin by external callers
-  // (`callerOrigins: ["*"]`), so this block must stay framable: only the CORS
-  // header, and deliberately no `X-Frame-Options` or `frame-ancestors`.
+  // (`callerOrigins: ["*"]`), so this block must stay framable. Cloudflare Pages
+  // combines every matching `_headers` rule in file order, so the broad anti-framing
+  // headers above must be detached here rather than merely omitted.
   lines.push('/bridge/*');
+  lines.push('  ! X-Frame-Options');
+  lines.push('  ! Content-Security-Policy');
   lines.push('  Access-Control-Allow-Origin: *');
   lines.push('');
 
   lines.push('/runtime/sandbox-worker.js');
+  lines.push('  ! Content-Security-Policy');
   lines.push(
     "  Content-Security-Policy: default-src 'none'; script-src blob:; connect-src 'none'; worker-src 'none'",
   );

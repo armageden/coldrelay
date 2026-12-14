@@ -18,6 +18,10 @@ import type {
 
 const WEIGHTS = { wCost: 0.4, wFreshness: 0.3, wSpeed: 0.15, wThermal: 0.15 };
 
+function futureExpiresAt(ms = 30 * 60 * 1000): string {
+  return new Date(Date.now() + ms).toISOString();
+}
+
 function baseMandate(over: Partial<BuyerMandate> = {}): BuyerMandate {
   return {
     sku: 'INS-GLAR-100',
@@ -68,6 +72,7 @@ const SPLIT_CARRIERS: CarrierQuote[] = [
   { legId: 'leg-nordic', hubsCovered: ['nordic'], kind: 'single', freightListUsd: 700, freightFloorUsd: 600, transitHours: 20, tempBandSupported: ['2-8C'], predictedExcursionHours: 2.5 },
   { legId: 'leg-meridian', hubsCovered: ['meridian'], kind: 'single', freightListUsd: 750, freightFloorUsd: 650, transitHours: 24, tempBandSupported: ['2-8C'], predictedExcursionHours: 3.0 },
   { legId: 'leg-milkrun', hubsCovered: ['nordic', 'meridian'], kind: 'consolidated', freightListUsd: 740, freightFloorUsd: 640, transitHours: 18, tempBandSupported: ['2-8C'], predictedExcursionHours: 2.0 },
+  { legId: 'leg-milkrun-econ', hubsCovered: ['nordic', 'meridian'], kind: 'consolidated', freightListUsd: 640, freightFloorUsd: 540, transitHours: 30, tempBandSupported: ['2-8C'], predictedExcursionHours: 2.8 },
   { legId: 'leg-unsafe', hubsCovered: ['nordic'], kind: 'single', freightListUsd: 600, freightFloorUsd: 500, transitHours: 10, tempBandSupported: ['2-8C'], predictedExcursionHours: 5.0 },
 ];
 
@@ -84,6 +89,15 @@ test('test_split_lot_pareto_dominates_solo', () => {
   const winner = result.nashWinner;
   assert.ok(winner, 'expected a Nash winner');
   assert.equal(winner.hubs.length, 2, 'Nash winner must be a split-lot coalition');
+  assert.ok(winner.surplus > 0 && winner.surplus < 1, 'positive spread must settle inside the bargaining range');
+  assert.equal(winner.surplus, 0.5, 'equal power splits the list-or-budget reservation surplus evenly');
+  assert.ok(result.paretoFrontier.length >= 2, 'the fast/safe and cheaper/slower milk-runs trade off on the frontier');
+  assert.ok(
+    result.paretoFrontier.some((candidate) => candidate.legId === 'leg-milkrun-econ'
+      && candidate.totalCostUsd < winner.totalCostUsd
+      && candidate.transitHours > winner.transitHours),
+    'the cheaper economy milk-run remains non-dominated because it is slower',
+  );
   assert.ok(
     result.paretoFrontier.some((c) => c.coalitionId === winner.coalitionId),
     'Nash winner must sit on the Pareto frontier',
@@ -147,6 +161,51 @@ test('test_hard_gates_fail_closed', () => {
   assert.equal(budget.paretoFrontier.length, 0);
 });
 
+test('test_invalid_reserve_floors_fail_closed', () => {
+  const validSuppliers: SupplierOfferBundle[] = [
+    {
+      hubId: 'nordic',
+      pickupHub: 'nordic',
+      offers: [
+        { lotId: 'N1', sku: 'INS-GLAR-100', unitsAvailable: 500, listUnitPrice: 10, floorUnitPrice: 6, remainingShelfLifeDays: 70, tempBand: '2-8C', pickupHub: 'nordic' },
+      ],
+    },
+  ];
+  const validCarriers: CarrierQuote[] = [
+    { legId: 'leg-nordic', hubsCovered: ['nordic'], kind: 'single', freightListUsd: 600, freightFloorUsd: 500, transitHours: 12, tempBandSupported: ['2-8C'], predictedExcursionHours: 1 },
+  ];
+
+  for (const badFloor of [null, undefined, Number.NaN, Number.POSITIVE_INFINITY, -0.01]) {
+    const badSuppliers: SupplierOfferBundle[] = [{
+      ...validSuppliers[0],
+      offers: [{ ...validSuppliers[0].offers[0], floorUnitPrice: badFloor as unknown as number }],
+    }];
+    const result = solveCoalitions(baseMandate(), badSuppliers, validCarriers);
+    assert.equal(result.feasible, false, `supplier floor ${String(badFloor)} must be rejected`);
+    assert.deepEqual(result.rejections, ['INVALID_RESERVE_FLOOR']);
+    assert.equal(result.candidates.length, 0, 'a bad supplier reserve must never coerce to zero');
+  }
+
+  for (const badFloor of [null, undefined, Number.NaN, Number.POSITIVE_INFINITY, -1]) {
+    const badCarriers: CarrierQuote[] = [{ ...validCarriers[0], freightFloorUsd: badFloor as unknown as number }];
+    const result = solveCoalitions(baseMandate(), validSuppliers, badCarriers);
+    assert.equal(result.feasible, false, `carrier floor ${String(badFloor)} must be rejected`);
+    assert.deepEqual(result.rejections, ['INVALID_RESERVE_FLOOR']);
+    assert.equal(result.candidates.length, 0, 'a bad freight reserve must never coerce to zero');
+  }
+});
+
+test('test_transit_exceeded_is_recorded_when_every_leg_is_too_slow', () => {
+  const slowCarriers: CarrierQuote[] = [
+    { legId: 'leg-slow', hubsCovered: ['nordic'], kind: 'single', freightListUsd: 600, freightFloorUsd: 500, transitHours: 80, tempBandSupported: ['2-8C'], predictedExcursionHours: 1 },
+    { legId: 'leg-milkrun-slow', hubsCovered: ['nordic', 'meridian'], kind: 'consolidated', freightListUsd: 640, freightFloorUsd: 540, transitHours: 96, tempBandSupported: ['2-8C'], predictedExcursionHours: 1 },
+  ];
+  const result = solveCoalitions(baseMandate(), SPLIT_SUPPLIERS, slowCarriers);
+  assert.equal(result.feasible, false);
+  assert.ok(result.rejections.includes('TRANSIT_EXCEEDED'), 'slow legs must not disappear silently');
+  assert.equal(result.candidates.length, 0);
+});
+
 test('test_equal_power_nash_symmetry', () => {
   const result = solveCoalitions(baseMandate(), SPLIT_SUPPLIERS, SPLIT_CARRIERS);
   const solo = result.candidates.find((c) => c.hubs.length === 1);
@@ -186,7 +245,7 @@ test('test_receipt_seal_and_tamper_detection', async () => {
     exactPrices: { totalCostUsd: winner.totalCostUsd, agreedFreightUsd: winner.agreedFreightUsd },
     expectedVersion: 7,
     totalCostUsd: winner.totalCostUsd,
-    expiresAt: '2027-01-11T08:00:00.000Z',
+    expiresAt: futureExpiresAt(),
   };
 
   const receipt = await sealCoalitionReceipt(payload);
@@ -207,6 +266,45 @@ test('test_receipt_seal_and_tamper_detection', async () => {
     payload: { ...receipt.payload, expectedVersion: receipt.payload.expectedVersion + 1 },
   };
   assert.equal((await verifyCoalitionReceipt(tamperedVersion)).valid, false);
+
+  const wrongAlgorithm = { ...receipt, algorithm: 'RSA-SHA256' } as unknown as typeof receipt;
+  const algorithmResult = await verifyCoalitionReceipt(wrongAlgorithm);
+  assert.equal(algorithmResult.valid, false);
+  assert.match(algorithmResult.reason ?? '', /algorithm/);
+
+  const invalidExpiry = {
+    ...receipt,
+    payload: { ...receipt.payload, expiresAt: '01/11/2027' },
+  };
+  const expiryShapeResult = await verifyCoalitionReceipt(invalidExpiry);
+  assert.equal(expiryShapeResult.valid, false);
+  assert.match(expiryShapeResult.reason ?? '', /expiresAt/);
+
+  // These two artifacts keep the valid digest, so verification reaches the
+  // previously uncaught base64 and JWK paths instead of stopping at digest mismatch.
+  const badBase64 = { ...receipt, signatureBase64: 'not-base64!!!' };
+  const base64Result = await verifyCoalitionReceipt(badBase64);
+  assert.equal(base64Result.valid, false);
+  assert.match(base64Result.reason ?? '', /base64/);
+
+  const badJwk = { ...receipt, publicKeyJwk: { kty: 'EC' } };
+  const jwkResult = await verifyCoalitionReceipt(badJwk);
+  assert.equal(jwkResult.valid, false);
+  assert.match(jwkResult.reason ?? '', /JWK/);
+
+  const expiredPayload: ReceiptPayload = {
+    ...payload,
+    expiresAt: new Date(Date.now() - 1000).toISOString(),
+  };
+  const expiredReceipt = await sealCoalitionReceipt(expiredPayload);
+  const expiredResult = await verifyCoalitionReceipt(expiredReceipt);
+  assert.equal(expiredResult.valid, false);
+  assert.match(expiredResult.reason ?? '', /expired/);
+  assert.deepEqual(
+    await verifyCoalitionReceipt(expiredReceipt, { requireUnexpired: false }),
+    { valid: true },
+    'a cryptographic audit may explicitly opt out of the expiry check',
+  );
 });
 
 test('test_no_floor_leak_in_public_summary', async () => {
@@ -233,7 +331,7 @@ test('test_no_floor_leak_in_public_summary', async () => {
     exactPrices: { totalCostUsd: winner.totalCostUsd, agreedFreightUsd: winner.agreedFreightUsd },
     expectedVersion: 1,
     totalCostUsd: winner.totalCostUsd,
-    expiresAt: '2027-01-11T08:00:00.000Z',
+    expiresAt: futureExpiresAt(),
   });
   const receiptJson = JSON.stringify(receipt);
   assert.ok(!receiptJson.includes('floorUnitPrice'));
@@ -335,9 +433,16 @@ test('test_zero_cost_weight_and_budget_cap', () => {
   const maxSurplus = Math.min(Math.max((budget - floorTotal) / spread, 0), 1);
   assert.ok(maxSurplus > 0);
   assert.ok(winner.surplus > 0);
-  assert.ok(Math.abs(winner.surplus - maxSurplus) < 1e-9);
+  assert.ok(winner.surplus <= maxSurplus);
+  assert.ok(winner.surplus < maxSurplus, 'cent rounding lowers the surplus instead of clamping only the displayed total');
+  assert.ok(maxSurplus - winner.surplus < 0.001, 'rounding may lower the common surplus only to the prior cent step');
   assert.ok(winner.partyUtilities.every((p) => p === winner.surplus));
   assert.ok(winner.totalCostUsd <= budget, 'settled total must respect the budget cap');
+  const lineTotalCents = winner.allocations.reduce(
+    (sum, allocation) => sum + Math.round(allocation.agreedUnitPrice * 100) * allocation.units,
+    Math.round(winner.agreedFreightUsd * 100),
+  );
+  assert.equal(winner.totalCostUsd, lineTotalCents / 100, 'totalCostUsd must equal its allocation and freight line items');
 
   const zero = solveCoalitions(baseMandate({ requiredUnits: 0 }), suppliers, SINGLE_LEG);
   assert.equal(zero.feasible, false);

@@ -18,9 +18,9 @@ const WEIGHTS: Array<[keyof ReturnType<DeskLike['mandate']>, string]> = [
 ];
 const PEER_ROLES = ['nordic', 'meridian', 'cryoroute'];
 
-function field(label: string, control: HTMLElement): HTMLElement {
+function field(label: string, control: HTMLElement, className = ''): HTMLElement {
   const wrap = document.createElement('label');
-  wrap.className = 'vault-field';
+  wrap.className = className ? `vault-field ${className}` : 'vault-field';
   const span = document.createElement('span');
   span.textContent = label;
   wrap.append(span, control);
@@ -69,9 +69,10 @@ function vaultSnapshot(desk: DeskLike): Record<string, unknown> {
  * Render the vault into `root` and wire it to the shared desk.
  *
  * `onChange` runs after an edit lands, so the page can re-render the Privacy Lock
- * readout and the commit button (a new edit bumps the version, which disables a
- * stale commit). It fires on `change` (blur, Enter, release) rather than `input`,
- * so dragging a slider or typing the cohort note never destroys the control.
+ * readout and the commit button. It fires on `change` (blur, Enter, release)
+ * rather than `input`, so dragging a slider or typing the cohort note never
+ * destroys the control. `onEdit` is the lightweight live-commit-state sync for
+ * solver-affecting slider movement while the drag is still underway.
  */
 export function renderMandateVault(
   root: HTMLElement,
@@ -79,6 +80,7 @@ export function renderMandateVault(
   buildSanitizedPeerRequest: BuildSanitizedPeerRequest,
   onChange?: () => void,
   fdaSignal?: FdaSignal | null,
+  onEdit?: () => void,
 ): void {
   const mandate = desk.mandate();
   const vault = vaultSnapshot(desk);
@@ -105,6 +107,7 @@ export function renderMandateVault(
     field(
       'Patient cohort note (sly_data only)',
       text(cohortNote, 'Free-text clinic context — never sent to a peer', (v) => desk.setMandate({ patientCohortNote: v })),
+      'vault-field-wide',
     ),
   );
   root.append(grid);
@@ -150,7 +153,10 @@ export function renderMandateVault(
     input.max = '1';
     input.step = '0.05';
     input.value = String(mandate[key]);
-    input.addEventListener('input', () => desk.setMandate({ [key]: Number(input.value) } as Record<string, unknown>));
+    input.addEventListener('input', () => {
+      desk.setMandate({ [key]: Number(input.value) } as Record<string, unknown>);
+      onEdit?.();
+    });
     input.addEventListener('change', () => onChange?.());
     row.append(span, input);
     weights.append(row);

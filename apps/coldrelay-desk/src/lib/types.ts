@@ -51,6 +51,10 @@ export interface PeerWrite {
   origin?: string;
   request: string;
   args: Record<string, unknown>;
+  /** Latest captured peer-window outcome, persisted with the write. */
+  status?: 'confirmed' | 'failed';
+  reference?: string;
+  error?: string;
 }
 
 /** The subset of the shared desk the workbench calls. */
@@ -78,6 +82,10 @@ export interface DeskLike {
     peerWrites?: PeerWrite[];
   }>;
   resetDemoState(): Record<string, unknown>;
+  recordPeerWriteResult?(
+    write: PeerWrite,
+    result: { ok: boolean; reference?: string; reason?: string },
+  ): boolean;
   peerWrites?: PeerWrite[];
 }
 

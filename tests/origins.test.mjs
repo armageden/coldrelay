@@ -24,6 +24,64 @@ function blockFor(output, pathToFind) {
   return header;
 }
 
+function escapeRegExp(value) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function matchesHeaderPath(pattern, path) {
+  const source = pattern.split('*').map(escapeRegExp).join('.*');
+  return new RegExp(`^${source}$`).test(path);
+}
+
+/**
+ * Apply the generated `_headers` rules in file order, including `! Header` detach
+ * lines, mirroring Cloudflare Pages' rule combination behavior closely enough for
+ * the exact and splat paths this builder emits.
+ */
+function appliedHeaders(output, path) {
+  const blocks = [];
+  let current = null;
+  for (const line of output.split('\n')) {
+    if (line.trim() === '') {
+      current = null;
+      continue;
+    }
+    if (!line.startsWith(' ') && !line.startsWith('\t')) {
+      current = { path: line.trim(), lines: [] };
+      blocks.push(current);
+      continue;
+    }
+    current?.lines.push(line.trim());
+  }
+
+  const applied = [];
+  for (const block of blocks) {
+    if (!matchesHeaderPath(block.path, path)) continue;
+    for (const line of block.lines) {
+      if (line.startsWith('! ')) {
+        const detached = line.slice(2).trim().toLowerCase();
+        for (let index = applied.length - 1; index >= 0; index -= 1) {
+          if (applied[index].name === detached) applied.splice(index, 1);
+        }
+        continue;
+      }
+      const separator = line.indexOf(':');
+      applied.push({
+        name: line.slice(0, separator).trim().toLowerCase(),
+        value: line.slice(separator + 1).trim(),
+      });
+    }
+  }
+  return applied;
+}
+
+function headerValues(output, path, name) {
+  const lower = name.toLowerCase();
+  return appliedHeaders(output, path)
+    .filter((header) => header.name === lower)
+    .map((header) => header.value);
+}
+
 test('resolveOrigins("local") returns the exact 4 distinct loopback origins', () => {
   const origins = resolveOrigins('local');
   assert.deepEqual(origins, {
@@ -128,6 +186,39 @@ test('buildHeadersFile sets CORS on public JSON artifacts and sandbox CSP', () =
   assert.ok(
     !bridgeBlock.some((line) => /frame-ancestors/i.test(line)),
     '/bridge/* must not set a frame-ancestors directive so external callers can frame it',
+  );
+});
+
+test('buildHeadersFile anti-frames pages while preserving bridge framing and worker CSP', () => {
+  const output = buildHeadersFile(['https://nordic-biovault.pages.dev'], 'nsdeploy');
+
+  for (const path of ['/', '/index.html']) {
+    assert.deepEqual(headerValues(output, path, 'X-Frame-Options'), ['DENY'], `${path} must deny framing`);
+    assert.deepEqual(
+      headerValues(output, path, 'Content-Security-Policy'),
+      ["frame-ancestors 'none'"],
+      `${path} must deny framing through CSP as well`,
+    );
+  }
+
+  for (const path of ['/bridge/action-bridge', '/bridge/action-bridge.html', '/bridge/anything']) {
+    assert.deepEqual(headerValues(output, path, 'X-Frame-Options'), [], `${path} must not carry X-Frame-Options`);
+    assert.deepEqual(
+      headerValues(output, path, 'Content-Security-Policy'),
+      [],
+      `${path} must not carry any CSP after the broad frame-ancestors rule is detached`,
+    );
+    assert.deepEqual(
+      headerValues(output, path, 'Access-Control-Allow-Origin'),
+      ['*'],
+      `${path} keeps its bridge CORS header`,
+    );
+  }
+
+  assert.deepEqual(
+    headerValues(output, '/runtime/sandbox-worker.js', 'Content-Security-Policy'),
+    ["default-src 'none'; script-src blob:; connect-src 'none'; worker-src 'none'"],
+    'the sandbox worker keeps exactly its blob-only CSP',
   );
 });
 

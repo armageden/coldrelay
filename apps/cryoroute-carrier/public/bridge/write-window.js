@@ -39,7 +39,7 @@ export class WriteWindow {
         properties: {
           legId: { type: 'string', description: 'Route leg id from quote_cold_route.' },
           agreedFreightUsd: { type: 'number', minimum: 0, description: 'Agreed freight in USD.' },
-          mandateHash: { type: 'string', description: 'SHA-256 hash of the buyer mandate this dispatch settles.' },
+          mandateHash: { type: 'string', description: 'Deterministic mandate hash of the buyer mandate this dispatch settles.' },
           expectedVersion: { type: 'integer', minimum: 0, description: 'Carrier version from the read that produced this quote.' },
           expectedTotalUsd: { type: 'number', minimum: 0, description: 'Total USD the desk quoted for this leg.' },
         },

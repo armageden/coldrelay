@@ -227,6 +227,10 @@ h2 {
   min-width: 0;
 }
 
+.vault-field-wide {
+  grid-column: 1 / -1;
+}
+
 .vault-field input,
 .vault-field select {
   width: 100%;
@@ -300,6 +304,12 @@ h2 {
   cursor: pointer;
   stroke: #fff;
   stroke-width: 1.5;
+}
+
+.dot:focus-visible {
+  outline: none;
+  stroke: var(--ink);
+  stroke-width: 3;
 }
 
 .dot.dominated { fill: #cbd5e1; }
@@ -430,6 +440,16 @@ button.ghost {
 .badge.verified {
   background: #dcfce7;
   color: #166534;
+}
+
+.badge.pending {
+  background: #e2e8f0;
+  color: #475569;
+}
+
+.badge.invalid {
+  background: #fee2e2;
+  color: #991b1b;
 }
 
 .badge.selected {

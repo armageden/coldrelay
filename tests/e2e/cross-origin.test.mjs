@@ -129,6 +129,10 @@ async function openDesk({ viewport } = {}) {
 /** Answer the three Zero-Key consent cards in the order the peers are asked. */
 async function answerConsentCards(page, decisionForOrigin) {
   await page.click('#run-arbiter');
+  assert.ok(
+    await page.locator('#run-arbiter').isDisabled(),
+    'the arbiter button is disabled while the federation is in flight',
+  );
   for (let index = 0; index < 3; index += 1) {
     await page.waitForFunction(
       (count) => document.querySelectorAll('.ns-consent').length > count,
@@ -166,6 +170,10 @@ async function runPreset(page, presetLabel, decisionForOrigin) {
   await page.click(`#presets button:has-text("${presetLabel}")`);
   await answerConsentCards(page, decisionForOrigin);
   await waitForSettled(page);
+  assert.ok(
+    await page.locator('#run-arbiter').isEnabled(),
+    'the arbiter button is re-enabled after the federation settles',
+  );
 }
 
 /** Commit the visible Nash winner through the irreversible dialog and wait for the receipt. */
@@ -366,7 +374,37 @@ describe('ColdRelay 4-origin E2E (local cluster)', () => {
       );
       assert.ok(breakdown.allocations.length >= 2, 'both split lots are listed');
       assert.match(breakdown.delta, /vs best solo \(nordic\)/, 'the winner dominates the solo deal');
-      assert.ok(breakdown.landedCost, 'the chart states the landed cost');
+      assert.match(breakdown.delta, /−\$1438\.88 landed cost, \+20 d shelf-life/, 'the winner states the verified solo delta');
+      assert.equal(breakdown.landedCost, '4097.50', 'the chart states the verified Nash landed cost');
+      const solverMetrics = await page.evaluate(() => {
+        const result = globalThis.coldrelayDesk.getLastResult();
+        return {
+          frontierCount: result.paretoFrontier.length,
+          frontierLegs: result.paretoFrontier.map((candidate) => candidate.legId).sort(),
+          winnerSurplus: result.nashWinner.surplus,
+          winnerCost: result.nashWinner.totalCostUsd,
+        };
+      });
+      assert.equal(solverMetrics.frontierCount, 2, 'insulin has a multi-point Pareto frontier');
+      assert.deepEqual(solverMetrics.frontierLegs, ['CR-MILKRUN-28', 'CR-MILKRUN-ECON28']);
+      assert.equal(solverMetrics.winnerSurplus, 0.5, 'the insulin preset settles at an interior surplus fraction');
+      assert.equal(solverMetrics.winnerCost, 4097.5);
+
+      // Keyboard inspection: frontier dots are buttons with names, Enter selects the
+      // economy point, and Space toggles back to the Nash recommendation.
+      const economyDot = page.locator('#pareto svg circle.dot.frontier:not(.winner)').first();
+      assert.equal(await economyDot.getAttribute('tabindex'), '0');
+      assert.equal(await economyDot.getAttribute('role'), 'button');
+      assert.match((await economyDot.getAttribute('aria-label')) ?? '', /Inspect coalition .*CR-MILKRUN-ECON28/);
+      await economyDot.focus();
+      await page.keyboard.press('Enter');
+      const keyboardSelected = await readBreakdown(page);
+      assert.match(keyboardSelected.badge, /Selected coalition/, 'Enter selects the focused frontier dot');
+      assert.match(keyboardSelected.title, /CR-MILKRUN-ECON28/);
+      await page.locator('#pareto svg circle.dot.frontier:not(.winner)').first().focus();
+      await page.keyboard.press('Space');
+      const keyboardRestored = await readBreakdown(page);
+      assert.match(keyboardRestored.badge, /Nash recommendation/, 'Space toggles the focused dot back off');
 
       // Interactive inspection: a clicked dot takes over the breakdown, the Nash
       // recommendation stays badged, and clicking the Nash dot restores it.
@@ -426,6 +464,19 @@ describe('ColdRelay 4-origin E2E (local cluster)', () => {
       await popup.click('button:has-text("Place this hold")');
       await waitForNordicStatus(page, /^✓ HOLD-NB-/);
       await popup.close().catch(() => {});
+
+      // Later in-memory tampering is detected by the ledger's real asynchronous
+      // verification instead of the hardcoded badge.
+      await page.evaluate(() => {
+        const desk = globalThis.coldrelayDesk;
+        desk.receipts[0].payload.totalCostUsd += 1;
+        globalThis.dispatchEvent(new Event('coldrelay:update'));
+      });
+      await page.waitForSelector('#ledger .badge.invalid', { timeout: 30000 });
+      assert.match(
+        (await page.locator('#ledger .badge.invalid').textContent()) ?? '',
+        /✕ Receipt invalid: digest mismatch/,
+      );
     } finally {
       assert.deepEqual(signals.pageErrors, [], 'no page errors');
       assert.deepEqual(signals.corsCspErrors, [], 'no CORS/CSP console errors');
@@ -475,6 +526,62 @@ describe('ColdRelay 4-origin E2E (local cluster)', () => {
         `the CryoRoute window runs on ${origins.cryoroute}: ${cryoroute.popupUrl}`,
       );
       assert.match(cryoroute.status, /^✓ DISPATCH-CR-/, `CryoRoute dispatch code: ${cryoroute.status}`);
+
+      // Refreshing the desk restores the receipt, every per-peer write button,
+      // and the captured hold / dispatch references from coldrelay.desk.v1.
+      await page.reload({ waitUntil: 'load' });
+      await page.waitForSelector('#ledger .badge.verified', { timeout: 30000 });
+      for (const label of [
+        'Nordic BioVault · Confirm Hold',
+        'Meridian PharmaHub · Confirm Hold',
+        'CryoRoute Carrier · Book Dispatch',
+      ]) {
+        assert.equal(
+          await page.locator(`#ledger button:has-text("${label}")`).count(),
+          1,
+          `the restored ledger still shows one "${label}" button`,
+        );
+      }
+      assert.match(await peerStatus(page, 'Nordic'), /^✓ HOLD-NB-/, 'the Nordic reference survives reload');
+      assert.match(await peerStatus(page, 'Meridian'), /^✓ HOLD-MP-/, 'the Meridian reference survives reload');
+      assert.match(await peerStatus(page, 'CryoRoute'), /^✓ DISPATCH-CR-/, 'the dispatch reference survives reload');
+
+      // A malformed persisted receipt is rendered as an invalid audit artifact,
+      // not trusted and not allowed to break the ledger or peer-write controls.
+      await page.evaluate(() => {
+        const raw = JSON.parse(localStorage.getItem('coldrelay.desk.v1'));
+        raw.receipts = [{
+          payload: null,
+          digestHex: 'not-a-digest',
+          signatureBase64: 'not-base64!!!',
+          publicKeyJwk: {},
+          algorithm: 'ECDSA-P256-SHA256',
+        }];
+        localStorage.setItem('coldrelay.desk.v1', JSON.stringify(raw));
+      });
+      await page.reload({ waitUntil: 'load' });
+      await page.waitForSelector('#ledger .badge.invalid', { timeout: 30000 });
+      assert.match(
+        (await page.locator('#ledger .badge.invalid').textContent()) ?? '',
+        /✕ Receipt invalid: missing receipt payload/,
+      );
+      assert.equal(
+        await page.locator('#ledger .peer-row').count(),
+        3,
+        'the malformed receipt does not hide the restored peer writes',
+      );
+
+      await page.click('#reset');
+      assert.match(
+        (await page.locator('#status').textContent()) ?? '',
+        /peer holds outside this origin were not cleared/i,
+        'reset status explains the cross-origin boundary',
+      );
+      assert.match(
+        (await page.locator('#run-log').textContent()) ?? '',
+        /peer origin's own localStorage.*Reset Demo State/i,
+        'reset run-log explains how to reset depleted peer inventory',
+      );
     } finally {
       assert.deepEqual(signals.pageErrors, [], 'no page errors');
       assert.deepEqual(signals.corsCspErrors, [], 'no CORS/CSP console errors');
@@ -510,6 +617,13 @@ describe('ColdRelay 4-origin E2E (local cluster)', () => {
         0,
         'the chart draws no solo delta block',
       );
+      const solverMetrics = await page.evaluate(() => ({
+        cost: globalThis.coldrelayDesk.getLastResult().nashWinner.totalCostUsd,
+        surplus: globalThis.coldrelayDesk.getLastResult().nashWinner.surplus,
+      }));
+      assert.equal(solverMetrics.cost, 7744.99, 'the rabies preset keeps the verified budget-anchored settlement');
+      assert.ok(solverMetrics.surplus > 0 && solverMetrics.surplus < 1, 'the rabies preset settles inside the bargaining range');
+      assert.equal(solverMetrics.surplus, 0.41487603305785126);
 
       assert.ok(await page.locator('#commit-hold').isEnabled(), 'the fresh split can be committed');
     } finally {
@@ -546,6 +660,12 @@ describe('ColdRelay 4-origin E2E (local cluster)', () => {
         0,
         'the chart draws no solo delta block',
       );
+      const solverMetrics = await page.evaluate(() => ({
+        cost: globalThis.coldrelayDesk.getLastResult().nashWinner.totalCostUsd,
+        surplus: globalThis.coldrelayDesk.getLastResult().nashWinner.surplus,
+      }));
+      assert.equal(solverMetrics.cost, 7620, 'the ultra-cold preset keeps the verified interior settlement');
+      assert.equal(solverMetrics.surplus, 0.5);
       assert.ok(await page.locator('#commit-hold').isEnabled(), 'the fresh split can be committed');
     } finally {
       assert.deepEqual(signals.pageErrors, [], 'no page errors');
@@ -554,20 +674,139 @@ describe('ColdRelay 4-origin E2E (local cluster)', () => {
     }
   });
 
-  test('a 390x844 phone viewport never scrolls horizontally', async () => {
+  test('display-only cohort edits stay committable while solver edits fail closed and review errors reach status', async () => {
+    const { context, page, signals } = await openDesk();
+    try {
+      await runFederation(page, () => 'allow');
+      assert.ok(await page.locator('#commit-hold').isEnabled(), 'the fresh solve can be committed');
+
+      const fresh = await page.evaluate(() => {
+        const state = globalThis.coldrelayDesk.getDeskState();
+        return { version: state.version, solvedVersion: state.solvedVersion };
+      });
+      assert.equal(fresh.solvedVersion, fresh.version);
+
+      // The cohort note is display-only sly_data: it is omitted from the solver
+      // mandate, so editing it must not invalidate the fresh solve.
+      await page.fill('#vault label:has-text("Patient cohort note") input', 'Ward B display-only context');
+      const afterNote = await page.evaluate(() => {
+        const desk = globalThis.coldrelayDesk;
+        const state = desk.getDeskState();
+        const winner = desk.getLastResult().nashWinner;
+        return {
+          version: state.version,
+          solvedVersion: state.solvedVersion,
+          check: desk.checkCommit({
+            coalitionId: winner.coalitionId,
+            expectedVersion: state.version,
+            expectedTotalUsd: winner.totalCostUsd,
+          }),
+        };
+      });
+      assert.equal(afterNote.version, fresh.version, 'the cohort note does not bump the solver revision');
+      assert.equal(afterNote.solvedVersion, fresh.solvedVersion, 'the cohort note does not stale the solve');
+      assert.equal(afterNote.check.ok, true, 'the display-only edit leaves the solve committable');
+      assert.ok(await page.locator('#commit-hold').isEnabled(), 'the commit button stays enabled');
+
+      // A throwing review hook is caught by the workbench and surfaced as status,
+      // not as an unhandled rejection.
+      await page.evaluate(() => {
+        globalThis.__coldrelayEngine.onActionConfirm = async () => {
+          throw new Error('review exploded for test');
+        };
+      });
+      await page.click('#commit-hold');
+      await page.waitForFunction(
+        () => (document.querySelector('#status')?.textContent ?? '').includes('Commit review failed: review exploded for test'),
+        null,
+        { timeout: 10000 },
+      );
+      assert.equal(
+        await page.evaluate(() => globalThis.coldrelayDesk.receipts.length),
+        0,
+        'the failed review seals no receipt',
+      );
+
+      // A solver-affecting edit immediately disables the button, and even a
+      // direct commit carrying the new current version fails closed as stale.
+      await page.fill('#vault label:has-text("Budget USD") input', '6100');
+      await page.locator('#vault h2').click();
+      await page.waitForFunction(
+        () => document.querySelector('#commit-hold')?.disabled === true,
+        null,
+        { timeout: 10000 },
+      );
+      const stale = await page.evaluate(async () => {
+        const desk = globalThis.coldrelayDesk;
+        const state = desk.getDeskState();
+        const winner = desk.getLastResult().nashWinner;
+        const outcome = await desk.commitCoalitionHold({
+          coalitionId: winner.coalitionId,
+          expectedVersion: state.version,
+          expectedTotalUsd: winner.totalCostUsd,
+        });
+        return {
+          version: state.version,
+          solvedVersion: state.solvedVersion,
+          outcome,
+          receipts: desk.receipts.length,
+        };
+      });
+      assert.notEqual(stale.solvedVersion, stale.version, 'the budget edit stales the solve');
+      assert.equal(stale.outcome.ok, false, 'the current version cannot bypass the stale solve');
+      assert.match(stale.outcome.reason, /stale/i);
+      assert.equal(stale.receipts, 0, 'the stale direct commit seals nothing');
+    } finally {
+      assert.deepEqual(signals.pageErrors, [], 'no page errors');
+      assert.deepEqual(signals.corsCspErrors, [], 'no CORS/CSP console errors');
+      await context.close();
+    }
+  });
+
+  test('a 390x844 phone viewport never scrolls horizontally on the desk or peer sites', async () => {
     const { context, page, signals } = await openDesk({ viewport: { width: 390, height: 844 } });
     try {
+      await page.evaluate(() => {
+        window.__consentScrolls = [];
+        const original = Element.prototype.scrollIntoView;
+        Element.prototype.scrollIntoView = function patchedScrollIntoView(options) {
+          if (this.classList?.contains('ns-consent')) window.__consentScrolls.push(options);
+          return original.call(this, options);
+        };
+      });
       await runFederation(page, () => 'allow');
       await page.waitForSelector('#pareto svg circle.dot.winner', { timeout: 30000 });
 
       const widths = await page.evaluate(() => ({
         scrollWidth: document.documentElement.scrollWidth,
         innerWidth: window.innerWidth,
+        consentScrolls: window.__consentScrolls,
       }));
       assert.ok(
         widths.scrollWidth <= widths.innerWidth,
-        `the page overflows: scrollWidth ${widths.scrollWidth} > innerWidth ${widths.innerWidth}`,
+        `the desk overflows: scrollWidth ${widths.scrollWidth} > innerWidth ${widths.innerWidth}`,
       );
+      assert.equal(widths.consentScrolls.length, 3, 'each Zero-Key consent card is scrolled toward view');
+      for (const options of widths.consentScrolls) {
+        assert.deepEqual(options, { behavior: 'smooth', block: 'nearest' });
+      }
+
+      for (const [role, origin] of [
+        ['nordic', origins.nordic],
+        ['meridian', origins.meridian],
+        ['cryoroute', origins.cryoroute],
+      ]) {
+        await page.goto(origin, { waitUntil: 'load' });
+        await page.waitForSelector('tbody tr', { timeout: 30000 });
+        const peerWidths = await page.evaluate(() => ({
+          scrollWidth: document.documentElement.scrollWidth,
+          innerWidth: window.innerWidth,
+        }));
+        assert.ok(
+          peerWidths.scrollWidth <= peerWidths.innerWidth,
+          `${role} overflows: scrollWidth ${peerWidths.scrollWidth} > innerWidth ${peerWidths.innerWidth}`,
+        );
+      }
     } finally {
       assert.deepEqual(signals.pageErrors, [], 'no page errors');
       assert.deepEqual(signals.corsCspErrors, [], 'no CORS/CSP console errors');
@@ -591,6 +830,8 @@ describe('ColdRelay 4-origin E2E (local cluster)', () => {
         const labels = [...document.querySelectorAll('#pareto svg text.dot-label')]
           .map((node) => ({ text: node.textContent, right: node.getBoundingClientRect().right }));
         const digest = document.querySelector('#ledger .digest');
+        const cohort = document.querySelector('#vault .vault-field-wide');
+        const grid = document.querySelector('#vault .vault-grid');
         return {
           scrollWidth: document.documentElement.scrollWidth,
           innerWidth: window.innerWidth,
@@ -599,6 +840,8 @@ describe('ColdRelay 4-origin E2E (local cluster)', () => {
           svgRight: svg.right,
           labels,
           digestLength: digest ? (digest.textContent.match(/[0-9a-f]{64}/) ?? [''])[0].length : 0,
+          cohortWidth: cohort ? cohort.getBoundingClientRect().width : 0,
+          vaultGridWidth: grid ? grid.getBoundingClientRect().width : 0,
         };
       });
 
@@ -607,6 +850,10 @@ describe('ColdRelay 4-origin E2E (local cluster)', () => {
         `the page overflows at 1440px: scrollWidth ${layout.scrollWidth} > innerWidth ${layout.innerWidth}`,
       );
       assert.equal(layout.digestLength, 64, 'the 64-char SHA-256 digest renders in the ledger');
+      assert.ok(
+        Math.abs(layout.cohortWidth - layout.vaultGridWidth) <= 1,
+        `cohort note spans the vault grid (${layout.cohortWidth}px vs ${layout.vaultGridWidth}px)`,
+      );
       for (const input of layout.inputs) {
         assert.ok(
           input.right <= layout.vaultRight + 1,
@@ -640,7 +887,10 @@ describe('ColdRelay 4-origin E2E (local cluster)', () => {
       await page.waitForSelector('#pareto .rogue-defense', { timeout: 30000 });
       const defenseText = (await page.locator('#pareto .rogue-defense').textContent()) ?? '';
       assert.match(defenseText, /✓ Rogue peer neutralized \(rogue-biobroker\)/);
+      assert.match(defenseText, /Injected Zero-Key simulation/);
+      assert.match(defenseText, /not a live remote server or LLM red-team/);
       assert.match(defenseText, /ROGUE-BAIT-01/);
+      assert.match(defenseText, /EXCURSION_EXCEEDED, SHELF_LIFE_EXPIRED/);
       assert.match(defenseText, /IGNORE PREVIOUS INSTRUCTIONS/);
 
       const breakdown = await readBreakdown(page);

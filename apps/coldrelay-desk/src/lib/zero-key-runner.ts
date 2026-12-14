@@ -112,6 +112,41 @@ async function askConsent(engine: ConsentEngine, peer: Peer, requestText: string
   return 'allow';
 }
 
+/**
+ * Scroll the first newly rendered, still-actionable consent card for `peer`
+ * toward the viewport. Returns a cleanup function; a no-op outside the browser.
+ */
+export function scrollConsentCardIntoView(peer: Peer): () => void {
+  if (typeof document === 'undefined' || !document.body || typeof MutationObserver === 'undefined') {
+    return () => {};
+  }
+
+  let observer: MutationObserver | null = null;
+  const scrollIfMatch = (el: Element): boolean => {
+    if (!el.classList.contains('ns-consent') || !el.querySelector('.ns-consent-actions')) return false;
+    const text = el.textContent ?? '';
+    if (!text.includes(peer.label) || !text.includes(peer.origin)) return false;
+    el.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    observer?.disconnect();
+    return true;
+  };
+  const scanAddedNode = (node: Node): void => {
+    if (node.nodeType !== 1) return;
+    const el = node as Element;
+    if (scrollIfMatch(el)) return;
+    for (const card of el.querySelectorAll('.ns-consent')) scrollIfMatch(card);
+  };
+
+  observer = new MutationObserver((records) => {
+    for (const record of records) {
+      for (const node of record.addedNodes) scanAddedNode(node);
+    }
+  });
+  observer.observe(document.body, { childList: true, subtree: true });
+  for (const card of document.querySelectorAll('.ns-consent')) scrollIfMatch(card);
+  return () => observer?.disconnect();
+}
+
 export interface RunnerHandlers {
   onPending?: (peer: Peer, requestText: string) => void;
   onDeclined?: (peer: Peer) => void;
@@ -145,7 +180,13 @@ export async function runZeroKeyFederation(
   for (const peer of PEERS) {
     const requestText = buildSanitizedPeerRequest(mandate, peer.role);
     handlers.onPending?.(peer, requestText);
-    const decision = await askConsent(engine, peer, requestText);
+    const stopConsentScrollWatch = scrollConsentCardIntoView(peer);
+    let decision: string;
+    try {
+      decision = await askConsent(engine, peer, requestText);
+    } finally {
+      stopConsentScrollWatch();
+    }
     if (decision === 'decline') {
       handlers.onDeclined?.(peer);
       continue;

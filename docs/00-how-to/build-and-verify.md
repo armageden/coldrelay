@@ -11,7 +11,7 @@ symbols:
   - stripClientReserves
   - verifyRuntimeIntegrity
   - buildClusterSpecs
-last_verified: 2026-12-10
+last_verified: 2026-12-14
 ---
 
 **Back:** [00-overview](./00-overview.md)
@@ -35,8 +35,10 @@ Cloudflare Pages site and check it against the Open Agentic Web profile.
   each discovered app assembles `dist`: copies the static (or Vite) output,
   vendors `vendor/agentic-web/runtime/` verbatim, renders `__ORIGIN_*__` tokens,
   strips numeric sealed reserve floors from peer client stores (`stripClientReserves`)
-  when `--target prod` so production reserves live strictly on the Cloudflare edge,
-  writes `_headers`, and runs the upstream `vendor/agentic-web/scripts/build_network.mjs`.
+  when `--target prod` so production static bundles do not embed them; the Cloudflare
+  edge supplies them at runtime only to same-origin bridge fetches. This does not hide
+  them from the desk browser after a sealed read returns. The build also writes
+  `_headers` and runs the upstream `vendor/agentic-web/scripts/build_network.mjs`.
   With no configured apps it logs `No apps configured yet` and exits `0`
   (unless `--strict-apps`).
 - `scripts/verify-spec.mjs` runs `build_network.mjs --check`, fails on any
@@ -59,8 +61,9 @@ Cloudflare Pages site and check it against the Open Agentic Web profile.
 
 ## Change Impact
 
-- **Hits:** `tests/build-scripts.test.mjs` asserts the pure helpers; Task 4–7 apps
-  must ship an `apps/<dir>/agentic.config.json` for discovery.
+- **Hits:** `tests/build-scripts.test.mjs` asserts the pure helpers and the peer
+  manifests' scoped public MCP facade metadata; Task 4–7 apps must ship an
+  `apps/<dir>/agentic.config.json` for discovery.
 - **Does not hit:** `vendor/agentic-web/**`, which is copied verbatim and never edited.
 - **External consumers:** the Cloudflare Pages deploy reads each `dist` at deploy time.
 

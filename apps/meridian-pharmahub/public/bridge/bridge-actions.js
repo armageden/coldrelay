@@ -55,27 +55,33 @@ export class BridgeActions {
     if (typeof fetch !== 'function' || typeof location === 'undefined' || !/^https?:/.test(location.origin)) {
       return bundle;
     }
+
+    let edge = null;
     try {
       const response = await fetch(new URL('/api/sealed-offers', location.origin), {
         headers: { 'X-ColdRelay-Bridge': '1' },
       });
-      if (!response.ok) return bundle;
-      const edge = await response.json();
-      if (!edge || typeof edge.floors !== 'object') return bundle;
-      return {
-        ...bundle,
-        sealedSource: edge.sealedSource || 'cloudflare-edge-worker',
-        offers: bundle.offers
-          .map((offer) => {
-            const edgeFloor = edge.floors[offer.lotId];
-            return Number.isFinite(edgeFloor) ? { ...offer, floorUnitPrice: edgeFloor } : offer;
-          })
-          .filter((offer) => Number.isFinite(offer.floorUnitPrice))
-          .sort((left, right) => left.floorUnitPrice - right.floorUnitPrice || left.lotId.localeCompare(right.lotId)),
-      };
+      if (response.ok) edge = await response.json();
     } catch {
-      return bundle;
+      edge = null;
     }
+
+    const edgeFloors = edge && typeof edge.floors === 'object' && edge.floors !== null && !Array.isArray(edge.floors)
+      ? edge.floors
+      : null;
+    const offers = bundle.offers.map((offer) => {
+      const edgeFloor = edgeFloors?.[offer.lotId];
+      return Number.isFinite(edgeFloor) ? { ...offer, floorUnitPrice: edgeFloor } : offer;
+    });
+    if (offers.some((offer) => !Number.isFinite(offer.floorUnitPrice))) {
+      throw new Error('Sealed offer reserves are unavailable from the edge worker; refusing to quote without finite floors.');
+    }
+    if (!edgeFloors) return bundle;
+    return {
+      ...bundle,
+      sealedSource: edge.sealedSource || 'cloudflare-edge-worker',
+      offers: offers.sort((left, right) => left.floorUnitPrice - right.floorUnitPrice || left.lotId.localeCompare(right.lotId)),
+    };
   }
 
   /** The sealed-offer read for a partner's arbiter: matching lots WITH their reserves. */

@@ -7,11 +7,13 @@ covers:
   - apps/coldrelay-desk/public/site.js
   - apps/coldrelay-desk/public/bridge/bridge-actions.js
   - apps/coldrelay-desk/src/**/*.ts
+  - apps/coldrelay-desk/src/**/*.css
 symbols:
   - ColdRelayDesk
   - MandateStore
   - CoalitionStore
   - buildSanitizedPeerRequest
+  - recordPeerWriteResult
   - SiteActions
   - AssistantMount
   - runZeroKeyFederation
@@ -19,7 +21,7 @@ symbols:
   - renderParetoChart
   - renderReceiptLedger
   - renderMandateVault
-last_verified: 2026-12-10
+last_verified: 2026-12-14
 ---
 
 **Back:** [00-overview](./00-overview.md)
@@ -87,12 +89,12 @@ like the Zero-Key path.
 ## Interaction
 
 - The Pareto plot (`apps/coldrelay-desk/src/components/pareto-chart.ts`) draws one dot per coalition:
-  dominated dots muted, frontier dots teal, the Nash winner amber. Clicking any
-  dot selects it for inspection (`onSelect` → `selectedId`, 4th argument): the
-  breakdown then shows the selected coalition's split with a `Selected
-  coalition` badge, keeps the Nash recommendation badged and priced, and the
-  commit button seals the selected Pareto-frontier coalition instead of the
-  Nash winner. Clicking the same dot again returns to the Nash recommendation.
+  dominated dots muted, frontier dots teal, the Nash winner amber. Every dot is
+  keyboard-accessible (`tabindex="0"`, `role="button"`, an `aria-label`, Enter/Space)
+  as well as clickable. Selecting one (`onSelect` → `selectedId`, 4th argument)
+  shows its split with a `Selected coalition` badge, keeps the Nash recommendation
+  badged and priced, and makes commit seal that frontier coalition; activating the
+  same dot again returns to the Nash recommendation.
 - Dots are drawn in z-order: dominated, then frontier, then the Nash winner on
   top. Permanent `dot-label` text sits only on anchor dots (`Nash winner`,
   `Selected`, `Best solo (…)`), never on every dot. A label flips to end at its
@@ -108,18 +110,32 @@ like the Zero-Key path.
   callback that the workbench re-renders on, so the Privacy Lock readout and
   the commit button stay live after an edit. It also carries the
   `Patient cohort note (sly_data only)` text input: the note lives only in the
-  vault, is listed under `Kept local (sly_data)`, and never enters a peer
-  request. Controls update the desk on `input` but announce on `change`, so
-  dragging a slider or typing the note never destroys the control mid-edit.
-- Every vault edit bumps the desk version, so a quoted coalition goes stale.
-  `ColdRelayDesk` records `solvedVersion` in `solve()` and exposes it on
-  `getDeskState()` (`null` after `resetDemoState()`, `clearCoalition()`, or
-  before any solve). `apps/coldrelay-desk/src/main.ts` reads it from the desk
-  state and disables `#commit-hold` while
-  `solvedVersion === null || solvedVersion !== version`, on top of `checkCommit`
-  itself. Because the store owns the value, both the Zero-Key button and the
-  assistant's `solve_coalition` call enable the button, and any mandate edit or
-  commit disables it again.
+  vault, is listed under `Kept local (sly_data)`, spans the full vault grid width
+  (`vault-field-wide`, `grid-column: 1 / -1`) so its placeholder is readable, and
+  never enters a peer request. Controls update on `input` but announce on `change`, so dragging
+  a slider or typing the note never destroys the control mid-edit; solver-affecting movement also
+  calls the lightweight `onEdit` sync so `#commit-hold` disables immediately without re-rendering mid-drag.
+- `patientCohortNote` and `clinicName` are display-only clinic context:
+  `MandateStore` persists them in the vault but `toMandate()` omits them, so
+  editing them does not bump the desk version or invalidate a solve. Every
+  solver-affecting vault edit still bumps the version, as does peer-offer
+  ingest or a commit. `ColdRelayDesk` records `solvedVersion` in `solve()` and
+  exposes it on `getDeskState()` (`null` after `resetDemoState()`,
+  `clearCoalition()`, or before any solve). `apps/coldrelay-desk/src/main.ts`
+  disables `#commit-hold` while
+  `solvedVersion === null || solvedVersion !== version`, and `checkCommit`
+  itself fails closed on the same condition, so a caller cannot bypass staleness
+  by reading the new current version after an edit. Because the store owns the
+  value, both the Zero-Key button and the assistant's `solve_coalition` call
+  enable the button, and any solver-affecting edit or commit disables it again.
+- `runArbiter()` disables `#run-arbiter` while one federation is in flight, so
+  a double-click cannot interleave concurrent consent/read/solve runs. The
+  commit handler catches an `engine.onActionConfirm` rejection and writes it to
+  `#status` instead of producing an unhandled promise rejection.
+- The Zero-Key runner watches for each newly rendered `.ns-consent` card and
+  calls `scrollIntoView({ behavior: 'smooth', block: 'nearest' })` while its
+  Allow/Decline actions are still present. The watcher is scoped to the peer being
+  asked, disconnects after that card scrolls, and is a no-op outside the browser.
 
 ## Invariants & Behavior
 
@@ -140,45 +156,75 @@ like the Zero-Key path.
   hardcoded `1`. Both paths feed it: the runner's `get_carrier_lanes` read and
   `AssistantMount.ingestReceipts`.
 - **Cleared coalition.** `clearCoalition()` empties the `CoalitionStore`, drops
-  `lastResult`, and resets `solvedVersion` to `null` — it keeps the mandate and
-  the receipts. `resetDemoState()` also clears `solvedVersion`.
+  `lastResult`, and resets `solvedVersion` to `null` — it keeps the mandate,
+  receipts, and persisted peer writes. `resetDemoState()` clears those writes
+  and receipts as well as `solvedVersion`.
 - **Fail-closed commit.** `commit_coalition_hold` runs `checkCommit` first: a
-  stale `expectedVersion`, a non-finite or negative `expectedTotalUsd`, or a
-  `totalCostUsd` gap over `$0.01` returns `{ ok: false, reason }` without
-  mutating the store or bumping the version; a valid commit seals a
-  `SignedReceipt`, verifies it, persists it, and bumps the version. The
-  workbench's Commit button first asks `engine.onActionConfirm` (the
-  `dialog.assistant-review` card) and seals nothing unless it returns `true`.
+  missing or stale `solvedVersion`, a stale `expectedVersion`, a non-finite or
+  negative `expectedTotalUsd`, or a `totalCostUsd` gap over `$0.01` returns
+  `{ ok: false, reason }` without mutating the store or bumping the version; a
+  valid commit seals a `SignedReceipt`, verifies it, persists it, and bumps the
+  version. The workbench's Commit button first asks `engine.onActionConfirm`
+  (the `dialog.assistant-review` card) and seals nothing unless it returns
+  `true`.
+- **Verified receipt ledger.** Receipts are browser-local SHA-256 + ephemeral
+  ECDSA P-256 tamper-evident seals, not peer countersignatures or proof of peer
+  acceptance. `renderReceiptLedger` never assumes validity: it renders a pending
+  badge, asynchronously calls `verifyCoalitionReceipt`, and only then shows
+  `✓ ECDSA P-256 verified`; tampering, wrong algorithms, malformed key/signature
+  material, malformed or expired `expiresAt`, and WebCrypto failures render
+  `✕ Receipt invalid: …` instead of breaking the ledger.
+- **Persistent peer writes.** `coldrelay.desk.v1` stores the mandate, desk
+  version, receipts, and `peerWrites`. `recordPeerWriteResult` captures the
+  latest peer-window outcome on the write (`confirmed` plus its hold/dispatch
+  reference, or `failed` plus the reason) and persists it without erasing a
+  previously captured reference, so a reload keeps both the
+  `Confirm on peer site` buttons and any references already captured.
+- **Cross-origin reset boundary.** Desk Reset Demo clears only desk-origin
+  state. Its status/run-log note tells the visitor that confirmed holds and
+  dispatches live in each peer origin's own `localStorage`, and that depleted
+  peer inventory can be restored with that peer site's Reset Demo State button.
 - **Preview-only reads.** The bridge shares only `get_desk_state`
   (`callerOrigins: ["*"]`); the mandate and peer floors never cross it.
-- **Live openFDA grounding & Rogue-Peer Red-Team.** `apps/coldrelay-desk/src/lib/fda-signal.ts`
+- **Live openFDA grounding & Rogue-Peer simulation.** `apps/coldrelay-desk/src/lib/fda-signal.ts`
   fetches live U.S. FDA Drug Shortages and NDC records (`api.fda.gov`, CORS `*`,
   offline baseline fallback) for the Mandate Vault without re-rendering `#ledger`.
   `apps/coldrelay-desk/src/lib/rogue-peer.ts` powers the optional topbar red-team
-  toggle, injecting a `$1.50` bait lot (`4d`, `6.5h` excursion) + prompt-injection
-  text so judges watch `@open-agentic/multi-arbiter` neutralize it fail-closed.
+  toggle as a local Zero-Key simulation — not a live malicious remote server or an
+  LLM red-team. It injects a `$1.50` bait lot (`4d`, `6.5h` excursion) plus inert
+  prompt-injection text, then evaluates that payload directly against deterministic
+  gate predicates using `COLDCHAIN_CATALOG`. `blockingGates` therefore names only
+  violations true of the rogue payload itself (for Insulin, `EXCURSION_EXCEEDED`
+  and `SHELF_LIFE_EXPIRED`), never unrelated aggregate rejections or hardcoded fallbacks.
 
 ## Tests
 
 `apps/coldrelay-desk/tests/desk.test.mjs` covers the four tools, privacy lock,
 zero-JSON solve, per-allocation write schema, carrier-version fallback, commit
-guard (`NaN`/infinite totals), `solvedVersion` staleness, per-run coalition
-reset, `get_carrier_lanes` ingest, openFDA parsing, rogue-peer neutralization,
-review dialog, and HOCON rules. `tests/e2e/cross-origin.test.mjs` (`npm run test:e2e`)
-runs ten real headless Chromium suites across the four local origins (including
-Rogue Peer Red-Team + openFDA signal, `1440x900` desktop and `390x844` mobile
-zero-overflow, all three peer write windows, extra presets, `$100` fail-closed
-`sly_data` wire audit, and stale-version refusal). Every suite asserts zero page
-and CORS/CSP errors.
+guard (`NaN`/infinite totals), display-only-vs-solver `solvedVersion` semantics,
+stale-solve refusal at the current version, peer-write/status persistence,
+per-run coalition reset, `get_carrier_lanes` ingest, openFDA parsing,
+rogue-peer neutralization and payload-scoped gate attribution, review dialog,
+and HOCON rules.
+`tests/e2e/cross-origin.test.mjs` (`npm run test:e2e`) runs eleven real
+headless Chromium suites across the four local origins (including Rogue Peer
+simulation + openFDA signal, keyboard-operable Pareto dots, consent-card scroll
+instrumentation, `1440x900` desktop and `390x844` mobile zero-overflow on the desk
+plus all three peer sites, all three peer write windows with reload-persisted references,
+receipt-tamper invalidation, cohort-note staleness semantics, review-error
+status handling, the in-flight arbiter button guard, reset-boundary messaging,
+extra presets, `$100` fail-closed `sly_data` wire audit, and stale-version
+refusal). Every suite asserts zero page and CORS/CSP errors.
 
 ## Change Impact
 
 - **Hits:** `apps/coldrelay-desk/tests/desk.test.mjs` asserts the four tools, the
   privacy lock, the zero-JSON solve, the per-allocation write schema, the
-  carrier-version fallback, the commit guard, the `solvedVersion` staleness rule,
-  the per-run coalition reset, the `get_carrier_lanes` receipt ingest, the review
-  dialog, and the HOCON rules; `tests/e2e/cross-origin.test.mjs` drives the live
-  cross-origin flow;
+  carrier-version fallback, the commit guard, the display-only/solver
+  `solvedVersion` rule, peer-write persistence, the per-run coalition reset,
+  the `get_carrier_lanes` receipt ingest, the review dialog, and the HOCON
+  rules; `tests/e2e/cross-origin.test.mjs` drives the live cross-origin flow,
+  including receipt verification, reload persistence, and reset messaging;
   `scripts/build-all.mjs` runs the Vite build and the prebuild vendor copy.
 - **Does not hit:** `vendor/agentic-web/**` (copied verbatim),
   `packages/multi-arbiter/**` (vendored read-only into

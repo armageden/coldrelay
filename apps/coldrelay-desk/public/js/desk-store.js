@@ -40,6 +40,12 @@ export const SCENARIO_PRESETS = {
 
 const WEIGHT_KEYS = ['wCost', 'wFreshness', 'wSpeed', 'wThermal'];
 
+/**
+ * Clinic context is kept in the vault for display, but `toMandate()` omits it,
+ * so it cannot change the solver's input or invalidate a quoted solve.
+ */
+const DISPLAY_ONLY_MANDATE_KEYS = new Set(['patientCohortNote', 'clinicName']);
+
 /** Round a USD amount to whole cents. */
 export function round2(value) {
   return Math.round((Number(value) + Number.EPSILON) * 100) / 100;
@@ -73,9 +79,12 @@ export class MandateStore {
     });
   }
 
-  /** Merge a partial mandate, normalizing the weights. */
+  /** Merge a partial mandate, normalizing the weights when one of them changes. */
   set(partial) {
-    this.data = normalizeWeights({ ...this.data, ...partial });
+    const merged = { ...this.data, ...partial };
+    this.data = WEIGHT_KEYS.some((key) => Object.hasOwn(partial ?? {}, key))
+      ? normalizeWeights(merged)
+      : merged;
     return this.data;
   }
 
@@ -189,8 +198,8 @@ export const PEER_ROLES = ['nordic', 'meridian', 'cryoroute'];
 /**
  * The desk controller: mandate vault, packed coalition, solver, and commit guard.
  *
- * Pass a storage object with getItem/setItem (like localStorage) to persist the mandate
- * and receipts; otherwise everything stays in memory.
+ * Pass a storage object with getItem/setItem (like localStorage) to persist the mandate,
+ * receipts, and peer writes; otherwise everything stays in memory.
  */
 export class ColdRelayDesk {
   constructor(storage = null) {
@@ -236,10 +245,15 @@ export class ColdRelayDesk {
 
   // --- writes ----------------------------------------------------------------
 
-  /** Update the Mandate Vault and bump the version so stale commits fail closed. */
+  /**
+   * Update the Mandate Vault. Solver-affecting keys bump the version so stale
+   * commits fail closed; display-only clinic context persists without doing so.
+   */
   setMandate(partial) {
     this.mandateStore.set(partial);
-    this.version += 1;
+    const solverAffecting = Object.keys(partial ?? {})
+      .some((key) => !DISPLAY_ONLY_MANDATE_KEYS.has(key));
+    if (solverAffecting) this.version += 1;
     this._persist();
     const mandate = this.mandate();
     return { ok: true, version: this.version, sku: mandate.sku, requiredUnits: mandate.requiredUnits };
@@ -299,6 +313,9 @@ export class ColdRelayDesk {
     if (!this.lastResult) {
       return { ok: false, reason: 'No coalition has been solved yet. Run the arbiter first.' };
     }
+    if (this.solvedVersion == null || this.solvedVersion !== this.version) {
+      return { ok: false, reason: 'The latest solve is stale for the current desk version. Re-run the arbiter before committing.' };
+    }
     if (expectedVersion !== this.version) {
       return { ok: false, reason: `This plan was quoted at version ${expectedVersion}, but the desk is now at version ${this.version}. Re-run the arbiter.` };
     }
@@ -351,6 +368,27 @@ export class ColdRelayDesk {
       },
     });
     return writes;
+  }
+
+  /**
+   * Capture the latest peer-window outcome on its write and persist it, so a
+   * reload keeps the confirmation state beside the write button.
+   */
+  recordPeerWriteResult(write, result) {
+    const target = this.peerWrites.find((candidate) => candidate === write);
+    if (!target) return false;
+    if (result && result.ok && typeof result.reference === 'string' && result.reference) {
+      target.status = 'confirmed';
+      target.reference = result.reference;
+      delete target.error;
+    } else {
+      target.status = 'failed';
+      target.error = result && typeof result.reason === 'string' && result.reason
+        ? result.reason
+        : 'No confirmation';
+    }
+    this._persist();
+    return true;
   }
 
   /**
@@ -423,6 +461,13 @@ export class ColdRelayDesk {
         this.mandateStore.set(parsed.mandate);
         this.version = Number.isInteger(parsed.version) ? parsed.version : 1;
         this.receipts = Array.isArray(parsed.receipts) ? parsed.receipts : [];
+        this.peerWrites = Array.isArray(parsed.peerWrites)
+          ? parsed.peerWrites.filter((write) => write && typeof write === 'object'
+            && typeof write.peerRole === 'string'
+            && typeof write.action === 'string'
+            && typeof write.request === 'string'
+            && write.args && typeof write.args === 'object' && !Array.isArray(write.args))
+          : [];
       }
     } catch {
       // A corrupt value is ignored; the demo state stands.
@@ -436,6 +481,7 @@ export class ColdRelayDesk {
         version: this.version,
         mandate: this.mandateStore.snapshot(),
         receipts: this.receipts,
+        peerWrites: this.peerWrites,
       }));
     } catch {
       // Storage may be full or blocked; the in-memory state still stands.

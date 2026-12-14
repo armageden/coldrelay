@@ -21,6 +21,21 @@ function registeredDefinitions(store) {
   return defs;
 }
 
+async function withBrowserEnvironment(origin, fetchImplementation, run) {
+  const fetchDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'fetch');
+  const locationDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'location');
+  Object.defineProperty(globalThis, 'fetch', { value: fetchImplementation, configurable: true, writable: true });
+  Object.defineProperty(globalThis, 'location', { value: { origin }, configurable: true, writable: true });
+  try {
+    return await run();
+  } finally {
+    if (fetchDescriptor) Object.defineProperty(globalThis, 'fetch', fetchDescriptor);
+    else delete globalThis.fetch;
+    if (locationDescriptor) Object.defineProperty(globalThis, 'location', locationDescriptor);
+    else delete globalThis.location;
+  }
+}
+
 test('nordic catalog matches the tuned lot numbers exactly', () => {
   assert.equal(INITIAL_LOTS.length, EXPECTED_LOTS.length);
   const byId = new Map(INITIAL_LOTS.map((lot) => [lot.lotId, lot]));
@@ -191,6 +206,131 @@ test('bridge catalog read is public but sealed reserves and the hold write are d
   assert.equal(hold.confirmsInWindow, true);
   assert.deepEqual(hold.callerOrigins, ['__ORIGIN_DESK__']);
   assert.ok(!hold.callerOrigins.includes('*'), 'the hold write must never be open to every site');
+});
+
+test('bridge edge floor overlay keeps finite local dev floors when the edge API is absent', async () => {
+  const bundle = {
+    hubId: HUB_ID,
+    pickupHub: PICKUP_HUB,
+    offers: [{ lotId: 'NB-INS-01', floorUnitPrice: 6.2 }],
+  };
+  const result = await withBrowserEnvironment(
+    'http://localhost:8081',
+    async () => new Response('not found', { status: 404 }),
+    () => BridgeActions.attachEdgeFloors(bundle),
+  );
+  assert.equal(result, bundle, 'local dev bundles with finite floors pass through unchanged');
+});
+
+test('bridge edge floor overlay uses production edge floors', async () => {
+  const bundle = {
+    hubId: HUB_ID,
+    pickupHub: PICKUP_HUB,
+    offers: [{ lotId: 'NB-INS-01', floorUnitPrice: null }],
+  };
+  const result = await withBrowserEnvironment(
+    'https://nordic-biovault.pages.dev',
+    async () => new Response(JSON.stringify({ sealedSource: 'cloudflare-edge-worker', floors: { 'NB-INS-01': 6.2 } }), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    }),
+    () => BridgeActions.attachEdgeFloors(bundle),
+  );
+  assert.equal(result.sealedSource, 'cloudflare-edge-worker');
+  assert.equal(result.offers[0].floorUnitPrice, 6.2);
+});
+
+test('bridge edge floor overlay fails closed when edge floors cannot be hydrated', async () => {
+  const nullFloorBundle = {
+    hubId: HUB_ID,
+    pickupHub: PICKUP_HUB,
+    offers: [{ lotId: 'NB-INS-01', floorUnitPrice: null }],
+  };
+  const failures = [
+    ['a non-200 edge response', async () => new Response('edge unavailable', { status: 503 })],
+    ['a thrown edge fetch', async () => { throw new TypeError('network unavailable'); }],
+    ['an edge response without floors', async () => new Response('{}', { status: 200, headers: { 'Content-Type': 'application/json' } })],
+  ];
+  for (const [label, fetchImplementation] of failures) {
+    await withBrowserEnvironment('https://nordic-biovault.pages.dev', fetchImplementation, async () => {
+      await assert.rejects(
+        BridgeActions.attachEdgeFloors(nullFloorBundle),
+        /refusing to quote without finite floors/,
+        `${label} must not turn null production floors into zero-dollar quotes`,
+      );
+    });
+  }
+});
+
+test('edge _worker rejects bridge-only requests and mismatched origin hints', async () => {
+  const target = 'https://nordic-biovault.pages.dev/api/sealed-offers';
+  const bridgeOnly = await handleRequest(new Request(target, {
+    headers: { 'X-ColdRelay-Bridge': '1' },
+  }));
+  assert.equal(bridgeOnly.status, 403, 'the bridge header without Sec-Fetch-Site must be rejected');
+
+  const missingFetchSite = await handleRequest(new Request(target, {
+    headers: {
+      'X-ColdRelay-Bridge': '1',
+      Origin: 'https://nordic-biovault.pages.dev',
+      Referer: 'https://nordic-biovault.pages.dev/bridge/action-bridge',
+    },
+  }));
+  assert.equal(missingFetchSite.status, 403, 'matching Origin and Referer cannot replace Sec-Fetch-Site');
+
+  for (const [label, headers] of [
+    ['mismatched Origin', { Origin: 'https://evil.example' }],
+    ['mismatched Referer', { Referer: 'https://evil.example/bridge/action-bridge' }],
+  ]) {
+    const response = await handleRequest(new Request(target, {
+      headers: { 'Sec-Fetch-Site': 'same-origin', 'X-ColdRelay-Bridge': '1', ...headers },
+    }));
+    assert.equal(response.status, 403, `${label} must be rejected`);
+  }
+
+  const sameOriginHints = await handleRequest(new Request(target, {
+    headers: {
+      'Sec-Fetch-Site': 'same-origin',
+      'X-ColdRelay-Bridge': '1',
+      Origin: 'https://nordic-biovault.pages.dev',
+      Referer: 'https://nordic-biovault.pages.dev/bridge/action-bridge',
+    },
+  }));
+  assert.equal(sameOriginHints.status, 200, 'matching optional Origin and Referer hints are accepted');
+});
+
+test('GET /mcp is method-not-allowed and tools/call validates arguments', async () => {
+  const get = await handleRequest(new Request('https://nordic-biovault.pages.dev/mcp'));
+  assert.equal(get.status, 405, 'GET must fail because this facade does not support SSE');
+  assert.equal(get.headers.get('Allow'), 'POST, OPTIONS');
+
+  const invalidArguments = [
+    null,
+    'INS-GLAR-100',
+    [],
+    1,
+    { sku: 1 },
+    { sku: 'INS-GLAR-100', extra: true },
+  ];
+  for (const argumentsValue of invalidArguments) {
+    const response = await handleRequest(new Request('https://nordic-biovault.pages.dev/mcp', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 'invalid', method: 'tools/call', params: { name: 'get_hub_catalog', arguments: argumentsValue } }),
+    }));
+    assert.equal(response.status, 200);
+    const body = await response.json();
+    assert.equal(body.error?.code, -32602, `invalid arguments ${JSON.stringify(argumentsValue)} must return -32602`);
+  }
+
+  const omitted = await handleRequest(new Request('https://nordic-biovault.pages.dev/mcp', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 'valid', method: 'tools/call', params: { name: 'get_hub_catalog' } }),
+  }));
+  assert.equal(omitted.status, 200);
+  const omittedBody = await omitted.json();
+  assert.ok(omittedBody.result, 'omitted arguments remain valid');
 });
 
 test('edge _worker gates /api/sealed-offers to same-origin bridge and serves floor-free /mcp', async () => {

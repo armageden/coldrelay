@@ -40,7 +40,7 @@ export class WriteWindow {
           lotId: { type: 'string', description: 'Lot id from get_sealed_offers.' },
           units: { type: 'integer', minimum: 1, description: 'Whole units to hold.' },
           agreedUnitPrice: { type: 'number', minimum: 0, description: 'Agreed price per unit in USD.' },
-          mandateHash: { type: 'string', description: 'SHA-256 hash of the buyer mandate this hold settles.' },
+          mandateHash: { type: 'string', description: 'Deterministic mandate hash of the buyer mandate this hold settles.' },
           expectedVersion: { type: 'integer', minimum: 0, description: 'Hub version from the read that produced this quote.' },
           expectedTotalUsd: { type: 'number', minimum: 0, description: 'Total USD the desk quoted for these units.' },
         },

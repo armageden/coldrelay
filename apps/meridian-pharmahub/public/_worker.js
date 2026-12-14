@@ -31,7 +31,7 @@ const SEALED_FLOORS = Object.freeze({
 
 const MCP_CORS = {
   'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+  'Access-Control-Allow-Methods': 'POST, OPTIONS',
   'Access-Control-Allow-Headers': 'Content-Type, Accept, Mcp-Session-Id',
 };
 
@@ -44,12 +44,11 @@ function json(body, status = 200, extraHeaders = {}) {
 
 function isSameOriginBridgeRequest(request, url) {
   if (request.headers.get('X-ColdRelay-Bridge') !== '1') return false;
-  const fetchSite = request.headers.get('Sec-Fetch-Site');
-  if (fetchSite && fetchSite !== 'same-origin') return false;
+  if (request.headers.get('Sec-Fetch-Site') !== 'same-origin') return false;
   const origin = request.headers.get('Origin');
-  if (origin && origin !== url.origin) return false;
+  if (origin !== null && origin !== url.origin) return false;
   const referer = request.headers.get('Referer');
-  if (referer) {
+  if (referer !== null) {
     try {
       if (new URL(referer).origin !== url.origin) return false;
     } catch {
@@ -57,6 +56,18 @@ function isSameOriginBridgeRequest(request, url) {
     }
   }
   return true;
+}
+
+function isPlainObject(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const prototype = Object.getPrototypeOf(value);
+  return prototype === Object.prototype || prototype === null;
+}
+
+function validToolArguments(args, filterKey) {
+  if (args === undefined) return true;
+  if (!isPlainObject(args)) return false;
+  return Object.keys(args).every((key) => key === filterKey && typeof args[key] === 'string');
 }
 
 function handleSealedOffers(request, url) {
@@ -88,19 +99,17 @@ async function handleMcp(request) {
   }
   if (request.method === 'GET') {
     return json(
-      {
-        name: HUB_ID,
-        protocol: 'mcp-streamable-http',
-        protocolVersion: PROTOCOL_VERSION,
-        readOnly: true,
-        tools: ['get_hub_catalog'],
-      },
-      200,
-      MCP_CORS,
+      { ok: false, reason: 'SSE streaming is not supported on this read-only facade; use POST for JSON-RPC.' },
+      405,
+      { ...MCP_CORS, Allow: 'POST, OPTIONS' },
     );
   }
   if (request.method !== 'POST') {
-    return json({ jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Use POST for JSON-RPC.' } }, 405, MCP_CORS);
+    return json(
+      { jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Use POST for JSON-RPC.' } },
+      405,
+      { ...MCP_CORS, Allow: 'POST, OPTIONS' },
+    );
   }
 
   let body;
@@ -151,11 +160,18 @@ async function handleMcp(request) {
 
   if (method === 'tools/call') {
     const toolName = body?.params?.name;
-    const args = body?.params?.arguments || {};
+    const args = body?.params?.arguments;
     if (toolName !== 'get_hub_catalog') {
       return json({ jsonrpc: '2.0', id, error: { code: -32602, message: `Unknown tool: ${toolName}` } }, 200, MCP_CORS);
     }
-    const sku = typeof args.sku === 'string' && args.sku ? args.sku : '';
+    if (!validToolArguments(args, 'sku')) {
+      return json(
+        { jsonrpc: '2.0', id, error: { code: -32602, message: 'Invalid arguments: expected an optional plain object with only optional string sku.' } },
+        200,
+        MCP_CORS,
+      );
+    }
+    const sku = args?.sku || '';
     const lots = PUBLIC_LOTS.filter((lot) => (sku ? lot.sku === sku : true));
     const payload = { hubId: HUB_ID, pickupHub: PICKUP_HUB, lots };
     return json({

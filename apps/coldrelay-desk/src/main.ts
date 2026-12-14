@@ -9,7 +9,7 @@ import { renderParetoChart } from './components/pareto-chart';
 import { renderReceiptLedger } from './components/receipt-ledger';
 import './styles/workbench.css';
 import { fetchFdaSignal, getCachedFdaSignal, type FdaSignal } from './lib/fda-signal';
-import { evaluateRogueDefense, type RogueDefenseReport } from './lib/rogue-peer';
+import { evaluateRogueDefense, type RogueDefenseReport, type RogueGateCatalog } from './lib/rogue-peer';
 import {
   PEERS,
   openPeerConfirmationWindow,
@@ -40,6 +40,12 @@ let lastRogueReport: RogueDefenseReport | null = null;
 /** Active openFDA signal for the current mandate SKU. */
 let currentFdaSignal: FdaSignal | null = null;
 let lastFdaSku = '';
+
+/** Whether one Zero-Key federation is already in flight. */
+let arbiterRunning = false;
+
+/** Catalog facts used only to evaluate the injected rogue fixture's gate violations. */
+let coldchainCatalog: RogueGateCatalog = {};
 
 function refreshFdaSignal(sku: string): void {
   if (sku === lastFdaSku) return;
@@ -105,25 +111,29 @@ function peerFor(role: string): { origin: string; label: string } {
   return { origin: peer.origin, label: peer.label };
 }
 
-function render(): void {
-  refreshFdaSignal(desk.mandate().sku);
-  syncRogueButton();
-  renderMandateVault(el('vault'), desk, buildSanitizedPeerRequest, render, currentFdaSignal);
-  renderParetoChart(el('pareto'), desk, selectCoalition, selectedCoalitionId, lastRogueReport);
-  renderReceiptLedger(el('ledger'), desk, (write: PeerWrite) =>
-    openPeerConfirmationWindow(peerFor(write.peerRole), write.action, write.args));
+function syncCommitButton(): void {
   const result = desk.getLastResult();
   const state = desk.getDeskState() as { version: number; solvedVersion: number | null };
   const commitButton = el('commit-hold') as HTMLButtonElement;
-  // The desk store records the version its last solve was quoted at. A mandate edit
-  // (any vault input) or a commit bumps the version and leaves that solve stale, so
-  // the commit stays disabled until the arbiter runs again. Both the Zero-Key button
-  // and the assistant's own `solve_coalition` set it, so either one enables the button.
+  // The desk store records the version its last solve was quoted at. A
+  // solver-affecting vault edit or a commit bumps the version and leaves that solve
+  // stale, so the commit stays disabled until the arbiter runs again. Both the
+  // Zero-Key button and the assistant's own `solve_coalition` set it.
   const stale = state.solvedVersion == null || state.solvedVersion !== state.version;
   commitButton.disabled = !(result && result.nashWinner) || stale;
   commitButton.title = selectedCandidate()
     ? 'Seal the coalition selected on the Pareto frontier.'
     : 'Seal the Nash-recommended coalition.';
+}
+
+function render(): void {
+  refreshFdaSignal(desk.mandate().sku);
+  syncRogueButton();
+  renderMandateVault(el('vault'), desk, buildSanitizedPeerRequest, render, currentFdaSignal, syncCommitButton);
+  renderParetoChart(el('pareto'), desk, selectCoalition, selectedCoalitionId, lastRogueReport);
+  renderReceiptLedger(el('ledger'), desk, (write: PeerWrite) =>
+    openPeerConfirmationWindow(peerFor(write.peerRole), write.action, write.args));
+  syncCommitButton();
 }
 
 function renderPresets(): void {
@@ -154,36 +164,50 @@ function engineOrNull(): ColdRelayEngine | null {
 }
 
 async function runArbiter(): Promise<void> {
+  if (arbiterRunning) return;
   const engine = engineOrNull();
   if (!engine) {
     setStatus('The assistant engine is still booting. Try again in a moment.');
     return;
   }
-  setStatus('Collecting peer quotes with your consent…');
-  const result = await runZeroKeyFederation(
-    engine,
-    desk,
-    buildSanitizedPeerRequest,
-    {
-      onPending: (peer) => setStatus(`Asking ${peer.label}…`),
-      onDeclined: (peer) => log(`Declined ${peer.label} — no contact made.`),
-      onConnected: (peer) => log(`${peer.label} answered.`),
-      onError: (peer, error) => log(`${peer.label} error: ${error.message}`),
-    },
-    {},
-    { includeRoguePeer: roguePeerEnabled },
-  );
-  if (result) {
-    selectedCoalitionId = null;
+  const button = el('run-arbiter') as HTMLButtonElement;
+  arbiterRunning = true;
+  button.disabled = true;
+  try {
+    setStatus('Collecting peer quotes with your consent…');
+    const result = await runZeroKeyFederation(
+      engine,
+      desk,
+      buildSanitizedPeerRequest,
+      {
+        onPending: (peer) => setStatus(`Asking ${peer.label}…`),
+        onDeclined: (peer) => log(`Declined ${peer.label} — no contact made.`),
+        onConnected: (peer) => log(`${peer.label} answered.`),
+        onError: (peer, error) => log(`${peer.label} error: ${error.message}`),
+      },
+      {},
+      { includeRoguePeer: roguePeerEnabled },
+    );
+    if (result) {
+      selectedCoalitionId = null;
+    }
+    lastRogueReport = result && roguePeerEnabled ? evaluateRogueDefense(result, desk.mandate(), coldchainCatalog) : null;
+    if (lastRogueReport) {
+      log('Local rogue-peer simulation injected: bait lot ($1.50/u, 4 d, 6.5 h excursion) + inert injection text blocked by deterministic gates.');
+    }
+    render();
+    setStatus(result && result.feasible
+      ? `Coalition feasible: ${result.nashWinner ? result.nashWinner.hubs.join(' + ') : 'no winner'}.`
+      : 'No peer offers collected, or the mandate is infeasible.');
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    console.error('arbiter run failed', error);
+    log(`Arbiter run failed: ${message}`);
+    setStatus(`Arbiter run failed: ${message}`);
+  } finally {
+    arbiterRunning = false;
+    button.disabled = false;
   }
-  lastRogueReport = result && roguePeerEnabled ? evaluateRogueDefense(result) : null;
-  if (lastRogueReport) {
-    log('Rogue peer red-team injected: bait lot ($1.50/u, 4 d, 6.5 h excursion) + prompt injection neutralized fail-closed.');
-  }
-  render();
-  setStatus(result && result.feasible
-    ? `Coalition feasible: ${result.nashWinner ? result.nashWinner.hubs.join(' + ') : 'no winner'}.`
-    : 'No peer offers collected, or the mandate is infeasible.');
 }
 
 async function commitHold(): Promise<void> {
@@ -195,19 +219,26 @@ async function commitHold(): Promise<void> {
   const winner = selectedCandidate() ?? result.nashWinner;
   const state = desk.getDeskState() as { version: number };
   const engine = engineOrNull();
-  const confirmed = typeof engine?.onActionConfirm === 'function'
-    ? await engine.onActionConfirm([{
-        action: 'commit_coalition_hold',
-        description: 'Seal coalition settlement receipt and prepare peer confirmations.',
-        origin: location.origin,
-        effect: 'irreversible',
-        arguments: {
-          coalitionId: winner.coalitionId,
-          expectedVersion: state.version,
-          expectedTotalUsd: winner.totalCostUsd,
-        },
-      }])
-    : false;
+  let confirmed = false;
+  try {
+    confirmed = typeof engine?.onActionConfirm === 'function'
+      ? await engine.onActionConfirm([{
+          action: 'commit_coalition_hold',
+          description: 'Seal coalition settlement receipt and prepare peer confirmations.',
+          origin: location.origin,
+          effect: 'irreversible',
+          arguments: {
+            coalitionId: winner.coalitionId,
+            expectedVersion: state.version,
+            expectedTotalUsd: winner.totalCostUsd,
+          },
+        }])
+      : false;
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    setStatus(`Commit review failed: ${message}`);
+    return;
+  }
   if (confirmed !== true) {
     setStatus('Commit cancelled — nothing was sealed.');
     return;
@@ -237,6 +268,11 @@ async function init(): Promise<void> {
   buildSanitizedPeerRequest = mod.buildSanitizedPeerRequest;
   SCENARIO_PRESETS = mod.SCENARIO_PRESETS;
 
+  const arbiterMod = (await import(/* @vite-ignore */ '/vendor/multi-arbiter/index.js')) as unknown as {
+    COLDCHAIN_CATALOG: RogueGateCatalog;
+  };
+  coldchainCatalog = arbiterMod.COLDCHAIN_CATALOG;
+
   await preloadRuntime();
   await import(/* @vite-ignore */ '/site.js');
 
@@ -251,7 +287,7 @@ async function init(): Promise<void> {
     syncRogueButton();
     setStatus(
       roguePeerEnabled
-        ? 'Rogue Peer Red-Team armed: next arbiter run injects a $1.50 bait lot + prompt-injection attack.'
+        ? 'Rogue Peer Red-Team armed: next arbiter run injects a simulated $1.50 bait lot + inert injection text.'
         : 'Rogue Peer Red-Team disabled.',
     );
     render();
@@ -262,7 +298,8 @@ async function init(): Promise<void> {
     roguePeerEnabled = false;
     lastRogueReport = null;
     el('run-log').replaceChildren();
-    setStatus('Demo state reset.');
+    log('Confirmed peer holds live in each peer origin\'s own localStorage; use that peer site\'s Reset Demo State button if inventory is depleted.');
+    setStatus('Desk demo state reset; confirmed peer holds outside this origin were not cleared.');
     render();
   });
   globalThis.addEventListener('coldrelay:update', render);

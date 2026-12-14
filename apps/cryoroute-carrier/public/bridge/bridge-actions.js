@@ -55,22 +55,29 @@ export class BridgeActions {
     if (typeof fetch !== 'function' || typeof location === 'undefined' || !/^https?:/.test(location.origin)) {
       return quotes;
     }
+
+    let edge = null;
     try {
       const response = await fetch(new URL('/api/sealed-routes', location.origin), {
         headers: { 'X-ColdRelay-Bridge': '1' },
       });
-      if (!response.ok) return quotes;
-      const edge = await response.json();
-      if (!edge || typeof edge.floors !== 'object') return quotes;
-      return quotes
-        .map((quote) => {
-          const edgeFloor = edge.floors[quote.legId];
-          return Number.isFinite(edgeFloor) ? { ...quote, freightFloorUsd: edgeFloor } : quote;
-        })
-        .filter((quote) => Number.isFinite(quote.freightFloorUsd));
+      if (response.ok) edge = await response.json();
     } catch {
-      return quotes;
+      edge = null;
     }
+
+    const edgeFloors = edge && typeof edge.floors === 'object' && edge.floors !== null && !Array.isArray(edge.floors)
+      ? edge.floors
+      : null;
+    const overlaid = quotes.map((quote) => {
+      const edgeFloor = edgeFloors?.[quote.legId];
+      return Number.isFinite(edgeFloor) ? { ...quote, freightFloorUsd: edgeFloor } : quote;
+    });
+    if (overlaid.some((quote) => !Number.isFinite(quote.freightFloorUsd))) {
+      throw new Error('Sealed freight reserves are unavailable from the edge worker; refusing to quote without finite floors.');
+    }
+    if (!edgeFloors) return quotes;
+    return overlaid;
   }
 
   /** The sealed cold-route quote read for a partner's arbiter: matching legs WITH reserves. */

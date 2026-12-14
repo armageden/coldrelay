@@ -8,7 +8,7 @@ symbols:
   - CoalitionStore
   - solveCoalitions
   - buildSanitizedPeerRequest
-last_verified: 2026-12-10
+last_verified: 2026-12-14
 ---
 
 **Back:** [00-overview](./00-overview.md)
@@ -52,7 +52,16 @@ never appear in a tool argument, a tool result, or a rendered surface.
   so a run owns exactly the offers it collected. `ColdRelayDesk.solve()` records
   the desk version it solved at in `solvedVersion`, and `getDeskState()` exposes
   it, so the workbench can tell a fresh solve from a stale one without keeping a
-  second copy of the version.
+  second copy of the version. `checkCommit` enforces the same freshness guard,
+  not only the caller-supplied `expectedVersion`.
+- `patientCohortNote` and `clinicName` are display-only vault context because
+  `MandateStore.toMandate()` omits them; editing them persists locally without
+  bumping the desk version or invalidating the solve. Solver-affecting edits
+  still bump it.
+- The desk persists `peerWrites` beside receipts and captures each peer
+  window's latest status/reference with `recordPeerWriteResult`, so reloading
+  the buyer origin does not strand an already sealed coalition without its
+  confirmation controls.
 
 ## Consequences
 

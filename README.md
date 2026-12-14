@@ -3,8 +3,9 @@
 ColdRelay is a four-origin Open Agentic Web (MVP Profile 0.3) demo for medical
 cold-chain procurement. A buyer workbench asks two surplus-biologics hubs and
 one cold-chain carrier for sealed offers, solves a split-lot coalition that
-dominates any single-hub deal, and seals each settlement as a WebCrypto receipt
-the visitor confirms on the peer's own site.
+dominates any single-hub deal, seals each settlement as a browser-local
+WebCrypto receipt, and asks the visitor to confirm each peer write on that
+peer's own site.
 
 ## Live Production Origins (4 Distinct Cloudflare Pages Hosts)
 
@@ -27,18 +28,24 @@ the workbench. No provider key is needed.
    `apps/nordic-biovault/public/_worker.js`) supplies its sealed reserves only
    to same-origin bridge execution (stripped from client JS in production), and
    the Nash winner splits across `nordic` and `meridian` to beat any solo hub on
-   landed cost (`−$984.26`) and shelf-life (`+20 d`).
-2. **Rogue Peer Red-Team.** Toggle *Rogue Peer Red-Team: ON* in the header and
-   run again. A malicious peer injects a `$1.50/unit` bait lot (`4 d` shelf-life,
-   `6.5 h` excursion) carrying a prompt-injection string; deterministic gates
-   neutralize it fail-closed while the verified `nordic + meridian` coalition
-   still wins.
+   landed cost (`−$1,438.88`) and shelf-life (`+20 d`). The insulin frontier has
+   two non-dominated milk-run points: the $4,097.50 fast/safe Nash winner and a
+   $3,997.50 cheaper-but-slower economy alternative.
+2. **Rogue Peer Red-Team simulation.** Toggle *Rogue Peer Red-Team: ON* in the
+   header and run again. The Zero-Key runner locally injects a simulated rogue
+   supplier/carrier bundle: a `$1.50/unit` bait lot (`4 d` shelf-life, `6.5 h`
+   excursion) carrying a prompt-injection string. Deterministic gates exclude it
+   fail-closed, the string stays inert data, and the verified `nordic + meridian`
+   coalition still wins. This is a deterministic-gate/inert-data simulation, not
+   a live malicious remote server or an LLM red-team.
 3. **Budget fail-closed.** Click *Reset Demo*, set Budget USD to `100`, and run
    again. The solve fails closed with `BUDGET_INSUFFICIENT` and no winner is
    chosen.
 4. **Rabies IG & Ultra-Cold corridors.** The Rabies IG preset (250 units, 2-8°C)
-   enforces a 2-hour excursion ceiling; the Ultra-Cold preset (180 units, −20°C)
-   enforces a 1.5-hour ceiling on the `-20C` corridor.
+   enforces a 2-hour excursion ceiling and settles the split at `$7,744.99`
+   (surplus `0.41487603305785126`); the Ultra-Cold preset (180 units, −20°C)
+   enforces a 1.5-hour ceiling on the `-20C` corridor and settles at `$7,620.00`
+   (surplus `0.5`).
 5. **Per-peer popups & public `/mcp`.** Commit the hold, then confirm each write
    on its own peer origin (`HOLD-NB-*`, `HOLD-MP-*`, `DISPATCH-CR-*`). All three
    peers also expose a public, CORS-enabled, read-only Streamable HTTP `/mcp`
@@ -61,16 +68,18 @@ would share cookies and break the cross-origin demonstration.
 
 ![Pareto workbench after a Zero-Key federation, with the Nash winner and Privacy Lock](assets/screenshots/01-pareto-workbench.png)
 
-![Receipt Ledger with a verified ECDSA P-256 receipt and the three peer confirmation buttons](assets/screenshots/03-peer-write-window.png)
+![Receipt Ledger with a browser-local verified ECDSA P-256 receipt and the three peer confirmation buttons](assets/screenshots/03-peer-write-window.png)
 
 ## The arbiter
 
 `@open-agentic/multi-arbiter` (`packages/multi-arbiter`) is a zero-dependency
 library: a 4D Pareto frontier over landed cost, delivered shelf-life, transit
 time, and thermal margin, a 1:1 Nash bargaining winner over the feasible range,
-four hard fail-closed gates (`THERMAL_BAND_MISMATCH`, `EXCURSION_EXCEEDED`,
-`SHELF_LIFE_EXPIRED`, `BUDGET_INSUFFICIENT`), and WebCrypto SHA-256 digest plus
-ephemeral ECDSA P-256 receipt sealing with tamper detection.
+four hard fail-closed catalog gates (`THERMAL_BAND_MISMATCH`, `EXCURSION_EXCEEDED`,
+`SHELF_LIFE_EXPIRED`, `BUDGET_INSUFFICIENT`) plus `TRANSIT_EXCEEDED` reporting and
+`INVALID_RESERVE_FLOOR` validation, and a browser-local WebCrypto SHA-256 digest
+plus ephemeral ECDSA P-256 tamper-evident receipt seal. The receipt is not
+peer-countersigned.
 
 ## Reusable Package: `@open-agentic/multi-arbiter`
 
@@ -79,15 +88,24 @@ or logistics tools can reuse the solver, gates, and receipts without the desk.
 See [packages/multi-arbiter/README.md](packages/multi-arbiter/README.md) for the
 API and the receipt verification contract.
 
-Privacy invariants, enforced end to end: buyer `sly_data` (`maxBudgetUsd`,
-`minRemainingShelfLifeDays`, weights, `patientCohortNote`) never leaves the desk;
-in production, peer reserve floors (`floorUnitPrice`, `freightFloorUsd`) are
-stripped from browser-served JS and served exclusively by each peer's edge
-worker (`apps/nordic-biovault/public/_worker.js`,
+Privacy invariants, scoped honestly: buyer `sly_data` (`maxBudgetUsd`,
+`minRemainingShelfLifeDays`, weights, `patientCohortNote`) never leaves the desk
+in peer requests; peers receive only the short sanitized lines shown for consent.
+In production, peer reserve floors (`floorUnitPrice`, `freightFloorUsd`) are
+stripped from browser-served client JS. Each peer's edge worker
+(`apps/nordic-biovault/public/_worker.js`,
 `apps/meridian-pharmahub/public/_worker.js`, and
-`apps/cryoroute-carrier/public/_worker.js`) to same-origin bridge requests
-(`403` cross-origin), never entering public `/mcp`, prompts, receipts, or
-rendered UI.
+`apps/cryoroute-carrier/public/_worker.js`) serves them only to same-origin bridge
+fetches carrying the bridge header and `Sec-Fetch-Site: same-origin`; a cross-site
+`Origin`/`Sec-Fetch-Site` or missing browser fetch metadata receives `403`. Floors never enter public `/mcp`,
+receipts, or rendered UI.
+
+That is a same-origin edge boundary, not cryptographic confidentiality from the
+visitor's own machine: once the sealed bridge read returns, the desk browser's JS
+heap necessarily holds the floor values for solving, so a local user with DevTools
+can inspect them. In BYOK / Flow 2, the visitor-selected LLM provider may also see
+tool results containing those values. The demo does not claim floors are hidden
+from that local user or provider.
 
 ## Two ways to run the desk
 
@@ -122,3 +140,7 @@ never edited; `scripts/build-all.mjs` copies it into each site's `dist`.
 ## License
 
 MIT — see [LICENSE](LICENSE).
+
+`vendor/agentic-web/runtime/` is a verbatim upstream copy of `nsdeploy` and is
+licensed separately under Apache-2.0; see
+[vendor/agentic-web/runtime/LICENSE.txt](vendor/agentic-web/runtime/LICENSE.txt).

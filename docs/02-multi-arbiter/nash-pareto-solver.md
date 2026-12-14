@@ -9,7 +9,7 @@ symbols:
   - verifyCoalitionReceipt
   - COLDCHAIN_CATALOG
   - NASH_ALPHA
-last_verified: 2026-12-08
+last_verified: 2026-12-14
 ---
 
 **Back:** [00-overview](./00-overview.md)
@@ -21,6 +21,12 @@ split-lot coalitions, rejects infeasible ones, settles the survivors with 1:1
 Nash bargaining, and returns the 4D non-dominated Pareto frontier plus the
 Nash-optimal winner.
 
+## Contents
+
+- [Invariants & Behavior](#invariants-behavior)
+- [Verified preset integration numbers](#verified-preset-integration-numbers)
+- [Change Impact](#change-impact)
+
 ## Invariants & Behavior
 
 - **Zero Node imports.** Every `packages/multi-arbiter/src/` module is browser-safe ESM; hashing and
@@ -28,28 +34,81 @@ Nash-optimal winner.
 - **Input validation.** `requiredUnits` must be a positive integer and `maxBudgetUsd`
   a positive finite number, else the result fails closed (`CAPACITY_INSUFFICIENT`
   for units, `BUDGET_INSUFFICIENT` for budget).
+- **Reserve-floor validation.** Every supplier `floorUnitPrice` and carrier
+  `freightFloorUsd` must be a finite, non-negative number. A missing, `null`,
+  non-finite, or negative reserve fails the whole solve closed with
+  `INVALID_RESERVE_FLOOR`; it is never coerced to zero.
 - **Weight validation.** `wCost + wFreshness + wSpeed + wThermal` must equal
   `1` within tolerance, else the result fails closed with `INVALID_WEIGHTS`.
+- **Transit-limit rejection.** A leg with `transitHours > mandate.maxTransitHours`
+  is never a candidate, and the rejection is recorded as `TRANSIT_EXCEEDED` rather
+  than silently dropped; when every leg is too slow, that reason is what the
+  infeasible result surfaces.
 - **SKU + shelf-aware lot selection.** Candidate lots must match both `lot.sku`
   and `lot.tempBand`; lots are drawn only from those that already clear the
   shelf-life gate for the leg's transit time, so a stale cheap lot never blocks a
   feasible fresh lot (`SHELF_LIFE_EXPIRED` is reported only when no eligible lot exists).
-- **Budget-safe settlement.** When `wCost = 0` the active coalition captures the
-  maximum budget-limited surplus, and two-decimal rounding can never push
-  `totalCostUsd` above `maxBudgetUsd`.
-- **Four fail-closed hard gates:** `THERMAL_BAND_MISMATCH`, `EXCURSION_EXCEEDED`
+- **Interior price settlement.** For positive spread (`listTotal > floorTotal`)
+  and non-zero `wCost`, the price bargain uses the buyer's reservation total
+  `min(maxBudgetUsd, listTotal)` rather than raw budget headroom:
+  `surplus = (reservationTotal - floorTotal) / (2 * (listTotal - floorTotal))`,
+  clamped to the feasible budget interval. Freshness, speed, and thermal utility
+  do **not** push this price fraction to full list; they remain in the final
+  `buyerUtility`/`nashProduct` used to rank settled candidates. When `wCost = 0`
+  the active coalition still captures the maximum budget-limited surplus.
+- **Cent-consistent settlement.** Unit and freight prices round independently to
+  cents, and `totalCostUsd` is their exact integer-cent line sum. If that rounding
+  would cross budget, the solver lowers the common surplus fraction to the prior
+  feasible cent step instead of clamping only the displayed total, so allocations,
+  freight, total, and `maxBudgetUsd` always agree.
+- **Four fail-closed catalog gates:** `THERMAL_BAND_MISMATCH`, `EXCURSION_EXCEEDED`
   (`carrier.predictedExcursionHours > sku.maxExcursionHours`),
   `SHELF_LIFE_EXPIRED`, and `BUDGET_INSUFFICIENT` (`minCoalitionFloorCost > maxBudgetUsd`);
   capacity shortfalls surface as `CAPACITY_INSUFFICIENT`.
 - **Equal bargaining power.** `alpha = 1` and each party's `betaK = 1 / activeCoalitionParties`
   (suppliers + carrier), so a 2-supplier split is not diluted against a 1-supplier deal.
 - **Sealed floors.** `floorUnitPrice` / `freightFloorUsd` are consumed by the solver
-  only; `publicSummary` and signed receipts are floor-free.
+  only; `publicSummary` and signed receipts are floor-free. This is an output
+  boundary, not a claim that the host browser or a visitor-selected LLM provider
+  cannot see the input values.
+- **Receipt verification.** `verifyCoalitionReceipt(receipt, options?)` accepts only
+  `algorithm: 'ECDSA-P256-SHA256'`, requires a valid ISO `expiresAt`, and treats an
+  expired receipt as invalid by default because expiry is part of the signed payload.
+  `options.now` overrides the verification clock for deterministic tests, and
+  `options.requireUnexpired: false` is available only for a cryptographic audit of
+  an expired artifact. Malformed base64, an unusable public-key JWK, canonicalization
+  failures, and WebCrypto import/verify failures are caught and returned as
+  `{ valid: false, reason }`; they never escape as uncaught exceptions.
+- **Mandate ids vs receipt digests.** `hashMandate` is a synchronous deterministic
+  djb2 stable id for the private solver mandate, not a cryptographic SHA-256 hash;
+  peer write schemas therefore describe it as a deterministic mandate hash. The
+  receipt's `digestHex` is a real SHA-256 digest of the canonical receipt payload.
+  The ephemeral ECDSA seal is local tamper evidence, not a peer countersignature
+  or proof of peer acceptance.
+
+## Verified preset integration numbers
+
+These numbers use the three `SCENARIO_PRESETS` in
+`apps/coldrelay-desk/public/js/desk-store.js` with the current hub and carrier
+fixtures. They are integration regressions for the solver, not solver constants:
+
+| preset | Nash winner | winner cost | surplus | Pareto points | comparison |
+|---|---|---:|---:|---:|---|
+| `insulin400` | `CR-MILKRUN-28` split | $4,097.50 | 0.5 | 2 | best solo $5,536.38, so −$1,438.88 landed cost and +20 d shelf-life |
+| `rabiesIg250` | `CR-MILKRUN-28` split | $7,744.99 | 0.41487603305785126 | 1 | no solo candidate survives the 2 h excursion ceiling |
+| `ultraCold180` | `CR-MILKRUN-M20` split | $7,620.00 | 0.5 | 1 | no solo candidate survives the -20C gates |
+
+The second `insulin400` frontier point is `CR-MILKRUN-ECON28`: $3,997.50,
+66 d shelf-life, 30 h transit, and 1.2 h thermal margin. It is cheaper than the
+$4,097.50 winner but slower, one day less fresh, and less thermally safe, so
+both points are non-dominated.
 
 ## Change Impact
 
 - **Hits:** the ColdRelay buyer workbench (Task 6) consumes `SolverResult` and
-  `SignedReceipt`; `packages/multi-arbiter/tests/solver.test.ts` asserts the fixture outcomes.
+  `SignedReceipt`; `packages/multi-arbiter/tests/solver.test.ts` asserts the fixture
+  outcomes plus receipt tamper, algorithm, expiry, malformed-base64, and malformed-JWK
+  verification failures.
 - **Does not hit:** `scripts/origins.mjs`, which is unrelated to coalition math.
 - **External consumers:** none.
 
