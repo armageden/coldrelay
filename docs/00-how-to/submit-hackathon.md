@@ -73,12 +73,12 @@ Screenshots for the gallery, all under `assets/screenshots`:
 - `assets/screenshots/03-peer-write-window.png`: the Receipt Ledger with a browser-local verified ECDSA P-256 receipt and the three peer buttons.
 - `assets/screenshots/04-mobile-390.png`: the stacked phone layout after a full Zero-Key run.
 
-Unverified: the four files are the pre-redeploy captures. After the next
-`wrangler pages deploy`, recapture all four against the live `*.pages.dev` desk
-before submitting. `03` is captioned as the desk's Receipt Ledger with its three
-peer confirmation buttons; it is not a screenshot of the peer popup itself. How
-each claim in the copy was checked (the live-origin rows were recorded on the
-previous deploy and must be re-run after redeploy):
+All four files were recaptured against the live `5f2a14c` deployment on
+`https://coldrelay-desk.pages.dev`, so every figure, label, and collapsed
+settings state matches what a judge sees live. `03` is captioned as the desk's
+Receipt Ledger with its three peer confirmation buttons; it is not a screenshot
+of the peer popup itself. How each claim in the copy was checked against HEAD
+and the live `5f2a14c` origins:
 
 | Claim | Evidence |
 |---|---|
@@ -86,11 +86,11 @@ previous deploy and must be re-run after redeploy):
 | 13/13 E2E tests | `npm run test:e2e`: `tests 13 / pass 13 / fail 0` |
 | `verify-spec: 4 app(s) OK` | `npm run verify:spec` for the local target and `node scripts/verify-spec.mjs --target prod` for the deploy build |
 | Partner check | `node vendor/agentic-web/scripts/check_partner.mjs <peer> --origin https://coldrelay-desk.pages.dev` prints `OK` for each peer |
-| Public `/mcp` (previous deploy) | `POST /mcp` on each peer answers `200` with `Access-Control-Allow-Origin: *`; non-object `arguments` return JSON-RPC error `-32602`; valid `tools/call` responses carry neither `floorUnitPrice` nor `freightFloorUsd`; `GET /mcp` answers `405` with `Allow: POST, OPTIONS` |
-| Sealed floors | `GET /api/sealed-offers` (hubs) and `GET /api/sealed-routes` (carrier) answer `403` to a foreign `Origin` and to a bridge header without same-origin fetch metadata; served hub lot fixtures carry `floorUnitPrice: null` and carrier lane fixtures carry `freightFloorUsd: null` |
-| Desk security headers | `curl -sI https://coldrelay-desk.pages.dev/` returns `X-Frame-Options: DENY` and `content-security-policy: frame-ancestors 'none'` |
-| Responsive live pages | Read-only Chromium checks of the live desk, Nordic and CryoRoute at `390x844` and `1440x900`: `scrollWidth <= innerWidth` everywhere, with zero console and zero page errors |
-| Demo labels (previous deploy) | Headless Chromium on the previous live desk: consent cards for the `*.pages.dev` peers, `Landed cost $4199.06`, `−$1388.92`/`+20 d`, a two-point frontier, and zero page errors. Re-run after redeploy |
+| Public `/mcp` | `OPTIONS /mcp` includes `MCP-Protocol-Version`; `POST /mcp` (`initialize`, `ping`, `tools/list`, `tools/call`) returns `200` with `Access-Control-Allow-Origin: *` and zero reserve floors; batch JSON-RPC arrays return `400` (`-32600`); notifications return `202`; `>32 KB` bodies return `413`; `GET /mcp` answers `405` with `Allow: POST, OPTIONS` |
+| Sealed floors | `GET /api/sealed-offers` (hubs) and `GET /api/sealed-routes` (carrier) answer `403` to a foreign `Origin` and to a bridge header without same-origin fetch metadata; `POST` returns `405` (`Allow: GET`); served hub lot fixtures carry `floorUnitPrice: null` and carrier lane fixtures carry `freightFloorUsd: null` |
+| Desk & bridge headers | `curl -sI https://coldrelay-desk.pages.dev/` returns `X-Frame-Options: DENY` and `content-security-policy: frame-ancestors 'none'`; `/bridge/action-bridge` returns `content-security-policy: default-src 'self'; object-src 'none'; base-uri 'none'` |
+| Responsive live pages | Read-only Chromium checks of live `coldrelay-desk`, `nordic-biovault`, `meridian-pharmahub`, and `cryoroute-carrier` at `390x844` and `1440x900`: `scrollWidth <= innerWidth` everywhere, mobile scroll cues present, with zero console and zero page errors |
+| Demo labels | Headless Chromium on live `https://coldrelay-desk.pages.dev`: `h1 = 1`, `● openFDA Live` without third-party manufacturer names, `Landed cost $4199.06`, `−$1388.92`/`+20 d`, economy `1.2 h` thermal margin, `✓ Local ECDSA P-256 verified (self-signed)`, zero page errors; the four gallery screenshots were recaptured there |
 
 ## Demo video script
 
