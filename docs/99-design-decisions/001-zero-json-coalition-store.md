@@ -58,8 +58,8 @@ floors for solving, and in BYOK / Flow 2 an LLM provider may see tool results. S
   it, so the workbench can tell a fresh solve from a stale one without keeping a
   second copy of the version. `checkCommit` enforces the same freshness guard,
   not only the caller-supplied `expectedVersion`.
-- `patientCohortNote` and `clinicName` are display-only vault context because
-  `MandateStore.toMandate()` omits them; editing them persists locally without
+- `patientCohortNote` is display-only vault context because
+  `MandateStore.toMandate()` omits it; editing it persists locally without
   bumping the desk version or invalidating the solve. Solver-affecting edits
   still bump it.
 - The desk persists `peerWrites` beside receipts and captures each peer

@@ -220,9 +220,13 @@ test('assistant consent actions wrap instead of overflowing narrow cards', () =>
   assert.match(css, /\.ns-consent-actions\s*\{[^}]*flex-wrap:\s*wrap;[^}]*gap:\s*0\.4rem;/);
 });
 
-test('coldrelay_desk.hocon keeps the partner rules and all three link labels', () => {
+test('Pareto labels do not intercept clicks on chart dots', () => {
+  const css = readFileSync(new URL('../src/styles/workbench.css', import.meta.url), 'utf8');
+  assert.match(css, /\.dot-label\s*\{[^}]*pointer-events:\s*none;/);
+});
+
+test('coldrelay_desk.hocon keeps cold-chain partner rules and all three link labels', () => {
   const hocon = readFileSync(new URL('../public/coldrelay_desk.hocon', import.meta.url), 'utf8');
-  assert.ok(hocon.includes('{partner_rules}'));
   assert.ok(hocon.includes('{cruse_rules}'));
   assert.ok(!hocon.includes('peer_rules'));
   assert.ok(!hocon.includes('AAOSA'));
@@ -233,6 +237,15 @@ test('coldrelay_desk.hocon keeps the partner rules and all three link labels', (
   for (const label of ['Nordic BioVault', 'Meridian PharmaHub', 'CryoRoute Carrier']) {
     assert.ok(hocon.includes(label), `link_labels must name ${label}`);
   }
+  const instructions = hocon.match(/"instructions":\s*"""([\s\S]*?)"""/)?.[1] ?? '';
+  assert.match(instructions, /Partner tools ask another site's assistant only for cold-chain procurement/i);
+  assert.match(instructions, /nordic_biovault/);
+  assert.match(instructions, /meridian_pharmahub/);
+  assert.match(instructions, /cryoroute_carrier/);
+  assert.match(instructions, /requested SKU and temperature band/i);
+  assert.match(instructions, /temperature band and transit ceiling/i);
+  assert.match(instructions, /never invent or mention links unless a tool result returns a real URL/i);
+  assert.doesNotMatch(hocon, /\{partner_rules\}|numbers of people|website_get_desk_state\. It may read|booking code/i);
   assert.ok(!/maxBudgetUsd\s*[:=]/.test(hocon.replace(/"grounding_rules"[\s\S]*?"cruse_rules"/, '')), 'no mandate fields in the network config');
 });
 
@@ -482,6 +495,54 @@ test('runZeroKeyFederation drops stale peer offers at the start of a fresh run',
   assert.equal(d.coalitionStore.suppliers.size, 1, 'only the hub that answered this run is packed');
 });
 
+test('runZeroKeyFederation uses the consent-card mandate snapshot for peer arguments', async () => {
+  const d = new ColdRelayDesk();
+  d.setMandate(SCENARIO_PRESETS.insulin400);
+  const snapshot = d.mandate();
+  const executedReads = [];
+
+  class SnapshotBridgeClient {
+    constructor(url) { this.url = url; }
+    async connect() {}
+    async request(method, payload) {
+      const { name, args } = payload;
+      if (name !== 'get_carrier_lanes') executedReads.push({ name, args });
+      if (name === 'get_sealed_offers') {
+        return this.url.includes('NORDIC')
+          ? { ...NORDIC_BUNDLE, version: 1 }
+          : { ...MERIDIAN_BUNDLE, version: 1 };
+      }
+      if (name === 'quote_cold_route') return CARRIER_QUOTES;
+      if (name === 'get_carrier_lanes') return { carrierId: 'cryoroute-carrier', version: 3, lanes: [] };
+      throw new Error(`unexpected action ${name}`);
+    }
+    dispose() {}
+  }
+
+  let edited = false;
+  await runZeroKeyFederation(
+    { requestConsent: async () => {
+      if (!edited) {
+        d.setMandate({ sku: 'RAB-IG-150' });
+        edited = true;
+      }
+      return 'allow';
+    } },
+    d,
+    buildSanitizedPeerRequest,
+    {},
+    {
+      ActionBridgeClient: SnapshotBridgeClient,
+      fetchManifest: async (origin) => ({ manifest: { brand: 'Test' }, base: origin, url: `${origin}/agent-manifest.json` }),
+    },
+  );
+
+  assert.deepEqual(
+    executedReads.map((read) => read.args),
+    PEERS.map((peer) => peer.buildArgs(snapshot)),
+  );
+});
+
 test('AssistantMount.ingestReceipts records the carrier version from get_carrier_lanes', () => {
   desk.resetDemoState();
   assert.equal(desk.coalitionStore.carrierVersion(), 1, 'the carrier version starts at 1');
@@ -616,6 +677,14 @@ test('openFDA parser extracts real shortage and NDC signals with offline fallbac
 
   const fallback = getCachedFdaSignal('MRNA-RESP-20');
   assert.ok(fallback && fallback.productName.length > 0);
+  for (const sku of ['INS-GLAR-100', 'MCV4-CONJ-10', 'RAB-IG-150', 'MRNA-RESP-20']) {
+    const baseline = getCachedFdaSignal(sku);
+    assert.ok(baseline, `${sku} has an offline baseline`);
+    const labels = `${baseline.productName} ${baseline.company}`;
+    for (const name of ['Eli Lilly', 'PENBRAYA', 'Pfizer', 'HyperRAB', 'GRIFOLS', 'VARIVAX', 'Merck']) {
+      assert.ok(!labels.toLowerCase().includes(name.toLowerCase()), `${sku} fallback contains no ${name} brand or manufacturer label`);
+    }
+  }
 });
 
 test('rogue peer bait lot + prompt injection is neutralized fail-closed by the arbiter', () => {

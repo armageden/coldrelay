@@ -74,8 +74,9 @@ would share cookies and break the cross-origin demonstration.
 
 `@open-agentic/multi-arbiter` (`packages/multi-arbiter`) is a zero-dependency
 library: a 4D Pareto frontier over landed cost, delivered shelf-life, transit
-time, and thermal margin, a 1:1 Nash bargaining winner over the feasible range,
-four hard fail-closed catalog gates (`THERMAL_BAND_MISMATCH`, `EXCURSION_EXCEEDED`,
+time, and thermal margin; a cost-weighted `(2·wCost):1` bilateral price split;
+and a `1:1` equal-power Nash coalition ranking across 1- and 2-hub coalitions.
+It also applies four hard fail-closed catalog gates (`THERMAL_BAND_MISMATCH`, `EXCURSION_EXCEEDED`,
 `SHELF_LIFE_EXPIRED`, `BUDGET_INSUFFICIENT`) plus `TRANSIT_EXCEEDED` reporting,
 `INVALID_RESERVE_FLOOR` and `INVALID_WEIGHTS` validation, and `CAPACITY_INSUFFICIENT`
 for an unfillable order (eight `RejectionReason` codes in total), and a

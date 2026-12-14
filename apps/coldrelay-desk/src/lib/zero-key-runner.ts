@@ -239,7 +239,7 @@ export async function runZeroKeyFederation(
         await client.connect();
         result = await client.request('execute', {
           name: peer.readAction,
-          args: peer.buildArgs(desk.mandate()),
+          args: peer.buildArgs(mandate),
           requestId: crypto.randomUUID(),
         });
         if (peer.role === 'cryoroute') {

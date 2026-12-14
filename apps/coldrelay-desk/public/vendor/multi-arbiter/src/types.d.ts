@@ -56,6 +56,8 @@ export interface SupplierLot {
 export interface SupplierOfferBundle {
     hubId: string;
     pickupHub: string;
+    /** Peer-local version associated with this offer snapshot. */
+    version?: number;
     offers: SupplierLot[];
 }
 /** A carrier route leg. `freightFloorUsd` is a sealed reserve; see `SupplierLot`. */

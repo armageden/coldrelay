@@ -224,7 +224,24 @@ function splitSizes(offerA, offerB, leg, sku, band, minLotShelfDays, total, maxB
 function buildRawCoalitions(mandate, suppliers, carriers) {
     const byHub = new Map();
     for (const supplier of suppliers) {
-        byHub.set(supplier.pickupHub, supplier);
+        const existing = byHub.get(supplier.pickupHub);
+        if (!existing) {
+            byHub.set(supplier.pickupHub, supplier);
+            continue;
+        }
+        const existingVersion = Number.isInteger(existing.version) && existing.version >= 0 ? existing.version : 0;
+        const supplierVersion = Number.isInteger(supplier.version) && supplier.version >= 0 ? supplier.version : 0;
+        const mergedOffers = new Map(existing.offers.map((offer) => [offer.lotId, offer]));
+        for (const offer of supplier.offers) {
+            if (!mergedOffers.has(offer.lotId) || supplierVersion > existingVersion) {
+                mergedOffers.set(offer.lotId, offer);
+            }
+        }
+        byHub.set(supplier.pickupHub, {
+            ...(supplierVersion > existingVersion ? supplier : existing),
+            version: Math.max(existingVersion, supplierVersion),
+            offers: [...mergedOffers.values()],
+        });
     }
     const raws = [];
     const earlyRejections = [];
@@ -527,7 +544,9 @@ function settle(mandate, sku, core, maxShelf, denom) {
     // Report realized surplus consistent with settled cent prices; for zero-spread
     // offers, anchor partyProduct to buyer cost surplus so raising floor to list
     // never inflates the Nash score.
-    const surplus = spread > 0 ? clamp((totalCostUsd - core.floorTotal) / spread, 0, 1) : uCost;
+    const surplus = spread > 0
+        ? Math.min(targetSurplus, clamp((totalCostUsd - core.floorTotal) / spread, 0, 1))
+        : uCost;
     const partyUtilities = new Array(activeCoalitionParties).fill(surplus);
     const partyProduct = surplus;
     const nashProduct = Math.pow(buyerUtility, NASH_ALPHA) * partyProduct;

@@ -119,9 +119,9 @@ TraceBus; DevTools can still inspect floor-bearing values in the desk JS heap.
   never enters a peer request. Controls update on `input` but announce on `change`, so dragging
   a slider or typing the note never destroys the control mid-edit; solver-affecting movement also
   calls the lightweight `onEdit` sync so `#commit-hold` disables immediately without re-rendering mid-drag.
-- `patientCohortNote` and `clinicName` are display-only clinic context:
-  `MandateStore` persists them in the vault but `toMandate()` omits them, so
-  editing them does not bump the desk version or invalidate a solve. Every
+- `patientCohortNote` is display-only clinic context:
+  `MandateStore` persists it in the vault but `toMandate()` omits it, so
+  editing it does not bump the desk version or invalidate a solve. Every
   solver-affecting vault edit still bumps the version, as does peer-offer
   ingest or a commit. `ColdRelayDesk` records `solvedVersion` in `solve()` and
   exposes it on `getDeskState()` (`null` after `resetDemoState()`,
@@ -140,6 +140,8 @@ TraceBus; DevTools can still inspect floor-bearing values in the desk JS heap.
   calls `scrollIntoView({ behavior: 'smooth', block: 'nearest' })` while its
   Allow/Decline actions are still present. The watcher is scoped to the peer being
   asked, disconnects after that card scrolls, and is a no-op outside the browser.
+  `runZeroKeyFederation` uses the pre-consent mandate snapshot for both the request
+  card and peer arguments, preventing post-consent edits from changing execution.
 
 ## Invariants & Behavior
 
@@ -172,13 +174,11 @@ TraceBus; DevTools can still inspect floor-bearing values in the desk JS heap.
   version. The workbench's Commit button first asks `engine.onActionConfirm`
   (the `dialog.assistant-review` card) and seals nothing unless it returns
   `true`.
-- **Verified receipt ledger.** Receipts are browser-local SHA-256 + ephemeral
-  ECDSA P-256 tamper-evident seals, not peer countersignatures or proof of peer
-  acceptance. `renderReceiptLedger` never assumes validity: it renders a pending
-  badge, asynchronously calls `verifyCoalitionReceipt`, and only then shows
-  `✓ ECDSA P-256 verified`; tampering, wrong algorithms, malformed key/signature
-  material, malformed or expired `expiresAt`, and WebCrypto failures render
-  `✕ Receipt invalid: …` instead of breaking the ledger.
+- **Verified receipt ledger.** Browser-local SHA-256/ECDSA P-256 seals are not
+  peer countersignatures or proof of acceptance. `renderReceiptLedger` verifies
+  asynchronously and shows `✓ Local ECDSA P-256 verified (self-signed)`,
+  `Receipt expired (30m TTL)`, `✕ Receipt tampered: …` for digest/signature
+  mismatches, or `✕ Receipt invalid: …` for other failures.
 - **Persistent peer writes.** `coldrelay.desk.v1` stores mandate/version,
   receipts, `peerWrites`, and `knownPeerVersions`. `recordPeerWriteResult` persists
   each peer-window outcome without erasing captured references, so reloads keep

@@ -1,5 +1,5 @@
 ---
-description: How the 4D Pareto frontier, 1:1 Nash settlement, hard gates, and WebCrypto receipts work.
+description: How the 4D Pareto frontier, weighted bilateral price split, 1:1 equal-power Nash ranking, hard gates, and WebCrypto receipts work.
 universe: live
 covers:
   - packages/multi-arbiter/src/**
@@ -17,9 +17,10 @@ last_verified: 2026-12-15
 # Nash / Pareto Solver
 
 `solveCoalitions(mandate, suppliers, carriers)` enumerates single-hub and
-split-lot coalitions, rejects infeasible ones, settles the survivors with 1:1
-Nash bargaining, and returns the 4D non-dominated Pareto frontier plus the
-Nash-optimal winner.
+split-lot coalitions, rejects infeasible ones, settles prices with a cost-weighted
+`(2·wCost):1` bilateral split, and ranks the Pareto candidates with a `1:1`
+equal-power Nash coalition product across 1- and 2-hub deals. It returns the 4D
+non-dominated frontier plus the Nash-optimal winner.
 
 ## Contents
 
@@ -57,6 +58,8 @@ Nash-optimal winner.
   (`targetSurplus = maxSurplus`) and decreases as cost preference rises; other
   buyer utilities still rank the settled Pareto candidates. With zero spread,
   settlement keeps `surplus = uCost` rather than assigning a full surplus.
+- **Duplicate pickup hubs.** Bundles sharing a `pickupHub` merge their offers;
+  duplicate lot IDs use the offer associated with the highest bundle `version`.
 - **Cent-consistent settlement.** Unit and freight prices round independently to
   cents, and `totalCostUsd` is their exact integer-cent line sum. If that rounding
   would cross budget, the solver lowers the common surplus fraction to the prior
@@ -66,8 +69,9 @@ Nash-optimal winner.
   (`carrier.predictedExcursionHours > sku.maxExcursionHours`),
   `SHELF_LIFE_EXPIRED`, and `BUDGET_INSUFFICIENT` (`minCoalitionFloorCost > maxBudgetUsd`);
   capacity shortfalls surface as `CAPACITY_INSUFFICIENT`.
-- **Equal bargaining power.** `alpha = 1` and each party's `betaK = 1 / activeCoalitionParties`
-  (suppliers + carrier), so a 2-supplier split is not diluted against a 1-supplier deal.
+- **Equal bargaining power in coalition ranking.** `alpha = 1` and each party's
+  `betaK = 1 / activeCoalitionParties` (suppliers + carrier), so a 2-supplier
+  split is not diluted against a 1-supplier deal.
 - **Sealed floors.** `floorUnitPrice` / `freightFloorUsd` are consumed by the solver
   only; `publicSummary` and signed receipts are floor-free. The desk browser's JS
   heap still holds values needed for solving and can be inspected with DevTools;

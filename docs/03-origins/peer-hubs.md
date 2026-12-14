@@ -84,6 +84,11 @@ Registered by `BridgeActions.registerActions` in each hub's
   `actions.agentTools` so partner bridge execution can discover them; the public
   `apps/nordic-biovault/public/site-actions.js` (and peer equivalents) does not
   register either action, and `sample_queries` does not promote sealed quotes.
+  The manifests also retain `place_lot_hold` and `book_cold_dispatch` for partner
+  bridge execution, but homepage `apps/nordic-biovault/public/site-actions.js`
+  (and peer equivalents) does not register them;
+  `apps/nordic-biovault/public/bridge/write-window.js` (and peer equivalents)
+  owns these window-confirmed writes.
   Each peer HOCON tells its partner agent to use the corresponding `website_*`
   tool for sealed quotes and never repeat reserve floors.
 - **One shared store.** The hub page script, `apps/nordic-biovault/public/site-actions.js`,
@@ -101,8 +106,8 @@ Registered by `BridgeActions.registerActions` in each hub's
   `stripClientReserves`, lines 96-98) rewrite `floorUnitPrice` and `freightFloorUsd`
   to `null` in the browser-served stores (`apps/nordic-biovault/public/js/hub-store.js`,
   `apps/meridian-pharmahub/public/js/hub-store.js`, `apps/cryoroute-carrier/public/js/carrier-store.js`); the
-  desk's `stripSealedReserves` (`apps/coldrelay-desk/public/site.js:76-86`) does the
-  same. Each peer's route map (for example `apps/nordic-biovault/public/_routes.json`)
+  desk's `stripSealedReserves` (`apps/coldrelay-desk/public/site.js:76-86`) omits
+  those keys entirely rather than rewriting them to `null`. Each peer's route map (for example `apps/nordic-biovault/public/_routes.json`)
   routes only `/api/*` and `/mcp` to its edge worker
   (`apps/nordic-biovault/public/_worker.js`, `apps/meridian-pharmahub/public/_worker.js`,
   `apps/cryoroute-carrier/public/_worker.js`). `GET /api/sealed-offers` (hubs) and
@@ -160,7 +165,7 @@ Registered by `BridgeActions.registerActions` in
   metadata only, and never a `freightFloorUsd`.
 - `quote_cold_route({ tempBand, maxTransitHours })` — read, bridge,
   `callerOrigins: ["__ORIGIN_DESK__"]` (never `"*"`, via `BridgeActions.SEALED_CALLERS`).
-  Returns `CarrierQuote[]` (matching legs, `transitHours <= maxTransitHours`) with
+  Returns `CarrierQuote[]` (matching legs with free slots and `transitHours <= maxTransitHours`) with
   the sealed `freightFloorUsd` and `predictedExcursionHours`.
 - `book_cold_dispatch(...)` — irreversible, bridge, `confirmsInWindow: true`,
   `callerOrigins: ["__ORIGIN_DESK__"]` (never `"*"`). Defined by

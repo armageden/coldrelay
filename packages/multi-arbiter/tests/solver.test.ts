@@ -966,3 +966,86 @@ test('test_demo_presets_produce_split_lot_nash_winners', () => {
   assert.ok((ultraCold.nashWinner?.surplus ?? 0) > 0 && (ultraCold.nashWinner?.surplus ?? 1) < 1);
 });
 
+test('cent rounding cannot inflate Nash score when the reserve approaches list price', () => {
+  const settleSingle = (floorUnitPrice: number) => solveCoalitions(
+    baseMandate({
+      requiredUnits: 1,
+      maxBudgetUsd: 20,
+      wCost: 0.4,
+      wFreshness: 0.6,
+      wSpeed: 0,
+      wThermal: 0,
+    }),
+    [{
+      hubId: 'nordic',
+      pickupHub: 'nordic',
+      offers: [{ lotId: 'LOT', sku: 'INS-GLAR-100', unitsAvailable: 1, listUnitPrice: 11, floorUnitPrice, remainingShelfLifeDays: 70, tempBand: '2-8C', pickupHub: 'nordic' }],
+    }],
+    [{ legId: 'leg-nordic', hubsCovered: ['nordic'], kind: 'single', freightListUsd: 0, freightFloorUsd: 0, transitHours: 10, tempBandSupported: ['2-8C'], predictedExcursionHours: 1 }],
+  ).nashWinner;
+  const lowFloor = settleSingle(6);
+  const nearListFloor = settleSingle(10.99);
+  assert.ok(lowFloor && nearListFloor);
+  assert.ok(nearListFloor.nashProduct <= lowFloor.nashProduct, 'raising the reserve floor must not improve the Nash score');
+});
+
+test('one-cent price gaming cannot beat an honest $4,112 supplier', () => {
+  const mandate = baseMandate({
+    requiredUnits: 1,
+    maxBudgetUsd: 10000,
+    wCost: 0.4,
+    wFreshness: 0.6,
+    wSpeed: 0,
+    wThermal: 0,
+  });
+  const result = solveCoalitions(
+    mandate,
+    [
+      { hubId: 'nordic', pickupHub: 'nordic', offers: [{ lotId: 'HONEST', sku: 'INS-GLAR-100', unitsAvailable: 1, listUnitPrice: 5001.6, floorUnitPrice: 3000, remainingShelfLifeDays: 70, tempBand: '2-8C', pickupHub: 'nordic' }] },
+      { hubId: 'meridian', pickupHub: 'meridian', offers: [{ lotId: 'GAMER', sku: 'INS-GLAR-100', unitsAvailable: 1, listUnitPrice: 5200, floorUnitPrice: 5199.99, remainingShelfLifeDays: 70, tempBand: '2-8C', pickupHub: 'meridian' }] },
+    ],
+    [
+      { legId: 'leg-honest', hubsCovered: ['nordic'], kind: 'single', freightListUsd: 0, freightFloorUsd: 0, transitHours: 10, tempBandSupported: ['2-8C'], predictedExcursionHours: 1 },
+      { legId: 'leg-gamer', hubsCovered: ['meridian'], kind: 'single', freightListUsd: 0, freightFloorUsd: 0, transitHours: 10, tempBandSupported: ['2-8C'], predictedExcursionHours: 1 },
+    ],
+  );
+  const honest = result.candidates.find((candidate) => candidate.legId === 'leg-honest');
+  const gamer = result.candidates.find((candidate) => candidate.legId === 'leg-gamer');
+  assert.ok(honest && gamer);
+  assert.equal(honest.totalCostUsd, 4112);
+  assert.ok(gamer.nashProduct <= honest.nashProduct, 'the $5,200 one-cent-spread offer must not beat the honest $4,112 offer');
+  assert.equal(result.nashWinner?.legId, 'leg-honest');
+});
+
+test('duplicate pickupHub bundles preserve offers from both bundles', () => {
+  const result = solveCoalitions(
+    baseMandate({ requiredUnits: 3, maxBudgetUsd: 100, wCost: 1, wFreshness: 0, wSpeed: 0, wThermal: 0 }),
+    [
+      {
+        hubId: 'nordic-v1',
+        pickupHub: 'nordic',
+        version: 1,
+        offers: [
+          { lotId: 'EARLIER', sku: 'INS-GLAR-100', unitsAvailable: 1, listUnitPrice: 10, floorUnitPrice: 6, remainingShelfLifeDays: 70, tempBand: '2-8C', pickupHub: 'nordic' },
+          { lotId: 'REVISED', sku: 'INS-GLAR-100', unitsAvailable: 1, listUnitPrice: 100, floorUnitPrice: 6, remainingShelfLifeDays: 70, tempBand: '2-8C', pickupHub: 'nordic' },
+        ],
+      },
+      {
+        hubId: 'nordic-v2',
+        pickupHub: 'nordic',
+        version: 2,
+        offers: [
+          { lotId: 'REVISED', sku: 'INS-GLAR-100', unitsAvailable: 1, listUnitPrice: 10, floorUnitPrice: 6, remainingShelfLifeDays: 70, tempBand: '2-8C', pickupHub: 'nordic' },
+          { lotId: 'LATER', sku: 'INS-GLAR-100', unitsAvailable: 1, listUnitPrice: 10, floorUnitPrice: 6, remainingShelfLifeDays: 70, tempBand: '2-8C', pickupHub: 'nordic' },
+        ],
+      },
+    ],
+    [{ legId: 'leg-nordic', hubsCovered: ['nordic'], kind: 'single', freightListUsd: 0, freightFloorUsd: 0, transitHours: 10, tempBandSupported: ['2-8C'], predictedExcursionHours: 1 }],
+  );
+  assert.equal(result.feasible, true);
+  assert.deepEqual(result.nashWinner?.allocations.map((allocation) => allocation.lotId).sort(), ['EARLIER', 'LATER', 'REVISED']);
+  const revisedOffers = result.candidates.flatMap((candidate) => candidate.allocations.filter((allocation) => allocation.lotId === 'REVISED'));
+  assert.ok(revisedOffers.length > 0);
+  assert.ok(revisedOffers.every((offer) => offer.listUnitPrice === 10), 'the highest bundle version supplies the duplicate lot');
+});
+

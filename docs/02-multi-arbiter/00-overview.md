@@ -17,5 +17,5 @@ carrier quotes into a settled, tamper-evident coalition plan.
 <!-- AUTO-INDEX:START -->
 | Page | Universe | Summary |
 |---|---|---|
-| [Nash / Pareto Solver](./nash-pareto-solver.md) | `live` | How the 4D Pareto frontier, 1:1 Nash settlement, hard gates, and WebCrypto receipts work. |
+| [Nash / Pareto Solver](./nash-pareto-solver.md) | `live` | How the 4D Pareto frontier, weighted bilateral price split, 1:1 equal-power Nash ranking, hard gates, and WebCrypto receipts work. |
 <!-- AUTO-INDEX:END -->

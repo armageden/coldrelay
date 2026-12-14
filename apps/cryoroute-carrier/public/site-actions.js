@@ -6,7 +6,6 @@
 // the visible page share one set of rules and one mutable lane state.
 
 import { createStore } from './js/carrier-store.js';
-import { App } from './app.js';
 
 const store = createStore();
 
@@ -21,7 +20,6 @@ export class SiteActions {
    */
   static registerActions(actions) {
     actions.register(SiteActions.lanesAction());
-    actions.register(SiteActions.dispatchAction());
   }
 
   /** Read the public lane metadata, without the sealed reserve. */
@@ -41,34 +39,6 @@ export class SiteActions {
     };
   }
 
-  /** Book a window-confirmed dispatch. The runtime asks the visitor to confirm first. */
-  static dispatchAction() {
-    return {
-      name: 'book_cold_dispatch',
-      description: 'Book a cold-chain dispatch. First call website_get_carrier_lanes and wait for its result: this needs the current version and the leg id. The browser asks the visitor to confirm. The carrier refuses a stale expectedVersion or a freight that no longer matches. Returns the dispatch code.',
-      effect: 'irreversible',
-      inputSchema: {
-        type: 'object',
-        additionalProperties: false,
-        required: ['legId', 'agreedFreightUsd', 'mandateHash', 'expectedVersion', 'expectedTotalUsd'],
-        properties: {
-          legId: { type: 'string', description: 'Route leg id from website_get_carrier_lanes.' },
-          agreedFreightUsd: { type: 'number', minimum: 0, description: 'Agreed freight in USD.' },
-          mandateHash: { type: 'string', minLength: 1, maxLength: 128, description: 'Hash of the buyer mandate this dispatch settles.' },
-          expectedVersion: { type: 'integer', minimum: 0, description: 'Carrier version from the read in this turn.' },
-          expectedTotalUsd: { type: 'number', minimum: 0, description: 'Total USD quoted for this leg.' },
-        },
-      },
-      execute: (args) => {
-        const result = store.bookColdDispatch(args);
-        // Keep the visible page in step with the assistant's change.
-        if (result.ok && typeof App?.render === 'function') {
-          App.render();
-        }
-        return result;
-      },
-    };
-  }
 }
 
 // The runtime calls the module's registerActions export.

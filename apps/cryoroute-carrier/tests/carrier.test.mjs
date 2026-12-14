@@ -98,6 +98,16 @@ test('quote_cold_route returns arbiter-compatible CarrierQuotes', () => {
   assert.ok(store.getState().legs.find((leg) => leg.legId === 'CR-EXPRESS-UNSAFE').predictedExcursionHours === 5.0);
 });
 
+test('quote_cold_route excludes lanes with no available slots', () => {
+  const store = new CarrierStore();
+  const state = store.getState();
+  state.legs.find((leg) => leg.legId === 'CR-MILKRUN-28').slotsAvailable = 0;
+  store.save(state);
+
+  const quotes = store.quoteColdRoute({ tempBand: '2-8C', maxTransitHours: 30 });
+  assert.ok(!quotes.some((quote) => quote.legId === 'CR-MILKRUN-28'));
+});
+
 test('book_cold_dispatch fails closed and never mutates on any refusal', () => {
   const store = new CarrierStore();
   const before = store.getState();
@@ -597,11 +607,14 @@ test('localStorage SecurityError falls back cleanly to memory and version valida
 test('sealed route quotes stay off the homepage but remain available to partner bridges', () => {
   const siteActions = readFileSync(new URL('../public/site-actions.js', import.meta.url), 'utf8');
   assert.ok(!siteActions.includes('quote_cold_route'));
-  assert.ok(siteActions.includes('App.render()'));
+  assert.ok(!siteActions.includes('book_cold_dispatch'));
+  assert.match(siteActions, /actions\.register\(SiteActions\.lanesAction\(\)\)/);
 
   const manifest = JSON.parse(readFileSync(new URL('../public/agent-manifest.json', import.meta.url), 'utf8'));
   assert.ok(manifest.actions.agentTools.includes('quote_cold_route'));
-  assert.ok(manifest.networks[0].sample_queries.every((q) => !/sealed|quote_cold_route/i.test(q)));
+  assert.ok(manifest.actions.agentTools.includes('book_cold_dispatch'));
+  assert.ok(manifest.networks[0].sample_queries.every((q) => !/sealed|quote_cold_route|book_cold_dispatch/i.test(q)));
+  assert.ok(registeredDefinitions(new CarrierStore()).has('book_cold_dispatch'), 'dispatch remains registered for the bridge');
 
   const hocon = readFileSync(new URL('../public/cryoroute_carrier.hocon', import.meta.url), 'utf8');
   assert.ok(hocon.includes('website_quote_cold_route'));

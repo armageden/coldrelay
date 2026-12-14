@@ -354,6 +354,7 @@ h2 {
   fill: var(--ink);
   font-size: 11px;
   font-weight: 600;
+  pointer-events: none;
   paint-order: stroke;
   stroke: #fff;
   stroke-width: 3px;

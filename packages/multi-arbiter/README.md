@@ -3,8 +3,10 @@
 A zero-dependency, browser-native library for **multi-party, multi-issue
 coalition arbitration**. Given a buyer mandate, supplier lots, and carrier
 route quotes, it enumerates solo and split-lot coalitions, applies fail-closed
-hard gates, settles each feasible coalition via **1:1 Nash bargaining**, and
-returns a **4D Pareto frontier** plus a tamper-evident **WebCrypto** receipt.
+hard gates, settles prices with a cost-weighted **`(2·wCost):1` bilateral
+split**, then applies a **1:1 equal-power Nash coalition ranking** across 1- and
+2-hub candidates.
+It returns a **4D Pareto frontier** plus a tamper-evident **WebCrypto** receipt.
 
 Everything in `src/` is browser-safe ESM — no Node-only imports — so the same
 code runs in a Web Worker, a Cloudflare Pages origin, or `node --test`.
@@ -45,11 +47,12 @@ if (result.feasible) {
   `INVALID_RESERVE_FLOOR` and is never coerced to zero.
 - A leg slower than `mandate.maxTransitHours` is never a candidate and is reported
   as `TRANSIT_EXCEEDED` instead of disappearing silently.
-- With positive list/floor spread and non-zero `wCost`, the equal-power price
-  bargain splits the buyer reservation gain over `min(maxBudgetUsd, listTotal)`,
-  yielding an interior `0 < surplus < 1` whenever that reservation has headroom
-  above the floor. Non-price utility still ranks candidates but does not push the
-  price settlement to full list.
+- The price split is bilateral and cost-weighted `(2·wCost):1`: for positive
+  spread, it settles at `maxSurplus / (1 + 2 * wCost)`. This is distinct from
+  coalition ranking, which uses 1:1 equal aggregate bargaining power for the
+  buyer and coalition across 1- and 2-hub candidates.
+- Supplier bundles sharing a `pickupHub` contribute merged offers; duplicate
+  lot IDs use the offer from the highest bundle `version`.
 - `totalCostUsd` is the exact integer-cent sum of the allocation and freight
   lines; if cent rounding crosses budget, the common surplus moves down to the
   prior feasible cent step rather than only clamping the displayed total.

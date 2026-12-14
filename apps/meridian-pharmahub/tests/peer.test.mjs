@@ -586,14 +586,17 @@ test('localStorage SecurityError falls back cleanly to memory and version valida
   assert.equal(badVersionStore.getState().lots.length, INITIAL_LOTS.length);
 });
 
-test('sealed offers stay off the homepage but remain available to partner bridges', () => {
+test('sealed offers and holds stay off the homepage but remain available to partner bridges', () => {
   const siteActions = readFileSync(new URL('../public/site-actions.js', import.meta.url), 'utf8');
   assert.ok(!siteActions.includes('get_sealed_offers'));
-  assert.ok(siteActions.includes('App.render()'));
+  assert.ok(!siteActions.includes('place_lot_hold'));
+  assert.match(siteActions, /actions\.register\(SiteActions\.catalogAction\(\)\)/);
 
   const manifest = JSON.parse(readFileSync(new URL('../public/agent-manifest.json', import.meta.url), 'utf8'));
   assert.ok(manifest.actions.agentTools.includes('get_sealed_offers'));
-  assert.ok(manifest.networks[0].sample_queries.every((q) => !/sealed|get_sealed_offers/i.test(q)));
+  assert.ok(manifest.actions.agentTools.includes('place_lot_hold'));
+  assert.ok(manifest.networks[0].sample_queries.every((q) => !/sealed|get_sealed_offers|place_lot_hold/i.test(q)));
+  assert.ok(registeredDefinitions(new HubStore()).has('place_lot_hold'), 'hold remains registered for the bridge');
 
   const hocon = readFileSync(new URL('../public/meridian_pharmahub.hocon', import.meta.url), 'utf8');
   assert.ok(hocon.includes('website_get_sealed_offers'));

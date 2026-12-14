@@ -137,6 +137,7 @@ export class CarrierStore {
     const quotes = state.legs
       .filter((leg) => (tempBand ? leg.tempBandSupported.includes(tempBand) : true))
       .filter((leg) => (Number.isFinite(maxTransitHours) ? leg.transitHours <= maxTransitHours : true))
+      .filter((leg) => leg.slotsAvailable > 0)
       .map((leg) => ({
         legId: leg.legId,
         hubsCovered: [...leg.hubsCovered],
