@@ -12,7 +12,7 @@
 export const CARRIER_ID = 'cryoroute-carrier';
 export const CARRIER_NAME = 'CryoRoute Carrier';
 
-const STORAGE_KEY = 'coldrelay.cryoroute-carrier.v1';
+export const STORAGE_KEY = 'coldrelay.cryoroute-carrier.v1';
 
 // The tuned route legs. The split-lot milk-run proof and the fail-closed excursion gate
 // depend on these exact hubs, kinds, prices, reserves, transit hours and excursion
@@ -61,11 +61,25 @@ export class CarrierStore {
 
   /** Load the current state, seeding it from the tuned legs on first use. */
   getState() {
-    const raw = this.storage ? this.storage.getItem(STORAGE_KEY) : this.memory;
+    let raw = this.memory;
+    if (this.storage) {
+      try {
+        raw = this.storage.getItem(STORAGE_KEY);
+      } catch {
+        this.storage = null;
+        raw = this.memory;
+      }
+    }
     if (raw) {
       try {
         const parsed = JSON.parse(raw);
-        if (parsed && Array.isArray(parsed.legs) && Array.isArray(parsed.dispatches)) {
+        if (
+          parsed
+          && Number.isInteger(parsed.version)
+          && parsed.version >= 0
+          && Array.isArray(parsed.legs)
+          && Array.isArray(parsed.dispatches)
+        ) {
           return parsed;
         }
       } catch {
@@ -89,10 +103,13 @@ export class CarrierStore {
   /** Persist a state object. */
   save(state) {
     const raw = JSON.stringify(state);
+    this.memory = raw;
     if (this.storage) {
-      this.storage.setItem(STORAGE_KEY, raw);
-    } else {
-      this.memory = raw;
+      try {
+        this.storage.setItem(STORAGE_KEY, raw);
+      } catch {
+        this.storage = null;
+      }
     }
   }
 
@@ -136,20 +153,34 @@ export class CarrierStore {
   }
 
   /** Read-only check of a dispatch request, with the same rules as bookColdDispatch. */
-  checkDispatch({ legId, agreedFreightUsd, expectedVersion, expectedTotalUsd } = {}) {
+  checkDispatch({ legId, agreedFreightUsd, mandateHash, expectedVersion, expectedTotalUsd, resolvedFloor } = {}) {
     const state = this.getState();
     if (expectedVersion !== state.version) {
-      return { ok: false, reason: `This dispatch used version ${expectedVersion}, but the carrier is now at version ${state.version}. Ask for a fresh quote.` };
+      return {
+        ok: false,
+        currentVersion: state.version,
+        reason: `This dispatch used version ${expectedVersion}, but the carrier is now at version ${state.version}. Ask for a fresh quote.`,
+      };
     }
     const leg = state.legs.find((candidate) => candidate.legId === legId);
     if (!leg) {
       return { ok: false, reason: `No route leg ${legId} on this carrier.` };
+    }
+    if (typeof mandateHash !== 'string' || mandateHash.trim().length === 0 || mandateHash.length > 128) {
+      return { ok: false, reason: 'The mandateHash must be a non-empty string up to 128 characters.' };
     }
     if (!(leg.slotsAvailable > 0)) {
       return { ok: false, reason: `No slots remain on ${legId}.` };
     }
     if (!Number.isFinite(agreedFreightUsd) || agreedFreightUsd < 0) {
       return { ok: false, reason: 'The agreed freight must be a finite, non-negative USD amount. Ask for a fresh quote.' };
+    }
+    const floor = resolvedFloor !== undefined ? resolvedFloor : leg.freightFloorUsd;
+    if (!Number.isFinite(floor) || floor < 0) {
+      return { ok: false, reason: `Sealed freight reserve is unavailable for ${legId}; refusing to dispatch without a verified floor.` };
+    }
+    if (agreedFreightUsd < floor) {
+      return { ok: false, reason: `Agreed freight $${round2(agreedFreightUsd).toFixed(2)} is below the reserve floor for ${legId}. Ask for a fresh quote.` };
     }
     if (!Number.isFinite(expectedTotalUsd) || expectedTotalUsd < 0 || Math.abs(round2(agreedFreightUsd) - round2(expectedTotalUsd)) > 0.01) {
       return { ok: false, reason: `The agreed freight changed: this dispatch expected ${expectedTotalUsd}, the agreed price is ${agreedFreightUsd}. Ask for a fresh quote.` };
@@ -161,10 +192,12 @@ export class CarrierStore {
    * Book a window-confirmed dispatch. Every check runs before any mutation, so a refusal
    * leaves the store exactly as it was.
    */
-  bookColdDispatch({ legId, agreedFreightUsd, mandateHash, expectedVersion, expectedTotalUsd } = {}) {
-    const check = this.checkDispatch({ legId, agreedFreightUsd, expectedVersion, expectedTotalUsd });
+  bookColdDispatch({ legId, agreedFreightUsd, mandateHash, expectedVersion, expectedTotalUsd, resolvedFloor } = {}) {
+    const check = this.checkDispatch({ legId, agreedFreightUsd, mandateHash, expectedVersion, expectedTotalUsd, resolvedFloor });
     if (!check.ok) {
-      return { ok: false, reason: check.reason };
+      return check.currentVersion !== undefined
+        ? { ok: false, currentVersion: check.currentVersion, reason: check.reason }
+        : { ok: false, reason: check.reason };
     }
     const state = this.getState();
     const leg = state.legs.find((candidate) => candidate.legId === legId);
@@ -185,9 +218,15 @@ export class CarrierStore {
 
 /** Build a store backed by localStorage when available, else memory. */
 export function createStore() {
-  const storage = typeof globalThis !== 'undefined' && globalThis.localStorage
-    && typeof globalThis.localStorage.getItem === 'function'
-    ? globalThis.localStorage
-    : null;
+  let storage = null;
+  try {
+    const candidate = typeof globalThis !== 'undefined' ? globalThis.localStorage : null;
+    if (candidate && typeof candidate.getItem === 'function' && typeof candidate.setItem === 'function') {
+      candidate.getItem(STORAGE_KEY);
+      storage = candidate;
+    }
+  } catch {
+    storage = null;
+  }
   return new CarrierStore(storage);
 }

@@ -14,10 +14,12 @@
   "types": "./dist/index.d.ts",
   "main": "./dist/index.js",
   "files": [
-    "dist"
+    "dist/index.js",
+    "dist/index.d.ts",
+    "dist/src"
   ],
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "test": "tsc -p tsconfig.json && node --test dist/tests/*.test.js"
+    "test": "tsc -p tsconfig.json && tsc -p tsconfig.test.json && node --test dist/.test/tests/*.test.js && node -e \"import('node:fs').then(fs=>fs.rmSync('dist/.test',{recursive:true,force:true}))\""
   }
 }

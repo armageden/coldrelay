@@ -14,6 +14,7 @@ interface ReceiptLike {
   algorithm?: unknown;
   signatureBase64?: unknown;
   payload?: {
+    expiresAt?: unknown;
     coalitionPlan?: {
       coalitionId?: unknown;
       hubs?: unknown;
@@ -25,6 +26,47 @@ interface ReceiptLike {
 interface ReceiptVerificationLike {
   valid: boolean;
   reason?: string;
+}
+
+const inFlightWrites = new Set<string>();
+
+function writeKey(write: PeerWrite): string {
+  return `${write.receiptDigest ?? ''}|${write.peerRole}|${write.action}|${write.request}`;
+}
+
+function isReceiptExpired(receipt: ReceiptLike): boolean {
+  const expiresAt = receipt?.payload?.expiresAt;
+  if (typeof expiresAt !== 'string' || !expiresAt) return false;
+  const ms = Date.parse(expiresAt);
+  return Number.isFinite(ms) && ms <= Date.now();
+}
+
+function scrollActionWindowIntoView(): () => void {
+  if (typeof document === 'undefined' || !document.body || typeof MutationObserver === 'undefined') {
+    return () => {};
+  }
+  const existing = new Set(document.querySelectorAll('.ns-action-window'));
+  let observer: MutationObserver | null = null;
+  const checkNode = (node: Node): boolean => {
+    if (node.nodeType !== 1) return false;
+    const el = node as Element;
+    const match = el.classList.contains('ns-action-window') ? el : el.querySelector('.ns-action-window');
+    if (match && !existing.has(match)) {
+      match.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      observer?.disconnect();
+      return true;
+    }
+    return false;
+  };
+  observer = new MutationObserver((records) => {
+    for (const record of records) {
+      for (const node of record.addedNodes) {
+        if (checkNode(node)) return;
+      }
+    }
+  });
+  observer.observe(document.body, { childList: true, subtree: true });
+  return () => observer?.disconnect();
 }
 
 function line(label: string, className = 'ledger-line'): HTMLElement {
@@ -42,28 +84,112 @@ function text(value: unknown, fallback: string): string {
   return typeof value === 'string' && value.length > 0 ? value : fallback;
 }
 
-function paintVerificationBadge(badge: HTMLElement, verification: ReceiptVerificationLike): void {
-  badge.classList.remove('pending', 'verified', 'invalid');
+function paintVerificationBadge(
+  badge: HTMLElement,
+  verification: ReceiptVerificationLike,
+  card?: HTMLElement,
+): void {
+  badge.classList.remove('pending', 'verified', 'invalid', 'expired');
   if (verification.valid) {
     badge.classList.add('verified');
-    badge.textContent = '✓ ECDSA P-256 verified';
+    badge.textContent = '✓ Local ECDSA P-256 verified (self-signed)';
+  } else if (verification.reason === 'receipt expired') {
+    badge.classList.add('expired');
+    badge.textContent = 'Receipt expired (30m TTL)';
+    card?.querySelectorAll<HTMLButtonElement>('.peer-button').forEach((btn) => {
+      btn.disabled = true;
+      btn.title = 'Receipt expired (30m TTL)';
+    });
+  } else if (
+    verification.reason === 'digest mismatch'
+    || verification.reason === 'signature mismatch'
+    || verification.reason === 'receipt signature verification failed'
+  ) {
+    badge.classList.add('invalid');
+    badge.textContent = `✕ Receipt tampered: ${verification.reason}`;
   } else {
     badge.classList.add('invalid');
     badge.textContent = `✕ Receipt invalid: ${verification.reason ?? 'verification failed'}`;
   }
 }
 
-function paintWriteStatus(status: HTMLElement, write: PeerWrite): void {
+function paintWriteStatus(
+  status: HTMLElement,
+  write: PeerWrite,
+  fallbackResult?: { ok: boolean; reference?: string; reason?: string },
+): void {
   if (write.status === 'confirmed' && write.reference) {
     status.textContent = `✓ ${write.reference}`;
   } else if (write.status === 'failed') {
-    status.textContent = `✕ ${write.error ?? 'No confirmation'}`;
+    const base = `✕ ${write.error ?? 'No confirmation'}`;
+    status.textContent = write.reference ? `${base} (confirmed ref: ${write.reference})` : base;
+  } else if (fallbackResult) {
+    status.textContent = writeResult(fallbackResult);
   }
 }
 
 function writeResult(result: { ok: boolean; reference?: string; reason?: string } | undefined): string {
   if (result && result.ok && result.reference) return `✓ ${result.reference}`;
   return result?.reason ? `✕ ${result.reason}` : '✕ No confirmation';
+}
+
+function renderPeerWritesBlock(
+  writes: PeerWrite[],
+  desk: DeskLike,
+  openWindow?: (write: PeerWrite) => Promise<{ ok: boolean; reference?: string; reason?: string }>,
+  expired = false,
+): HTMLElement {
+  const actions = document.createElement('div');
+  actions.className = 'peer-writes';
+  actions.append(line('Confirm on peer site', 'peer-writes-title'));
+  for (const write of writes) {
+    const key = writeKey(write);
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'peer-button';
+    button.dataset.writeKey = key;
+    button.disabled = expired || inFlightWrites.has(key);
+    if (expired) {
+      button.title = 'Receipt expired (30m TTL)';
+    }
+    button.textContent = `${peerLabel(write.peerRole)} · ${write.action === 'place_lot_hold' ? 'Confirm Hold' : 'Book Dispatch'}`;
+    const req = document.createElement('span');
+    req.className = 'peer-request muted';
+    req.textContent = write.request;
+    const status = document.createElement('span');
+    status.className = 'peer-status';
+    paintWriteStatus(status, write);
+    button.addEventListener('click', async () => {
+      if (inFlightWrites.has(key) || button.disabled) return;
+      inFlightWrites.add(key);
+      button.disabled = true;
+      status.textContent = 'Waiting for confirmation…';
+      const stopScrollWatch = scrollActionWindowIntoView();
+      let result: { ok: boolean; reference?: string; reason?: string } | undefined;
+      try {
+        result = await openWindow?.(write);
+      } catch (error) {
+        result = {
+          ok: false,
+          reason: error instanceof Error ? error.message : String(error),
+        };
+      } finally {
+        stopScrollWatch();
+        inFlightWrites.delete(key);
+        const cardExpired = Boolean(button.closest('.receipt')?.querySelector('.badge.expired'));
+        if (!cardExpired) {
+          button.disabled = false;
+        }
+      }
+      desk.recordPeerWriteResult?.(write, result ?? { ok: false, reason: 'No confirmation' });
+      paintWriteStatus(status, write, result);
+    });
+    const row = document.createElement('div');
+    row.className = 'peer-row';
+    row.append(button, req, status);
+    actions.append(row);
+  }
+  return actions;
 }
 
 /**
@@ -82,6 +208,9 @@ export function renderReceiptLedger(
   root.append(heading);
 
   const receipts: ReceiptLike[] = (desk as unknown as { receipts?: ReceiptLike[] }).receipts ?? [];
+  const writes: PeerWrite[] = desk.peerWrites ?? [];
+  const matchedWrites = new Set<PeerWrite>();
+
   if (receipts.length === 0) {
     root.append(line('No receipts yet. Commit a coalition to seal one.', 'muted'));
   }
@@ -103,51 +232,32 @@ export function renderReceiptLedger(
       line(`SHA-256: ${text(receipt?.digestHex, 'missing digest')}`, 'digest'),
       line(`Algorithm: ${text(receipt?.algorithm, 'missing algorithm')}`),
     );
+
+    const receiptDigest = typeof receipt?.digestHex === 'string' && receipt.digestHex ? receipt.digestHex : null;
+    const expired = isReceiptExpired(receipt);
+    if (receiptDigest) {
+      const receiptWrites = writes.filter((w) => w.receiptDigest === receiptDigest);
+      if (receiptWrites.length > 0) {
+        for (const w of receiptWrites) matchedWrites.add(w);
+        card.append(renderPeerWritesBlock(receiptWrites, desk, openWindow, expired));
+      }
+    }
+
     root.append(card);
 
     void verifyCoalitionReceipt(receipt).then((verification: ReceiptVerificationLike) => {
-      if (badge.isConnected) paintVerificationBadge(badge, verification);
+      if (badge.isConnected) paintVerificationBadge(badge, verification, card);
     }).catch((error: unknown) => {
       if (!badge.isConnected) return;
       paintVerificationBadge(badge, {
         valid: false,
         reason: error instanceof Error ? error.message : 'verification failed',
-      });
+      }, card);
     });
   }
 
-  const writes: PeerWrite[] = desk.peerWrites ?? [];
-  if (writes.length > 0) {
-    const actions = document.createElement('div');
-    actions.className = 'peer-writes';
-    actions.append(line('Confirm on peer site', 'peer-writes-title'));
-    for (const write of writes) {
-      const button = document.createElement('button');
-      button.type = 'button';
-      button.className = 'peer-button';
-      button.textContent = `${peerLabel(write.peerRole)} · ${write.action === 'place_lot_hold' ? 'Confirm Hold' : 'Book Dispatch'}`;
-      const status = document.createElement('span');
-      status.className = 'peer-status';
-      paintWriteStatus(status, write);
-      button.addEventListener('click', async () => {
-        status.textContent = 'Waiting for confirmation…';
-        let result: { ok: boolean; reference?: string; reason?: string } | undefined;
-        try {
-          result = await openWindow?.(write);
-        } catch (error) {
-          result = {
-            ok: false,
-            reason: error instanceof Error ? error.message : String(error),
-          };
-        }
-        desk.recordPeerWriteResult?.(write, result ?? { ok: false, reason: 'No confirmation' });
-        status.textContent = writeResult(result);
-      });
-      const row = document.createElement('div');
-      row.className = 'peer-row';
-      row.append(button, status);
-      actions.append(row);
-    }
-    root.append(actions);
+  const orphanedWrites = writes.filter((w) => !matchedWrites.has(w));
+  if (orphanedWrites.length > 0) {
+    root.append(renderPeerWritesBlock(orphanedWrites, desk, openWindow));
   }
 }

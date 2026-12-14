@@ -60,6 +60,10 @@ section {
   padding: 1.25rem 1.5rem;
 }
 
+.table-scroll-hint {
+  display: none;
+}
+
 .table-scroll {
   max-width: 100%;
   overflow-x: auto;
@@ -86,9 +90,24 @@ th {
   color: var(--muted);
 }
 
+tr.row-depleted {
+  background: #fffbeb;
+  color: #92400e;
+}
+
+tr.row-depleted td:first-child {
+  text-decoration: line-through;
+}
+
 ul {
   margin: 0.5rem 0 1rem;
   padding-left: 1.1rem;
+}
+
+.actions {
+  display: flex;
+  gap: 0.75rem;
+  flex-wrap: wrap;
 }
 
 button {
@@ -105,10 +124,39 @@ button:hover {
   background: var(--accent-dark);
 }
 
-button.secondary {
-  background: transparent;
-  color: var(--muted);
+button.secondary,
+button.assistant-decline {
+  background: #fff;
+  color: var(--ink);
   border: 1px solid var(--line);
+}
+
+button.secondary:hover,
+button.assistant-decline:hover {
+  background: #f1f5f9;
+  color: var(--ink);
+  border-color: var(--muted);
+}
+
+.reset-status {
+  margin: 0.5rem 0 0;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+
+button:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible,
+a:focus-visible,
+summary:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.topbar button:focus-visible,
+.topbar a:focus-visible {
+  outline-color: #fde68a;
 }
 
 .assistant-note {
@@ -132,4 +180,38 @@ dialog.assistant-review dl {
 dialog.assistant-review button {
   margin-top: 1rem;
   margin-right: 0.5rem;
+}
+
+@media (max-width: 640px) {
+  .topbar {
+    flex-wrap: wrap;
+    padding: 0.85rem 1rem;
+  }
+
+  main {
+    padding: 1rem 0.75rem 3rem;
+  }
+
+  section {
+    padding: 1rem;
+  }
+
+  .table-scroll-hint {
+    display: block;
+    margin: 0.35rem 0 0;
+    font-size: 0.78rem;
+    color: var(--muted);
+    text-align: right;
+  }
+
+  .table-scroll {
+    box-shadow: inset -12px 0 12px -12px rgba(15, 23, 42, 0.25);
+    border-right: 2px solid var(--line);
+  }
+
+  th, td {
+    padding: 0.4rem 0.45rem;
+    font-size: 0.85rem;
+    white-space: nowrap;
+  }
 }

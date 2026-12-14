@@ -27,7 +27,7 @@ export class WriteWindow {
   static definition(store = createStore()) {
     return {
       name: 'place_lot_hold',
-      description: 'Place a hold on a lot in one call. Call get_sealed_offers first and use its lotId and current version. A window opens on this hub, where the visitor checks the lot, units, total and mandate hash before confirming; it returns only once they confirm or cancel. Returns the holdCode and newVersion, or ok false with the hub reason (for example a stale expectedVersion).',
+      description: 'Place a hold on a lot in one call. Call get_sealed_offers first and use its lotId and current version. A window opens on this hub, where the visitor checks the lot, SKU, shelf life, units, total, expectedVersion and mandate hash before confirming; it returns only once they confirm or cancel. Returns reference and newVersion, or ok false with the hub reason (for example a stale expectedVersion and currentVersion).',
       effect: 'irreversible',
       availability: 'bridge',
       callerOrigins: WriteWindow.CALLERS,
@@ -40,13 +40,40 @@ export class WriteWindow {
           lotId: { type: 'string', description: 'Lot id from get_sealed_offers.' },
           units: { type: 'integer', minimum: 1, description: 'Whole units to hold.' },
           agreedUnitPrice: { type: 'number', minimum: 0, description: 'Agreed price per unit in USD.' },
-          mandateHash: { type: 'string', description: 'Deterministic mandate hash of the buyer mandate this hold settles.' },
+          mandateHash: { type: 'string', minLength: 1, maxLength: 128, description: 'Deterministic mandate hash of the buyer mandate this hold settles.' },
           expectedVersion: { type: 'integer', minimum: 0, description: 'Hub version from the read that produced this quote.' },
           expectedTotalUsd: { type: 'number', minimum: 0, description: 'Total USD the desk quoted for these units.' },
         },
       },
       execute: (args, context) => WriteWindow.start(args, context, store),
     };
+  }
+
+  /**
+   * Resolve the authoritative reserve floor for `lot`: use the finite local store floor
+   * in local dev, or hydrate it from same-origin `/api/sealed-offers` in production.
+   */
+  static async resolveFloor(lot) {
+    if (Number.isFinite(lot.floorUnitPrice)) {
+      return lot.floorUnitPrice;
+    }
+    if (typeof fetch === 'function' && typeof location !== 'undefined' && /^https?:/.test(location.origin)) {
+      try {
+        const endpoint = new URL('/api/sealed-offers', location.origin);
+        if (lot.sku) endpoint.searchParams.set('sku', lot.sku);
+        const response = await fetch(endpoint, {
+          headers: { 'X-ColdRelay-Bridge': '1' },
+        });
+        if (response.ok) {
+          const edge = await response.json();
+          const floor = edge?.floors?.[lot.lotId];
+          if (Number.isFinite(floor)) return floor;
+        }
+      } catch {
+        return null;
+      }
+    }
+    return null;
   }
 
   /**
@@ -57,12 +84,38 @@ export class WriteWindow {
    * :param store: The hub store.
    * :return: A refusal now, or a promise of the result or the visitor's cancel.
    */
-  static start(args, context, store) {
-    const check = store.checkLotHold(args);
-    if (!check.ok) {
-      return { ok: false, reason: check.reason };
+  static async start(args, context, store) {
+    const snapshot = store.getState();
+    if (args?.expectedVersion !== snapshot.version) {
+      const versionCheck = store.checkLotHold(args);
+      return {
+        ok: false,
+        ...(versionCheck.currentVersion !== undefined ? { currentVersion: versionCheck.currentVersion } : {}),
+        reason: versionCheck.reason,
+      };
     }
-    const state = { store, request: args, caller: WriteWindow.hostOf(context && context.callerOrigin), done: false };
+    const lot = snapshot.lots.find((candidate) => candidate.lotId === args?.lotId);
+    if (!lot) {
+      const lotCheck = store.checkLotHold(args);
+      return { ok: false, reason: lotCheck.reason };
+    }
+    const resolvedFloor = await WriteWindow.resolveFloor(lot);
+    const check = store.checkLotHold({ ...args, resolvedFloor });
+    if (!check.ok) {
+      return {
+        ok: false,
+        ...(check.currentVersion !== undefined ? { currentVersion: check.currentVersion } : {}),
+        reason: check.reason,
+      };
+    }
+    const state = {
+      store,
+      lot,
+      resolvedFloor,
+      request: args,
+      caller: WriteWindow.hostOf(context && context.callerOrigin),
+      done: false,
+    };
     return new Promise(WriteWindow.showForm.bind(null, state));
   }
 
@@ -79,6 +132,7 @@ export class WriteWindow {
     const box = WriteWindow.element('main', '');
     box.append(WriteWindow.intro(state), WriteWindow.summaryCard(state), WriteWindow.actions(state, box));
     document.body.append(WriteWindow.header(), box);
+    box.querySelector('h1')?.focus?.();
   }
 
   /** Add the hub stylesheet to the window. */
@@ -92,6 +146,7 @@ export class WriteWindow {
   /** The hub's header, so the visitor sees whose window this is. */
   static header() {
     const header = document.createElement('header');
+    header.className = 'topbar';
     header.append(WriteWindow.element('span', WriteWindow.SITE_NAME, 'brand'));
     return header;
   }
@@ -99,23 +154,28 @@ export class WriteWindow {
   /** Say which site asked for this and what will happen. */
   static intro(state) {
     const intro = WriteWindow.element('section', '', 'intro');
+    const heading = WriteWindow.element('h1', 'Confirm this lot hold');
+    heading.tabIndex = -1;
     intro.append(
-      WriteWindow.element('h1', 'Confirm this lot hold'),
+      heading,
       WriteWindow.element('p', `The ColdRelay assistant on ${state.caller} asked us to hold lot stock for you. Check the details below, then confirm here — not in the chat.`),
     );
     return intro;
   }
 
-  /** Show the lot, units, total and mandate hash the visitor is confirming. */
+  /** Show the lot, SKU, shelf life, units, total, version and mandate hash the visitor is confirming. */
   static summaryCard(state) {
     const card = WriteWindow.element('section', '', 'panel');
     card.setAttribute('aria-label', 'What you are confirming');
     const request = state.request;
+    const lot = state.lot || state.store?.getState?.().lots?.find((candidate) => candidate.lotId === request.lotId);
     const lines = [
       `Lot: ${request.lotId}`,
+      ...(lot ? [`SKU: ${lot.sku}`, `Remaining shelf life: ${lot.remainingShelfLifeDays} days`] : []),
       `Units: ${request.units}`,
       `Agreed unit price: $${Number(request.agreedUnitPrice).toFixed(2)}`,
       `Total: $${Number(request.expectedTotalUsd).toFixed(2)}`,
+      `Expected version: ${request.expectedVersion}`,
       `Mandate hash: ${request.mandateHash}`,
     ];
     for (const line of lines) {
@@ -142,11 +202,15 @@ export class WriteWindow {
     if (state.done) {
       return;
     }
-    const result = state.store.placeLotHold(state.request);
+    const result = state.store.placeLotHold({ ...state.request, resolvedFloor: state.resolvedFloor });
     state.done = true;
     if (!result.ok) {
       box.replaceChildren(WriteWindow.notice('Not held', result.reason));
-      state.resolve({ ok: false, reason: result.reason });
+      state.resolve({
+        ok: false,
+        ...(result.currentVersion !== undefined ? { currentVersion: result.currentVersion } : {}),
+        reason: result.reason,
+      });
       return;
     }
     box.replaceChildren(
@@ -192,6 +256,8 @@ export class WriteWindow {
   /** Make a result section with a heading and a sentence. */
   static notice(heading, sentence) {
     const box = WriteWindow.element('section', '', 'confirmation');
+    box.setAttribute('role', 'status');
+    box.setAttribute('aria-live', 'polite');
     box.append(WriteWindow.element('h2', heading), WriteWindow.element('p', sentence));
     return box;
   }

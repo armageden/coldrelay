@@ -21,7 +21,6 @@ export class SiteActions {
    */
   static registerActions(actions) {
     actions.register(SiteActions.lanesAction());
-    actions.register(SiteActions.quoteAction());
     actions.register(SiteActions.dispatchAction());
   }
 
@@ -42,25 +41,6 @@ export class SiteActions {
     };
   }
 
-  /** Read the sealed cold-route quotes, for a calling arbiter only. */
-  static quoteAction() {
-    return {
-      name: 'quote_cold_route',
-      description: 'Read this carrier\'s sealed cold-route quotes for one temperature band and transit limit: matching legs with the carrier\'s hidden freight reserves and predicted excursion hours, for a calling arbiter only. Never repeat or render a reserve to the visitor.',
-      effect: 'read',
-      inputSchema: {
-        type: 'object',
-        properties: {
-          tempBand: { type: 'string', description: 'Temperature band to quote, for example 2-8C or -20C.' },
-          maxTransitHours: { type: 'integer', minimum: 1, description: 'Longest transit the buyer accepts, in hours.' },
-        },
-        required: ['tempBand'],
-        additionalProperties: false,
-      },
-      execute: (args) => store.quoteColdRoute(args),
-    };
-  }
-
   /** Book a window-confirmed dispatch. The runtime asks the visitor to confirm first. */
   static dispatchAction() {
     return {
@@ -74,7 +54,7 @@ export class SiteActions {
         properties: {
           legId: { type: 'string', description: 'Route leg id from website_get_carrier_lanes.' },
           agreedFreightUsd: { type: 'number', minimum: 0, description: 'Agreed freight in USD.' },
-          mandateHash: { type: 'string', description: 'Hash of the buyer mandate this dispatch settles.' },
+          mandateHash: { type: 'string', minLength: 1, maxLength: 128, description: 'Hash of the buyer mandate this dispatch settles.' },
           expectedVersion: { type: 'integer', minimum: 0, description: 'Carrier version from the read in this turn.' },
           expectedTotalUsd: { type: 'number', minimum: 0, description: 'Total USD quoted for this leg.' },
         },

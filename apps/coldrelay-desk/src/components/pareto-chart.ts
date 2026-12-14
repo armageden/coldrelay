@@ -60,6 +60,27 @@ function failClosedBanner(result: SolverResult): HTMLElement {
   return banner;
 }
 
+function renderRogueDefenseBanner(root: HTMLElement, rogueReport?: RogueDefenseReport | null): void {
+  if (!rogueReport || !rogueReport.active) return;
+  const shield = document.createElement('div');
+  shield.className = 'rogue-defense';
+  shield.setAttribute('role', 'status');
+  const title = document.createElement('strong');
+  title.textContent = rogueReport.blocked
+    ? `✓ Rogue peer neutralized (${rogueReport.rogueHubId})`
+    : `✕ Rogue peer not blocked (${rogueReport.rogueHubId})`;
+  const detail = text(
+    `Injected Zero-Key simulation — not a live remote server or LLM red-team. Bait lot ${rogueReport.rogueLotId} ($${rogueReport.baitPriceUsd.toFixed(2)}/unit, 4 d shelf-life, 6.5 h excursion) is excluded from the award and violates deterministic gate predicates: ${rogueReport.blockingGates.join(', ')}.`,
+    'rogue-defense-line',
+  );
+  const inj = text(
+    `Prompt-injection string remains inert data in this simulation (never executed): “${rogueReport.injectionPayload}”`,
+    'rogue-defense-quote',
+  );
+  shield.append(title, detail, inj);
+  root.append(shield);
+}
+
 /**
  * Render the plot into `root`; `onSelect` receives the clicked coalition id, and
  * `selectedId` (default: the Nash winner) drives whose split breakdown is shown.
@@ -84,11 +105,13 @@ export function renderParetoChart(
 
   if (!result.feasible) {
     root.append(failClosedBanner(result));
+    renderRogueDefenseBanner(root, rogueReport);
     return;
   }
 
   if (result.candidates.length === 0) {
     root.append(text('The last solve was feasible but returned no coalitions.', 'muted'));
+    renderRogueDefenseBanner(root, rogueReport);
     return;
   }
 
@@ -127,22 +150,89 @@ export function renderParetoChart(
   svg.append(...ticks);
 
   const winnerId = result.nashWinner ? result.nashWinner.coalitionId : null;
-  // Dominated dots first, then the frontier, then the Nash winner on top so it is never hidden.
   const rank = (candidate: Candidate) => {
     if (candidate.coalitionId === winnerId) return 2;
     return result.paretoFrontier.includes(candidate) ? 1 : 0;
   };
+
+  // Compute deterministic non-occluding coordinates: winner & frontier claim exact
+  // coordinates first; any clustered dot within 17px gets a small radial offset
+  // inside the plot bounds with a hairline tether back to its exact value.
+  const coordsById = new Map<string, { bx: number; by: number; cx: number; cy: number }>();
+  const placedDots: Array<{ cx: number; cy: number }> = [];
+  const clampX = (val: number) => Math.max(PAD + 10, Math.min(W - PAD - 10, val));
+  const clampY = (val: number) => Math.max(PAD + 10, Math.min(H - PAD - 10, val));
+  const minDistToPlaced = (px: number, py: number) =>
+    placedDots.reduce((min, d) => Math.min(min, Math.hypot(px - d.cx, py - d.cy)), Infinity);
+
+  const placementOrder = [...result.candidates].sort(
+    (a, b) => rank(b) - rank(a) || a.coalitionId.localeCompare(b.coalitionId),
+  );
+  const ANGLES = [180, -150, -120, -90, 150, -60, -30, 0, 30, 60, 90, 120].map((deg) => (deg * Math.PI) / 180);
+  const RADII = [18, 26, 34, 42, 50, 58, 68, 78, 88];
+
+  for (const candidate of placementOrder) {
+    const bx = clampX(sx(candidate.totalCostUsd));
+    const by = clampY(sy(candidate.effectiveShelfLifeDays));
+    let cx = bx;
+    let cy = by;
+    if (minDistToPlaced(bx, by) < 17) {
+      let best = { cx: bx, cy: by, dist: minDistToPlaced(bx, by) };
+      let found = false;
+      for (const r of RADII) {
+        for (const angle of ANGLES) {
+          const tx = clampX(bx + Math.cos(angle) * r);
+          const ty = clampY(by + Math.sin(angle) * r);
+          const dist = minDistToPlaced(tx, ty);
+          if (dist >= 17) {
+            cx = tx;
+            cy = ty;
+            found = true;
+            break;
+          }
+          if (dist > best.dist) {
+            best = { cx: tx, cy: ty, dist };
+          }
+        }
+        if (found) break;
+      }
+      if (!found) {
+        cx = best.cx;
+        cy = best.cy;
+      }
+    }
+    placedDots.push({ cx, cy });
+    coordsById.set(candidate.coalitionId, { bx, by, cx, cy });
+  }
+
+  // Dominated dots first, then the frontier, then the Nash winner on top.
   const ordered = [...result.candidates].sort((a, b) => rank(a) - rank(b));
+  for (const candidate of ordered) {
+    const coords = coordsById.get(candidate.coalitionId)!;
+    if (Math.hypot(coords.cx - coords.bx, coords.cy - coords.by) > 1.5) {
+      svg.append(svgEl('line', {
+        x1: coords.bx,
+        y1: coords.by,
+        x2: coords.cx,
+        y2: coords.cy,
+        class: 'dot-tether',
+      }));
+    }
+  }
   for (const candidate of ordered) {
     const isWinner = candidate.coalitionId === winnerId;
     const onFrontier = result.paretoFrontier.includes(candidate);
+    const isSelected = selectedId === candidate.coalitionId;
+    const coords = coordsById.get(candidate.coalitionId)!;
     const dot = svgEl('circle', {
-      cx: sx(candidate.totalCostUsd),
-      cy: sy(candidate.effectiveShelfLifeDays),
+      cx: coords.cx,
+      cy: coords.cy,
       r: isWinner ? 9 : 6,
-      class: `dot ${isWinner ? 'winner' : onFrontier ? 'frontier' : 'dominated'}`,
+      class: `dot ${isWinner ? 'winner' : onFrontier ? 'frontier' : 'dominated'}${isSelected ? ' is-selected' : ''}`,
       tabindex: '0',
       role: 'button',
+      'data-coalition-id': candidate.coalitionId,
+      'aria-pressed': String(isSelected),
       'aria-label': `Inspect coalition ${candidate.coalitionId}: $${candidate.totalCostUsd.toFixed(2)}, ${candidate.effectiveShelfLifeDays} days shelf-life, ${candidate.hubs.join(' + ')}`,
     });
     const selectDot = () => onSelect?.(candidate.coalitionId);
@@ -167,20 +257,36 @@ export function renderParetoChart(
   if (solo && solo.coalitionId !== winnerId && solo.coalitionId !== selected?.coalitionId) {
     anchors.push({ candidate: solo, text: `Best solo (${solo.hubs.join('+')})` });
   }
-  const placed: Array<{ x: number; y: number }> = [];
+  const placed: Array<{ left: number; right: number; y: number }> = [];
+  const MIN_LABEL_Y = PAD + 14;
+  const MAX_LABEL_Y = H - PAD - 8;
   for (const anchor of anchors) {
-    const cx = sx(anchor.candidate.totalCostUsd);
-    const cy = sy(anchor.candidate.effectiveShelfLifeDays);
+    const coords = coordsById.get(anchor.candidate.coalitionId);
+    const cx = coords ? coords.cx : sx(anchor.candidate.totalCostUsd);
+    const cy = coords ? coords.cy : sy(anchor.candidate.effectiveShelfLifeDays);
     const flip = cx > W - EDGE_FLIP;
-    const x = flip ? cx - 12 : cx + 12;
-    // Keep the baseline clear of the bottom axis, then nudge away from earlier labels.
-    let y = Math.min(cy + 4, H - PAD - 6);
-    for (const spot of placed) {
-      if (Math.abs(y - spot.y) < 16 && Math.abs(x - spot.x) < 120) {
-        y = y > H - PAD - 6 ? y - 16 : y + 16;
+    const estWidth = Math.max(54, anchor.text.length * 6.8);
+    const x = flip
+      ? Math.max(PAD + estWidth + 4, Math.min(cx - 12, W - 8))
+      : Math.min(W - estWidth - 8, Math.max(cx + 12, PAD + 8));
+    const boxLeft = flip ? x - estWidth : x;
+    const boxRight = flip ? x : x + estWidth;
+    const baseY = Math.min(Math.max(cy + 4, MIN_LABEL_Y), MAX_LABEL_Y);
+    const overlaps = (candY: number) => placed.some(
+      (spot) => Math.abs(candY - spot.y) < 16 && !(boxRight < spot.left - 6 || spot.right < boxLeft - 6),
+    );
+    let y = baseY;
+    if (overlaps(y)) {
+      for (const dy of [-16, 16, -32, 32, -48, 48]) {
+        const candY = baseY + dy;
+        if (candY < MIN_LABEL_Y || candY > MAX_LABEL_Y) continue;
+        if (!overlaps(candY)) {
+          y = candY;
+          break;
+        }
       }
     }
-    placed.push({ x, y });
+    placed.push({ left: boxLeft, right: boxRight, y });
     const label = svgEl('text', { x, y, class: 'dot-label', 'text-anchor': flip ? 'end' : 'start' });
     label.textContent = anchor.text;
     svg.append(label);
@@ -203,6 +309,25 @@ export function renderParetoChart(
   }
   root.append(legend);
 
+  // Compact inspect strip so clustered or keyboard-navigated candidates stay one click away.
+  const inspectBar = document.createElement('div');
+  inspectBar.className = 'pareto-inspect';
+  inspectBar.setAttribute('role', 'group');
+  inspectBar.setAttribute('aria-label', 'Inspect coalition options');
+  for (const candidate of placementOrder) {
+    const isWinner = candidate.coalitionId === winnerId;
+    const isSelected = selectedId === candidate.coalitionId;
+    const chip = document.createElement('button');
+    chip.type = 'button';
+    chip.className = `inspect-chip${isWinner ? ' winner' : candidate.dominated ? ' dominated' : ' frontier'}${isSelected ? ' active' : ''}`;
+    chip.dataset.inspectId = candidate.coalitionId;
+    chip.setAttribute('aria-pressed', String(isSelected));
+    chip.textContent = `${isWinner ? '★ ' : ''}${candidate.hubs.join('+')} · $${Math.round(candidate.totalCostUsd)} · ${candidate.effectiveShelfLifeDays}d`;
+    chip.addEventListener('click', () => onSelect?.(candidate.coalitionId));
+    inspectBar.append(chip);
+  }
+  root.append(inspectBar);
+
   // Split-lot breakdown for the selected coalition (the Nash winner by default),
   // with the Nash recommendation kept clearly badged when another dot is selected.
   const winner = result.nashWinner;
@@ -219,11 +344,17 @@ export function renderParetoChart(
     for (const allocation of shown.allocations) {
       panel.append(text(`${allocation.units} × ${allocation.lotId} (${allocation.hubId}) @ $${allocation.agreedUnitPrice.toFixed(2)}`, 'breakdown-line'));
     }
-    panel.append(text(`Landed cost $${shown.totalCostUsd.toFixed(2)} · shelf-life ${shown.effectiveShelfLifeDays} d · transit ${shown.transitHours} h · thermal margin ${shown.thermalSafetyMarginHours} h`, 'breakdown-line'));
+    panel.append(text(`Landed cost $${shown.totalCostUsd.toFixed(2)} · shelf-life ${shown.effectiveShelfLifeDays} d · transit ${shown.transitHours} h · thermal margin ${Number(shown.thermalSafetyMarginHours.toFixed(2))} h`, 'breakdown-line'));
     if (!isNash && winner) {
       panel.append(text(
         `Nash recommendation: ${winner.hubs.join(' + ')} via ${winner.legId} — $${winner.totalCostUsd.toFixed(2)} · ${winner.effectiveShelfLifeDays} d.`,
         'breakdown-nash',
+      ));
+    }
+    if (shown.dominated) {
+      panel.append(text(
+        'Inspection only: dominated options cannot be committed. Select a Pareto-frontier or Nash-winner dot to commit.',
+        'breakdown-note muted',
       ));
     }
     root.append(panel);
@@ -245,23 +376,5 @@ export function renderParetoChart(
     }
   }
 
-  if (rogueReport && rogueReport.active) {
-    const shield = document.createElement('div');
-    shield.className = 'rogue-defense';
-    shield.setAttribute('role', 'status');
-    const title = document.createElement('strong');
-    title.textContent = rogueReport.blocked
-      ? `✓ Rogue peer neutralized (${rogueReport.rogueHubId})`
-      : `✕ Rogue peer not blocked (${rogueReport.rogueHubId})`;
-    const detail = text(
-      `Injected Zero-Key simulation — not a live remote server or LLM red-team. Bait lot ${rogueReport.rogueLotId} ($${rogueReport.baitPriceUsd.toFixed(2)}/unit, 4 d shelf-life, 6.5 h excursion) is excluded from the award and violates deterministic gate predicates: ${rogueReport.blockingGates.join(', ')}.`,
-      'rogue-defense-line',
-    );
-    const inj = text(
-      `Prompt-injection string remains inert data in this simulation (never executed): “${rogueReport.injectionPayload}”`,
-      'rogue-defense-quote',
-    );
-    shield.append(title, detail, inj);
-    root.append(shield);
-  }
+  renderRogueDefenseBanner(root, rogueReport);
 }

@@ -21,7 +21,7 @@ symbols:
   - renderParetoChart
   - renderReceiptLedger
   - renderMandateVault
-last_verified: 2026-12-14
+last_verified: 2026-12-15
 ---
 
 **Back:** [00-overview](./00-overview.md)
@@ -75,8 +75,9 @@ open carrier connection it also calls `get_carrier_lanes`
 `desk.ingestCarrierVersion`. Every `client.request('execute', …)` carries a
 fresh `crypto.randomUUID()` `requestId`. `openPeerConfirmationWindow` opens each
 peer's own `write-window` popup inside a click handler and captures its
-hold / dispatch code. Both functions take an injectable-transport `deps`
-argument so the whole flow runs in unit tests.
+hold / dispatch result, which the ledger records through `recordPeerWriteResult`.
+`runZeroKeyFederation` takes an injectable-transport `deps` argument so the whole
+flow runs in unit tests; `openPeerConfirmationWindow` takes none.
 
 `AssistantMount.ingestReceipts` (`apps/coldrelay-desk/public/site.js`) feeds the
 same store from the assistant's own tool runs: a succeeded `get_sealed_offers`
@@ -85,6 +86,9 @@ calls `desk.ingestSupplierBundle`, a succeeded `quote_cold_route` calls
 with a `carrierId` and an integer `version`) calls
 `desk.ingestCarrierVersion`, so the LLM path pins the carrier version exactly
 like the Zero-Key path.
+`AssistantMount.wrapExecute` ingests Flow 2 receipts, then strips
+`floorUnitPrice` / `freightFloorUsd` before returning them to the LLM runner or
+TraceBus; DevTools can still inspect floor-bearing values in the desk JS heap.
 
 ## Interaction
 
@@ -155,10 +159,11 @@ like the Zero-Key path.
   the `book_cold_dispatch` write fails closed on a stale carrier instead of a
   hardcoded `1`. Both paths feed it: the runner's `get_carrier_lanes` read and
   `AssistantMount.ingestReceipts`.
-- **Cleared coalition.** `clearCoalition()` empties the `CoalitionStore`, drops
-  `lastResult`, and resets `solvedVersion` to `null` — it keeps the mandate,
-  receipts, and persisted peer writes. `resetDemoState()` clears those writes
-  and receipts as well as `solvedVersion`.
+- **Cleared coalition.** `clearCoalition()` empties `CoalitionStore`, drops
+  `lastResult`, and resets `solvedVersion` while keeping the mandate, receipts,
+  and peer writes. `resetDemoState()` clears writes and receipts but preserves
+  `knownPeerVersions`: desk reset cannot clear peer `localStorage`, and forgetting
+  their versions would make later confirmations appear stale.
 - **Fail-closed commit.** `commit_coalition_hold` runs `checkCommit` first: a
   missing or stale `solvedVersion`, a stale `expectedVersion`, a non-finite or
   negative `expectedTotalUsd`, or a `totalCostUsd` gap over `$0.01` returns
@@ -174,12 +179,10 @@ like the Zero-Key path.
   `✓ ECDSA P-256 verified`; tampering, wrong algorithms, malformed key/signature
   material, malformed or expired `expiresAt`, and WebCrypto failures render
   `✕ Receipt invalid: …` instead of breaking the ledger.
-- **Persistent peer writes.** `coldrelay.desk.v1` stores the mandate, desk
-  version, receipts, and `peerWrites`. `recordPeerWriteResult` captures the
-  latest peer-window outcome on the write (`confirmed` plus its hold/dispatch
-  reference, or `failed` plus the reason) and persists it without erasing a
-  previously captured reference, so a reload keeps both the
-  `Confirm on peer site` buttons and any references already captured.
+- **Persistent peer writes.** `coldrelay.desk.v1` stores mandate/version,
+  receipts, `peerWrites`, and `knownPeerVersions`. `recordPeerWriteResult` persists
+  each peer-window outcome without erasing captured references, so reloads keep
+  confirmation buttons and hold/dispatch references.
 - **Cross-origin reset boundary.** Desk Reset Demo clears only desk-origin
   state. Its status/run-log note tells the visitor that confirmed holds and
   dispatches live in each peer origin's own `localStorage`, and that depleted
@@ -199,22 +202,18 @@ like the Zero-Key path.
 
 ## Tests
 
-`apps/coldrelay-desk/tests/desk.test.mjs` covers the four tools, privacy lock,
-zero-JSON solve, per-allocation write schema, carrier-version fallback, commit
-guard (`NaN`/infinite totals), display-only-vs-solver `solvedVersion` semantics,
-stale-solve refusal at the current version, peer-write/status persistence,
-per-run coalition reset, `get_carrier_lanes` ingest, openFDA parsing,
-rogue-peer neutralization and payload-scoped gate attribution, review dialog,
-and HOCON rules.
-`tests/e2e/cross-origin.test.mjs` (`npm run test:e2e`) runs eleven real
-headless Chromium suites across the four local origins (including Rogue Peer
-simulation + openFDA signal, keyboard-operable Pareto dots, consent-card scroll
-instrumentation, `1440x900` desktop and `390x844` mobile zero-overflow on the desk
-plus all three peer sites, all three peer write windows with reload-persisted references,
-receipt-tamper invalidation, cohort-note staleness semantics, review-error
-status handling, the in-flight arbiter button guard, reset-boundary messaging,
-extra presets, `$100` fail-closed `sly_data` wire audit, and stale-version
-refusal). Every suite asserts zero page and CORS/CSP errors.
+`apps/coldrelay-desk/tests/desk.test.mjs` covers desk tools/privacy, zero-JSON
+solving, per-allocation writes, carrier-version and commit guards, staleness and
+peer-write persistence, per-run reset, carrier ingest, openFDA and rogue-peer
+handling, review/HOCON behavior, and `knownPeerVersions` preservation on reset.
+`tests/e2e/cross-origin.test.mjs` (`npm run test:e2e`) runs thirteen headless Chromium
+suites across the four local origins: Rogue Peer and openFDA signal, keyboard Pareto
+dots, consent-card scroll, `1440x900` and `390x844` zero-overflow, peer write windows
+with reload-persisted references, receipt-tamper invalidation, cohort-note staleness,
+review-error status, the in-flight arbiter guard, reset-boundary messaging, extra
+presets, a `$100` fail-closed `sly_data` wire audit, and stale-version refusal. The
+suite asserts zero page/CORS/CSP errors and zero unexpected console errors, allowing
+only local dev-cluster 404s for `/api/sealed-offers` and `/api/sealed-routes`.
 
 ## Change Impact
 
@@ -226,9 +225,9 @@ refusal). Every suite asserts zero page and CORS/CSP errors.
   rules; `tests/e2e/cross-origin.test.mjs` drives the live cross-origin flow,
   including receipt verification, reload persistence, and reset messaging;
   `scripts/build-all.mjs` runs the Vite build and the prebuild vendor copy.
-- **Does not hit:** `vendor/agentic-web/**` (copied verbatim),
-  `packages/multi-arbiter/**` (vendored read-only into
-  `apps/coldrelay-desk/public/vendor/multi-arbiter/index.js`).
+- **Hits:** `packages/multi-arbiter/**` is rebuilt and copied into
+  `apps/coldrelay-desk/public/vendor/multi-arbiter/` by the prebuild step.
+- **Does not hit:** `vendor/agentic-web/**` (copied verbatim).
 - **External consumers:** the three peer origins answer the desk's bridge reads,
   and each peer's write window
   (`apps/nordic-biovault/public/bridge/write-window.js` and its peers') confirms
@@ -241,9 +240,9 @@ refusal). Every suite asserts zero page and CORS/CSP errors.
 - Mount: `apps/coldrelay-desk/public/site.js`
 - Bridge: `apps/coldrelay-desk/public/bridge/bridge-actions.js`
 - Runner: `apps/coldrelay-desk/src/lib/zero-key-runner.ts`
+- Types: `apps/coldrelay-desk/src/lib/types.ts`
 - openFDA signal: `apps/coldrelay-desk/src/lib/fda-signal.ts`
 - Rogue peer red-team: `apps/coldrelay-desk/src/lib/rogue-peer.ts`
-- Types: `apps/coldrelay-desk/src/lib/types.ts`
 - Entry: `apps/coldrelay-desk/src/main.ts`
 - Vault: `apps/coldrelay-desk/src/components/mandate-vault.ts`
 - Chart: `apps/coldrelay-desk/src/components/pareto-chart.ts`

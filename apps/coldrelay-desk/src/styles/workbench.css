@@ -1,11 +1,11 @@
 :root {
   --ink: #0f172a;
-  --muted: #64748b;
+  --muted: #475569;
   --line: #e2e8f0;
   --bg: #f8fafc;
   --card: #ffffff;
   --teal: #0f766e;
-  --amber: #d97706;
+  --amber: #b45309;
   --crimson: #dc2626;
 
   /* Keep the runtime's assistant controls on the clinical palette. */
@@ -13,7 +13,7 @@
   --ns-fg: #0f172a;
   --ns-border: #e2e8f0;
   --ns-accent: #0f766e;
-  --ns-muted: #64748b;
+  --ns-muted: #475569;
 }
 
 * {
@@ -38,6 +38,9 @@ body {
 }
 
 .brand {
+  margin: 0;
+  font-size: inherit;
+  line-height: inherit;
   font-weight: 700;
   letter-spacing: 0.02em;
 }
@@ -60,6 +63,11 @@ body {
 
 .chip:hover {
   background: rgba(255, 255, 255, 0.12);
+}
+
+.chip[aria-pressed="true"]:not(.chip-rogue) {
+  background: rgba(255, 255, 255, 0.2);
+  border-color: #ffffff;
 }
 
 .chip-rogue {
@@ -156,6 +164,16 @@ body {
   padding: 0.25rem 0.6rem;
 }
 
+@media (max-width: 768px) {
+  .topbar {
+    gap: 0.6rem;
+  }
+
+  .mode-badge {
+    margin-left: 0;
+  }
+}
+
 .workbench {
   display: grid;
   grid-template-columns: 320px minmax(0, 1fr) 360px;
@@ -250,7 +268,7 @@ h2 {
 
 .vault-weight-row {
   display: grid;
-  grid-template-columns: 104px minmax(0, 1fr);
+  grid-template-columns: 104px minmax(0, 1fr) 2.75rem;
   align-items: center;
   gap: 0.5rem;
   font-size: 0.85rem;
@@ -259,6 +277,13 @@ h2 {
 .vault-weight-row input[type="range"] {
   width: 100%;
   min-width: 0;
+}
+
+.vault-weight-value {
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  font-size: 0.8rem;
+  color: var(--muted);
 }
 
 .privacy-lock {
@@ -312,9 +337,18 @@ h2 {
   stroke-width: 3;
 }
 
+.dot-tether {
+  stroke: var(--muted);
+  stroke-width: 1;
+  stroke-dasharray: 2 2;
+  opacity: 0.7;
+  pointer-events: none;
+}
+
 .dot.dominated { fill: #cbd5e1; }
 .dot.frontier { fill: var(--teal); }
 .dot.winner { fill: var(--amber); stroke: var(--ink); }
+.dot.is-selected { stroke: var(--ink); stroke-width: 2.5; }
 
 .dot-label {
   fill: var(--ink);
@@ -351,6 +385,35 @@ h2 {
 .pareto-legend .swatch.winner { background: var(--amber); }
 .pareto-legend .swatch.frontier { background: var(--teal); }
 .pareto-legend .swatch.dominated { background: #cbd5e1; }
+
+.pareto-inspect {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  margin-top: 0.55rem;
+}
+
+.inspect-chip {
+  border: 1px solid var(--line);
+  background: #f8fafc;
+  color: var(--ink);
+  border-radius: 999px;
+  padding: 0.2rem 0.6rem;
+  font: inherit;
+  font-size: 0.75rem;
+  cursor: pointer;
+}
+
+.inspect-chip:hover {
+  background: #e2e8f0;
+}
+
+.inspect-chip.active,
+.inspect-chip[aria-pressed="true"] {
+  background: var(--ink);
+  color: #ffffff;
+  border-color: var(--ink);
+}
 
 .breakdown,
 .delta {
@@ -394,8 +457,13 @@ button.secondary {
   cursor: pointer;
 }
 
+button.secondary:hover:not(:disabled) {
+  background: #92400e;
+}
+
 button.secondary:disabled {
-  background: #cbd5e1;
+  background: #e2e8f0;
+  color: #475569;
   cursor: not-allowed;
 }
 
@@ -450,6 +518,11 @@ button.ghost {
 .badge.invalid {
   background: #fee2e2;
   color: #991b1b;
+}
+
+.badge.expired {
+  background: #fef3c7;
+  color: #92400e;
 }
 
 .badge.selected {
@@ -526,6 +599,12 @@ button.ghost {
   cursor: pointer;
 }
 
+.peer-button:disabled {
+  background: #e2e8f0;
+  color: #475569;
+  cursor: not-allowed;
+}
+
 .peer-status {
   font-size: 0.8rem;
   color: var(--muted);
@@ -538,4 +617,32 @@ button.ghost {
 .assistant-note {
   color: var(--muted);
   font-size: 0.8rem;
+}
+
+.ns-consent-actions {
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+/* Soften the runtime API-key badge when Zero-Key mode is active. */
+#agent-app .ns-llmbadge.error {
+  background: #f1f5f9;
+  color: #334155;
+  border-color: #cbd5e1;
+  font-weight: 600;
+}
+
+button:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible,
+a:focus-visible,
+summary:focus-visible {
+  outline: 3px solid var(--teal);
+  outline-offset: 2px;
+}
+
+.topbar button:focus-visible,
+.topbar a:focus-visible {
+  outline-color: #fde68a;
 }

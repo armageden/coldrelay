@@ -1,7 +1,7 @@
 // CryoRoute Carrier page script: renders the live cold-chain lanes and dispatches list,
 // and exposes the shared store to the assistant mount (site.js) and site-actions.js.
 
-import { CARRIER_NAME, createStore } from './js/carrier-store.js';
+import { CARRIER_NAME, STORAGE_KEY, createStore } from './js/carrier-store.js';
 
 export class App {
   /** The page's store, shared with site-actions.js through one module URL. */
@@ -27,6 +27,9 @@ export class App {
     body.replaceChildren();
     for (const lane of state.legs) {
       const row = document.createElement('tr');
+      if (lane.slotsAvailable <= 0) {
+        row.className = 'row-depleted';
+      }
       const cells = [
         lane.legId,
         lane.hubsCovered.join(' + '),
@@ -70,6 +73,12 @@ export class App {
   static reset() {
     App.store.resetDemoState();
     App.render();
+    if (typeof document !== 'undefined') {
+      const status = document.querySelector('#reset-status');
+      if (status) {
+        status.textContent = 'Demo state reset to initial lanes and version 1.';
+      }
+    }
   }
 }
 
@@ -78,6 +87,13 @@ if (typeof document !== 'undefined') {
   const resetButton = document.querySelector('#reset-demo');
   if (resetButton) {
     resetButton.addEventListener('click', () => App.reset());
+  }
+  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    window.addEventListener('storage', (event) => {
+      if (!event || event.key === null || event.key === STORAGE_KEY) {
+        App.render();
+      }
+    });
   }
   App.render();
 }

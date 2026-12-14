@@ -17,7 +17,8 @@
     <main>
       <section aria-labelledby="inventory-heading">
         <h1 id="inventory-heading">Live lot inventory</h1>
-        <p>Public list prices and remaining shelf life for every lot this hub holds. Sealed reserves are released only to the same-origin arbiter bridge and never appear in this public catalog.</p>
+        <p>Public list prices and remaining shelf life for every lot this hub holds. Sealed reserves are released only to the sandboxed peer-origin bridge and never appear in this public catalog.</p>
+        <p class="table-scroll-hint" aria-hidden="true">Scroll table →</p>
         <div class="table-scroll">
           <table>
             <thead>
@@ -40,6 +41,7 @@
         <h2 id="holds-heading">Holds on this hub</h2>
         <ul id="holds-list"><li>No holds yet.</li></ul>
         <button id="reset-demo" type="button">Reset Demo State</button>
+        <p id="reset-status" class="reset-status" role="status" aria-live="polite"></p>
       </section>
 
       <section id="assistant" class="assistant" aria-labelledby="assistant-heading">

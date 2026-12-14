@@ -85,6 +85,41 @@ test('verifyRuntimeIntegrity passes when byte-identical and fails on a 1-byte ch
   }
 });
 
+test('verifyRuntimeIntegrity fails when a .mimosa entry is present in vendor or dist/runtime', () => {
+  const tmp = mkdtempSync(join(tmpdir(), 'coldrelay-mimosa-'));
+  try {
+    const vendorCopy = join(tmp, 'vendor-runtime');
+    const distCopy = join(tmp, 'dist-runtime');
+    cpSync(VENDOR_RUNTIME, vendorCopy, { recursive: true });
+    cpSync(VENDOR_RUNTIME, distCopy, { recursive: true });
+
+    // Clean copies match.
+    assert.equal(verifyRuntimeIntegrity(vendorCopy, distCopy).ok, true);
+
+    // .mimosa in dist/runtime only -> fails.
+    mkdirSync(join(distCopy, '.mimosa'), { recursive: true });
+    writeFileSync(join(distCopy, '.mimosa', 'state.json'), '{}');
+    const targetDirty = verifyRuntimeIntegrity(vendorCopy, distCopy);
+    assert.equal(targetDirty.ok, false, '.mimosa in dist/runtime must fail');
+    assert.match(targetDirty.reason, /\.mimosa|dot/i);
+
+    // Identical .mimosa in both vendor and dist/runtime -> still fails.
+    mkdirSync(join(vendorCopy, '.mimosa'), { recursive: true });
+    writeFileSync(join(vendorCopy, '.mimosa', 'state.json'), '{}');
+    const bothDirty = verifyRuntimeIntegrity(vendorCopy, distCopy);
+    assert.equal(bothDirty.ok, false, 'identical .mimosa in both vendor and dist/runtime must still fail');
+    assert.match(bothDirty.reason, /\.mimosa|dot/i);
+
+    // .mimosa in vendor only -> fails.
+    rmSync(join(distCopy, '.mimosa'), { recursive: true, force: true });
+    const vendorDirty = verifyRuntimeIntegrity(vendorCopy, distCopy);
+    assert.equal(vendorDirty.ok, false, '.mimosa in vendor must fail');
+    assert.match(vendorDirty.reason, /\.mimosa|dot/i);
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
 test('findTokenLeaks flags only real leaks, per artifact extension', () => {
   // HTML tags inside a .js bundle are template literals, not unfilled placeholders.
   assert.deepEqual(findTokenLeaks('const el = "<div class=\\"card\\">ok</div>";', '.js'), []);

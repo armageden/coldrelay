@@ -143,10 +143,11 @@ export function buildHeadersFile(allowedPeers = [], protocolName = 'nsdeploy', n
   // Read-only bridges are framed cross-origin by external callers
   // (`callerOrigins: ["*"]`), so this block must stay framable. Cloudflare Pages
   // combines every matching `_headers` rule in file order, so the broad anti-framing
-  // headers above must be detached here rather than merely omitted.
+  // headers above must be detached here before re-emitting a non-framing CSP.
   lines.push('/bridge/*');
   lines.push('  ! X-Frame-Options');
   lines.push('  ! Content-Security-Policy');
+  lines.push("  Content-Security-Policy: default-src 'self'; object-src 'none'; base-uri 'none'");
   lines.push('  Access-Control-Allow-Origin: *');
   lines.push('');
 

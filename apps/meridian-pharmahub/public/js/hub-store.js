@@ -12,7 +12,7 @@ export const HUB_ID = 'meridian-pharmahub';
 export const PICKUP_HUB = 'meridian';
 export const HUB_NAME = 'Meridian PharmaHub';
 
-const STORAGE_KEY = 'coldrelay.meridian-pharmahub.v1';
+export const STORAGE_KEY = 'coldrelay.meridian-pharmahub.v1';
 
 // The tuned starting inventory. The split-lot Pareto proof in the arbiter fixtures
 // depends on these exact units, prices, reserves and shelf lives.
@@ -55,11 +55,25 @@ export class HubStore {
 
   /** Load the current state, seeding it from the tuned inventory on first use. */
   getState() {
-    const raw = this.storage ? this.storage.getItem(STORAGE_KEY) : this.memory;
+    let raw = this.memory;
+    if (this.storage) {
+      try {
+        raw = this.storage.getItem(STORAGE_KEY);
+      } catch {
+        this.storage = null;
+        raw = this.memory;
+      }
+    }
     if (raw) {
       try {
         const parsed = JSON.parse(raw);
-        if (parsed && Array.isArray(parsed.lots) && Array.isArray(parsed.holds)) {
+        if (
+          parsed
+          && Number.isInteger(parsed.version)
+          && parsed.version >= 0
+          && Array.isArray(parsed.lots)
+          && Array.isArray(parsed.holds)
+        ) {
           return parsed;
         }
       } catch {
@@ -83,10 +97,13 @@ export class HubStore {
   /** Persist a state object. */
   save(state) {
     const raw = JSON.stringify(state);
+    this.memory = raw;
     if (this.storage) {
-      this.storage.setItem(STORAGE_KEY, raw);
-    } else {
-      this.memory = raw;
+      try {
+        this.storage.setItem(STORAGE_KEY, raw);
+      } catch {
+        this.storage = null;
+      }
     }
   }
 
@@ -124,14 +141,21 @@ export class HubStore {
   }
 
   /** Read-only check of a hold request, with the same rules as placeLotHold. */
-  checkLotHold({ lotId, units, agreedUnitPrice, expectedVersion, expectedTotalUsd } = {}) {
+  checkLotHold({ lotId, units, agreedUnitPrice, mandateHash, expectedVersion, expectedTotalUsd, resolvedFloor } = {}) {
     const state = this.getState();
     if (expectedVersion !== state.version) {
-      return { ok: false, reason: `This hold used version ${expectedVersion}, but the hub is now at version ${state.version}. Ask for a fresh quote.` };
+      return {
+        ok: false,
+        currentVersion: state.version,
+        reason: `This hold used version ${expectedVersion}, but the hub is now at version ${state.version}. Ask for a fresh quote.`,
+      };
     }
     const lot = state.lots.find((candidate) => candidate.lotId === lotId);
     if (!lot) {
       return { ok: false, reason: `No lot ${lotId} on this hub.` };
+    }
+    if (typeof mandateHash !== 'string' || mandateHash.trim().length === 0 || mandateHash.length > 128) {
+      return { ok: false, reason: 'The mandateHash must be a non-empty string up to 128 characters.' };
     }
     if (!Number.isInteger(units) || units <= 0) {
       return { ok: false, reason: 'Units must be a positive whole number.' };
@@ -141,6 +165,13 @@ export class HubStore {
     }
     if (!Number.isFinite(agreedUnitPrice) || agreedUnitPrice < 0) {
       return { ok: false, reason: 'The agreed unit price must be a finite, non-negative USD amount. Ask for a fresh quote.' };
+    }
+    const floor = resolvedFloor !== undefined ? resolvedFloor : lot.floorUnitPrice;
+    if (!Number.isFinite(floor) || floor < 0) {
+      return { ok: false, reason: `Sealed reserve floor is unavailable for ${lotId}; refusing to hold without a verified floor.` };
+    }
+    if (agreedUnitPrice < floor) {
+      return { ok: false, reason: `Agreed unit price $${round2(agreedUnitPrice).toFixed(2)} is below the reserve floor for ${lotId}. Ask for a fresh quote.` };
     }
     const totalUsd = round2(units * agreedUnitPrice);
     if (!Number.isFinite(expectedTotalUsd) || expectedTotalUsd < 0 || Math.abs(totalUsd - round2(expectedTotalUsd)) > 0.01) {
@@ -153,10 +184,12 @@ export class HubStore {
    * Place a window-confirmed hold. Every check runs before any mutation, so a refusal
    * leaves the store exactly as it was.
    */
-  placeLotHold({ lotId, units, agreedUnitPrice, mandateHash, expectedVersion, expectedTotalUsd } = {}) {
-    const check = this.checkLotHold({ lotId, units, agreedUnitPrice, expectedVersion, expectedTotalUsd });
+  placeLotHold({ lotId, units, agreedUnitPrice, mandateHash, expectedVersion, expectedTotalUsd, resolvedFloor } = {}) {
+    const check = this.checkLotHold({ lotId, units, agreedUnitPrice, mandateHash, expectedVersion, expectedTotalUsd, resolvedFloor });
     if (!check.ok) {
-      return { ok: false, reason: check.reason };
+      return check.currentVersion !== undefined
+        ? { ok: false, currentVersion: check.currentVersion, reason: check.reason }
+        : { ok: false, reason: check.reason };
     }
     const state = this.getState();
     const lot = state.lots.find((candidate) => candidate.lotId === lotId);
@@ -179,9 +212,15 @@ export class HubStore {
 
 /** Build a store backed by localStorage when available, else memory. */
 export function createStore() {
-  const storage = typeof globalThis !== 'undefined' && globalThis.localStorage
-    && typeof globalThis.localStorage.getItem === 'function'
-    ? globalThis.localStorage
-    : null;
+  let storage = null;
+  try {
+    const candidate = typeof globalThis !== 'undefined' ? globalThis.localStorage : null;
+    if (candidate && typeof candidate.getItem === 'function' && typeof candidate.setItem === 'function') {
+      candidate.getItem(STORAGE_KEY);
+      storage = candidate;
+    }
+  } catch {
+    storage = null;
+  }
   return new HubStore(storage);
 }

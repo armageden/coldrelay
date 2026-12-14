@@ -2,7 +2,7 @@
 // the shared store to the assistant mount (site.js). The lot table is the same data the
 // assistant reads through website_get_hub_catalog.
 
-import { HUB_NAME, createStore } from './js/hub-store.js';
+import { HUB_NAME, STORAGE_KEY, createStore } from './js/hub-store.js';
 
 export class App {
   /** The page's store, shared with site-actions.js through one module URL. */
@@ -28,6 +28,9 @@ export class App {
     body.replaceChildren();
     for (const lot of state.lots) {
       const row = document.createElement('tr');
+      if (lot.unitsAvailable <= 0) {
+        row.className = 'row-depleted';
+      }
       const cells = [
         lot.lotId,
         lot.sku,
@@ -70,6 +73,12 @@ export class App {
   static reset() {
     App.store.resetDemoState();
     App.render();
+    if (typeof document !== 'undefined') {
+      const status = document.querySelector('#reset-status');
+      if (status) {
+        status.textContent = 'Demo state reset to initial inventory and version 1.';
+      }
+    }
   }
 }
 
@@ -78,6 +87,13 @@ if (typeof document !== 'undefined') {
   const resetButton = document.querySelector('#reset-demo');
   if (resetButton) {
     resetButton.addEventListener('click', () => App.reset());
+  }
+  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    window.addEventListener('storage', (event) => {
+      if (!event || event.key === null || event.key === STORAGE_KEY) {
+        App.render();
+      }
+    });
   }
   App.render();
 }

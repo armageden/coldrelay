@@ -28,7 +28,7 @@ export const PEERS: Peer[] = [
     label: 'Nordic BioVault',
     network: 'nordic_biovault',
     readAction: 'get_sealed_offers',
-    buildArgs: (mandate) => ({ sku: mandate.sku, requiredUnits: mandate.requiredUnits }),
+    buildArgs: (mandate) => ({ sku: mandate.sku }),
   },
   {
     role: 'meridian',
@@ -36,7 +36,7 @@ export const PEERS: Peer[] = [
     label: 'Meridian PharmaHub',
     network: 'meridian_pharmahub',
     readAction: 'get_sealed_offers',
-    buildArgs: (mandate) => ({ sku: mandate.sku, requiredUnits: mandate.requiredUnits }),
+    buildArgs: (mandate) => ({ sku: mandate.sku }),
   },
   {
     role: 'cryoroute',
@@ -147,6 +147,41 @@ export function scrollConsentCardIntoView(peer: Peer): () => void {
   return () => observer?.disconnect();
 }
 
+function validateSupplierBundle(result: unknown, peer: Peer): void {
+  if (!result || typeof result !== 'object' || Array.isArray(result)) {
+    throw new Error(`${peer.label} returned an invalid supplier bundle.`);
+  }
+  const bundle = result as Record<string, unknown>;
+  if (typeof bundle.hubId !== 'string' || bundle.hubId.length === 0) {
+    throw new Error(`${peer.label} returned a bundle without a valid hubId.`);
+  }
+  if (bundle.pickupHub !== peer.role) {
+    throw new Error(`${peer.label} pickupHub mismatch: expected "${peer.role}", got "${String(bundle.pickupHub)}".`);
+  }
+  if (!Array.isArray(bundle.offers)) {
+    throw new Error(`${peer.label} returned a bundle without an offers array.`);
+  }
+  for (const offer of bundle.offers) {
+    if (!offer || typeof offer !== 'object' || Array.isArray(offer)) {
+      throw new Error(`${peer.label} returned a malformed lot offer.`);
+    }
+    if ((offer as Record<string, unknown>).pickupHub !== peer.role) {
+      throw new Error(`${peer.label} offer pickupHub mismatch: expected "${peer.role}", got "${String((offer as Record<string, unknown>).pickupHub)}".`);
+    }
+  }
+}
+
+function validateCarrierQuotes(result: unknown, peer: Peer): void {
+  if (!Array.isArray(result)) {
+    throw new Error(`${peer.label} returned an invalid carrier quote list.`);
+  }
+  for (const quote of result) {
+    if (!quote || typeof quote !== 'object' || Array.isArray(quote) || typeof (quote as Record<string, unknown>).legId !== 'string' || (quote as Record<string, unknown>).legId === '') {
+      throw new Error(`${peer.label} returned a malformed carrier quote.`);
+    }
+  }
+}
+
 export interface RunnerHandlers {
   onPending?: (peer: Peer, requestText: string) => void;
   onDeclined?: (peer: Peer) => void;
@@ -193,31 +228,45 @@ export async function runZeroKeyFederation(
     }
     try {
       const { manifest, base } = await fetchManifest(peer.origin);
+      if (!manifest || typeof manifest !== 'object') {
+        throw new Error(`${peer.label} returned an invalid agent manifest.`);
+      }
       const bridgeUrl = `${base}/bridge/action-bridge.html`;
       bridgeUrls.set(peer.origin, bridgeUrl);
       const client = new ActionBridgeClient(bridgeUrl, manifest.brand);
-      await client.connect();
-      const result = await client.request('execute', {
-        name: peer.readAction,
-        args: peer.buildArgs(desk.mandate()),
-        requestId: crypto.randomUUID(),
-      });
-      if (peer.role === 'cryoroute') {
-        // The lanes read carries the carrier's own version so the desk's dispatch
-        // write can fail closed on a stale carrier. Same open connection.
-        const lanes = await client.request('execute', {
-          name: 'get_carrier_lanes',
-          args: { tempBand: mandate.requiredTempBand },
+      let result: unknown;
+      try {
+        await client.connect();
+        result = await client.request('execute', {
+          name: peer.readAction,
+          args: peer.buildArgs(desk.mandate()),
           requestId: crypto.randomUUID(),
         });
-        const version = lanes && Number.isInteger(lanes.version) ? lanes.version : undefined;
-        if (version !== undefined && typeof desk.ingestCarrierVersion === 'function') {
-          desk.ingestCarrierVersion(version);
+        if (peer.role === 'cryoroute') {
+          // The lanes read carries the carrier's own version so the desk's dispatch
+          // write can fail closed on a stale carrier. Same open connection.
+          const lanes = await client.request('execute', {
+            name: 'get_carrier_lanes',
+            args: { tempBand: mandate.requiredTempBand },
+            requestId: crypto.randomUUID(),
+          });
+          const version = lanes && typeof lanes === 'object' && !Array.isArray(lanes) && Number.isInteger((lanes as Record<string, unknown>).version)
+            ? (lanes as { version: number }).version
+            : undefined;
+          if (version !== undefined && version >= 0 && typeof desk.ingestCarrierVersion === 'function') {
+            desk.ingestCarrierVersion(version);
+          }
         }
+      } finally {
+        client.dispose();
       }
-      client.dispose();
-      if (peer.readAction === 'get_sealed_offers') desk.ingestSupplierBundle(result);
-      else desk.ingestCarrierQuotes(result);
+      if (peer.readAction === 'get_sealed_offers') {
+        validateSupplierBundle(result, peer);
+        desk.ingestSupplierBundle(result);
+      } else {
+        validateCarrierQuotes(result, peer);
+        desk.ingestCarrierQuotes(result);
+      }
       connected += 1;
       handlers.onConnected?.(peer, result);
     } catch (error) {

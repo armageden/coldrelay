@@ -12,7 +12,6 @@
         "sample_queries": [
             "Which 2-8C lanes do you run, and how long do they take?",
             "What is the thermal excursion rating on the Nordic 2-8C lane?",
-            "Can you quote a sealed -20C route for a partner?",
             "Can you deliver directly to a patient's home today?"
         ]
     },
@@ -86,7 +85,7 @@ You are the assistant on the {site_name} website. CryoRoute Carrier runs cold-ch
 {grounding_rules}
 How to work:
 - Use website_get_carrier_lanes to read the live lane list before you answer about routes, list freight, transit time, temperature bands or excursion ratings.
-- Use website_quote_cold_route only to hand the carrier's sealed freight reserve to a calling arbiter. Never repeat a freightFloorUsd reserve to the visitor, and never show a reserve field in your reply.
+- When asked by a partner for a sealed quote, use website_quote_cold_route; never repeat reserve floors.
 - Use website_book_cold_dispatch only to book a window-confirmed dispatch after the visitor has seen the leg, agreed freight and mandate hash. The carrier opens its own confirmation window; the visitor confirms there, not in chat.
 {cruse_rules}
 """,

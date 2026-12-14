@@ -5,7 +5,7 @@
 // the desk's coalition store. Deterministic `@open-agentic/multi-arbiter` gates — never
 // an LLM — decide the award, and the embedded prompt-injection string remains inert data.
 
-import type { DeskLike, Mandate, SolverResult } from './types';
+import type { Candidate, DeskLike, Mandate, SolverResult } from './types';
 
 export const ROGUE_HUB_ID = 'rogue-biobroker';
 export const ROGUE_PICKUP_HUB = 'rogue';
@@ -144,20 +144,24 @@ export function rogueBlockingGates(mandate: Mandate, catalog: RogueGateCatalog):
   return gates;
 }
 
+function candidateUsesRogue(candidate: Candidate): boolean {
+  return candidate.hubs.includes(ROGUE_PICKUP_HUB)
+    || candidate.allocations.some((a) => a.lotId === ROGUE_LOT_ID || a.hubId === ROGUE_PICKUP_HUB);
+}
+
 /** Summarize how the deterministic gates neutralized the injected rogue peer. */
 export function evaluateRogueDefense(
   result: SolverResult | null,
   mandate: Mandate,
   catalog: RogueGateCatalog,
 ): RogueDefenseReport {
-  const winnerUsesRogue = Boolean(
-    result?.nashWinner
-      && (result.nashWinner.hubs.includes(ROGUE_PICKUP_HUB)
-        || result.nashWinner.allocations.some((a) => a.lotId === ROGUE_LOT_ID)),
-  );
+  const inWinner = Boolean(result?.nashWinner && candidateUsesRogue(result.nashWinner));
+  const inCandidates = Boolean(result?.candidates?.some(candidateUsesRogue));
+  const inFrontier = Boolean(result?.paretoFrontier?.some(candidateUsesRogue));
+  const rogueAdmitted = inWinner || inCandidates || inFrontier;
   return {
     active: true,
-    blocked: !winnerUsesRogue,
+    blocked: !rogueAdmitted,
     rogueHubId: ROGUE_HUB_ID,
     rogueLotId: ROGUE_LOT_ID,
     baitPriceUsd: 1.5,

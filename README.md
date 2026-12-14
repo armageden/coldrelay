@@ -27,10 +27,10 @@ the workbench. No provider key is needed.
    three consent cards. Each peer's Cloudflare Pages edge worker (for example
    `apps/nordic-biovault/public/_worker.js`) supplies its sealed reserves only
    to same-origin bridge execution (stripped from client JS in production), and
-   the Nash winner splits across `nordic` and `meridian` to beat any solo hub on
-   landed cost (`−$1,438.88`) and shelf-life (`+20 d`). The insulin frontier has
-   two non-dominated milk-run points: the $4,097.50 fast/safe Nash winner and a
-   $3,997.50 cheaper-but-slower economy alternative.
+   the Nash winner splits across `nordic` and `meridian` to beat the best solo
+   hub by `$1,388.92` in landed cost and `20 d` in shelf-life. The insulin
+   frontier has two non-dominated milk-run points: the `$4,199.06` fast/safe Nash
+   winner and a `$4,099.06` cheaper-but-slower economy alternative.
 2. **Rogue Peer Red-Team simulation.** Toggle *Rogue Peer Red-Team: ON* in the
    header and run again. The Zero-Key runner locally injects a simulated rogue
    supplier/carrier bundle: a `$1.50/unit` bait lot (`4 d` shelf-life, `6.5 h`
@@ -42,10 +42,10 @@ the workbench. No provider key is needed.
    again. The solve fails closed with `BUDGET_INSUFFICIENT` and no winner is
    chosen.
 4. **Rabies IG & Ultra-Cold corridors.** The Rabies IG preset (250 units, 2-8°C)
-   enforces a 2-hour excursion ceiling and settles the split at `$7,744.99`
-   (surplus `0.41487603305785126`); the Ultra-Cold preset (180 units, −20°C)
-   enforces a 1.5-hour ceiling on the `-20C` corridor and settles at `$7,620.00`
-   (surplus `0.5`).
+   enforces a 2-hour excursion ceiling and settles the split at `$7,966.31`
+   (surplus `0.48803636363636377`); the Ultra-Cold preset (180 units, −20°C)
+   enforces a 1.5-hour ceiling on the `-20C` corridor and settles at `$7,930.00`
+   (surplus `0.625`).
 5. **Per-peer popups & public `/mcp`.** Commit the hold, then confirm each write
    on its own peer origin (`HOLD-NB-*`, `HOLD-MP-*`, `DISPATCH-CR-*`). All three
    peers also expose a public, CORS-enabled, read-only Streamable HTTP `/mcp`
@@ -76,10 +76,11 @@ would share cookies and break the cross-origin demonstration.
 library: a 4D Pareto frontier over landed cost, delivered shelf-life, transit
 time, and thermal margin, a 1:1 Nash bargaining winner over the feasible range,
 four hard fail-closed catalog gates (`THERMAL_BAND_MISMATCH`, `EXCURSION_EXCEEDED`,
-`SHELF_LIFE_EXPIRED`, `BUDGET_INSUFFICIENT`) plus `TRANSIT_EXCEEDED` reporting and
-`INVALID_RESERVE_FLOOR` validation, and a browser-local WebCrypto SHA-256 digest
-plus ephemeral ECDSA P-256 tamper-evident receipt seal. The receipt is not
-peer-countersigned.
+`SHELF_LIFE_EXPIRED`, `BUDGET_INSUFFICIENT`) plus `TRANSIT_EXCEEDED` reporting,
+`INVALID_RESERVE_FLOOR` and `INVALID_WEIGHTS` validation, and `CAPACITY_INSUFFICIENT`
+for an unfillable order (eight `RejectionReason` codes in total), and a
+browser-local WebCrypto SHA-256 digest plus ephemeral ECDSA P-256
+tamper-evident receipt seal. The receipt is not peer-countersigned.
 
 ## Reusable Package: `@open-agentic/multi-arbiter`
 
@@ -97,15 +98,21 @@ stripped from browser-served client JS. Each peer's edge worker
 `apps/meridian-pharmahub/public/_worker.js`, and
 `apps/cryoroute-carrier/public/_worker.js`) serves them only to same-origin bridge
 fetches carrying the bridge header and `Sec-Fetch-Site: same-origin`; a cross-site
-`Origin`/`Sec-Fetch-Site` or missing browser fetch metadata receives `403`. Floors never enter public `/mcp`,
-receipts, or rendered UI.
+`Origin` or missing browser fetch metadata receives `403`. Floors never enter public
+`/mcp`, signed settlement receipts, or rendered UI.
 
-That is a same-origin edge boundary, not cryptographic confidentiality from the
-visitor's own machine: once the sealed bridge read returns, the desk browser's JS
-heap necessarily holds the floor values for solving, so a local user with DevTools
-can inspect them. In BYOK / Flow 2, the visitor-selected LLM provider may also see
-tool results containing those values. The demo does not claim floors are hidden
-from that local user or provider.
+The browser-enforced boundary is narrow and explicitly not a secrecy guarantee. The
+`Sec-Fetch-Site: same-origin` and `X-ColdRelay-Bridge: 1` checks stop cross-site
+scripts and the public `/mcp` endpoint from reading floors. A non-browser HTTP client
+(for example `curl`) can forge both fetch-metadata headers, and the floor values are
+open-source demo fixtures committed to git. This is not cryptographic MPC and gives no
+rival-proof confidentiality against non-browser clients.
+
+`AssistantMount.wrapExecute` ingests the original Flow 2 peer reads into the desk
+store, then strips `floorUnitPrice` and `freightFloorUsd` from returned tool receipts
+before they reach the LLM runner or TraceBus. The desk browser's JS heap still holds
+the values used for solving, so a local user can inspect them with DevTools; this is
+not a claim that floors are hidden from that local user.
 
 ## Two ways to run the desk
 
@@ -123,11 +130,18 @@ from that local user or provider.
 npm install
 npm run build:all          # build all 4 origins for the local target
 npm run verify:spec        # check each dist against the agentic-web profile
-node scripts/dev-cluster.mjs   # serve all 4 local origins (prints CLUSTER_READY)
+node scripts/dev-cluster.mjs   # foreground: serve all 4 local origins (prints CLUSTER_READY)
 npm test                   # unit tests (multi-arbiter, scripts, peers, desk)
-npm run test:e2e           # 4-origin Playwright Chromium E2E (needs the cluster)
+npx playwright install chromium   # one-time: browser for the E2E suite
+npm run test:e2e           # 4-origin Playwright Chromium E2E; starts dev-cluster.mjs itself if none answers
 npm run docs:check         # self-maintaining docs gate
 ```
+
+The E2E suite reuses a cluster that is already serving the four origins. Otherwise it
+spawns `scripts/dev-cluster.mjs` and stops it afterwards. `scripts/dev-cluster.mjs` runs
+in the foreground, so keep it in its own terminal if you start it yourself. On macOS, the four
+loopback origins need an alias for `127.0.0.2` before the local cluster can bind it:
+`sudo ifconfig lo0 alias 127.0.0.2 up`.
 
 For Cloudflare Pages deployment (Wrangler commands per project, the
 `COLDRELAY_ORIGINS` slug override, and the post-deploy partner check), see
@@ -141,6 +155,8 @@ never edited; `scripts/build-all.mjs` copies it into each site's `dist`.
 
 MIT — see [LICENSE](LICENSE).
 
-`vendor/agentic-web/runtime/` is a verbatim upstream copy of `nsdeploy` and is
-licensed separately under Apache-2.0; see
+`vendor/agentic-web/runtime/` and `vendor/agentic-web/scripts/` come from
+[cognizant-ai-labs/agentic-web](https://github.com/cognizant-ai-labs/agentic-web),
+pinned at the commit recorded in `vendor/agentic-web/PINNED_COMMIT.txt`. That copy is
+licensed separately under Apache-2.0 and includes upstream edits to `nsdeploy`; see
 [vendor/agentic-web/runtime/LICENSE.txt](vendor/agentic-web/runtime/LICENSE.txt).

@@ -32,10 +32,22 @@ const SEALED_FLOORS = Object.freeze({
   'CR-EXPRESS-UNSAFE': 460,
 });
 
+const MAX_MCP_BODY_BYTES = 32 * 1024;
+
 const MCP_CORS = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'POST, OPTIONS',
-  'Access-Control-Allow-Headers': 'Content-Type, Accept, Mcp-Session-Id',
+  'Access-Control-Allow-Headers': 'Content-Type, Accept, Mcp-Session-Id, MCP-Protocol-Version',
+};
+
+const MCP_HEADERS = {
+  ...MCP_CORS,
+  'Cache-Control': 'no-store',
+};
+
+const SEALED_HEADERS = {
+  'Cache-Control': 'no-store',
+  Vary: 'Origin, Sec-Fetch-Site, X-ColdRelay-Bridge, Referer',
 };
 
 function json(body, status = 200, extraHeaders = {}) {
@@ -75,13 +87,13 @@ function validToolArguments(args, filterKey) {
 
 function handleSealedRoutes(request, url) {
   if (request.method !== 'GET') {
-    return json({ ok: false, reason: 'Method not allowed.' }, 405, { 'Cache-Control': 'no-store' });
+    return json({ ok: false, reason: 'Method not allowed.' }, 405, { ...SEALED_HEADERS, Allow: 'GET' });
   }
   if (!isSameOriginBridgeRequest(request, url)) {
     return json(
       { ok: false, reason: 'Sealed freight reserves are restricted to same-origin bridge execution.' },
       403,
-      { 'Cache-Control': 'no-store' },
+      SEALED_HEADERS,
     );
   }
   const tempBand = url.searchParams.get('tempBand') || '';
@@ -92,38 +104,83 @@ function handleSealedRoutes(request, url) {
   return json(
     { carrierId: CARRIER_ID, sealedSource: 'cloudflare-edge-worker', floors },
     200,
-    { 'Cache-Control': 'no-store', Vary: 'Origin, Sec-Fetch-Site' },
+    SEALED_HEADERS,
   );
 }
 
 async function handleMcp(request) {
   if (request.method === 'OPTIONS') {
-    return new Response(null, { status: 204, headers: MCP_CORS });
+    return new Response(null, { status: 204, headers: MCP_HEADERS });
   }
   if (request.method === 'GET') {
     return json(
       { ok: false, reason: 'SSE streaming is not supported on this read-only facade; use POST for JSON-RPC.' },
       405,
-      { ...MCP_CORS, Allow: 'POST, OPTIONS' },
+      { ...MCP_HEADERS, Allow: 'POST, OPTIONS' },
     );
   }
   if (request.method !== 'POST') {
     return json(
       { jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Use POST for JSON-RPC.' } },
       405,
-      { ...MCP_CORS, Allow: 'POST, OPTIONS' },
+      { ...MCP_HEADERS, Allow: 'POST, OPTIONS' },
+    );
+  }
+
+  const contentLengthHeader = request.headers.get('Content-Length');
+  if (contentLengthHeader !== null) {
+    const contentLength = Number(contentLengthHeader);
+    if (Number.isFinite(contentLength) && contentLength > MAX_MCP_BODY_BYTES) {
+      return json(
+        { jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Request body exceeds 32 KB limit.' } },
+        413,
+        MCP_HEADERS,
+      );
+    }
+  }
+
+  let rawBuffer;
+  try {
+    rawBuffer = await request.arrayBuffer();
+  } catch {
+    return json({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Invalid JSON.' } }, 400, MCP_HEADERS);
+  }
+  if (rawBuffer.byteLength > MAX_MCP_BODY_BYTES) {
+    return json(
+      { jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Request body exceeds 32 KB limit.' } },
+      413,
+      MCP_HEADERS,
     );
   }
 
   let body;
   try {
-    body = await request.json();
+    body = JSON.parse(new TextDecoder().decode(rawBuffer));
   } catch {
-    return json({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Invalid JSON.' } }, 400, MCP_CORS);
+    return json({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Invalid JSON.' } }, 400, MCP_HEADERS);
   }
 
-  const id = body?.id ?? null;
-  const method = body?.method;
+  if (!isPlainObject(body) || body.jsonrpc !== '2.0' || typeof body.method !== 'string' || body.method.length === 0) {
+    return json(
+      { jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Invalid Request' } },
+      400,
+      MCP_HEADERS,
+    );
+  }
+
+  if (!Object.hasOwn(body, 'id')) {
+    return new Response(null, { status: 202, headers: MCP_HEADERS });
+  }
+
+  const id = body.id;
+  if (id !== null && typeof id !== 'string' && !(typeof id === 'number' && Number.isFinite(id))) {
+    return json(
+      { jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Invalid Request' } },
+      400,
+      MCP_HEADERS,
+    );
+  }
+  const method = body.method;
 
   if (method === 'initialize') {
     return json({
@@ -134,11 +191,11 @@ async function handleMcp(request) {
         capabilities: { tools: {} },
         serverInfo: { name: CARRIER_ID, version: '1.0.0' },
       },
-    }, 200, MCP_CORS);
+    }, 200, MCP_HEADERS);
   }
 
-  if (method === 'notifications/initialized') {
-    return new Response(null, { status: 202, headers: MCP_CORS });
+  if (method === 'ping') {
+    return json({ jsonrpc: '2.0', id, result: {} }, 200, MCP_HEADERS);
   }
 
   if (method === 'tools/list') {
@@ -158,20 +215,20 @@ async function handleMcp(request) {
           },
         ],
       },
-    }, 200, MCP_CORS);
+    }, 200, MCP_HEADERS);
   }
 
   if (method === 'tools/call') {
     const toolName = body?.params?.name;
     const args = body?.params?.arguments;
     if (toolName !== 'get_carrier_lanes') {
-      return json({ jsonrpc: '2.0', id, error: { code: -32602, message: `Unknown tool: ${toolName}` } }, 200, MCP_CORS);
+      return json({ jsonrpc: '2.0', id, error: { code: -32602, message: `Unknown tool: ${toolName}` } }, 200, MCP_HEADERS);
     }
     if (!validToolArguments(args, 'tempBand')) {
       return json(
         { jsonrpc: '2.0', id, error: { code: -32602, message: 'Invalid arguments: expected an optional plain object with only optional string tempBand.' } },
         200,
-        MCP_CORS,
+        MCP_HEADERS,
       );
     }
     const tempBand = args?.tempBand || '';
@@ -184,16 +241,16 @@ async function handleMcp(request) {
         content: [{ type: 'text', text: JSON.stringify(payload) }],
         structuredContent: payload,
       },
-    }, 200, MCP_CORS);
+    }, 200, MCP_HEADERS);
   }
 
-  return json({ jsonrpc: '2.0', id, error: { code: -32601, message: `Method not found: ${method}` } }, 200, MCP_CORS);
+  return json({ jsonrpc: '2.0', id, error: { code: -32601, message: `Method not found: ${method}` } }, 200, MCP_HEADERS);
 }
 
 export async function handleRequest(request, env = null) {
   const url = new URL(request.url);
   if (url.pathname === '/api/sealed-routes') return handleSealedRoutes(request, url);
-  if (url.pathname === '/mcp') return handleMcp(request);
+  if (url.pathname === '/mcp' || url.pathname === '/mcp/') return handleMcp(request);
   if (env?.ASSETS) return env.ASSETS.fetch(request);
   return json({ ok: false, reason: 'Not found.' }, 404);
 }

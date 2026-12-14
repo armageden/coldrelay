@@ -27,7 +27,7 @@ export class WriteWindow {
   static definition(store = createStore()) {
     return {
       name: 'book_cold_dispatch',
-      description: 'Book one cold-chain dispatch in one call. Call quote_cold_route first and use its legId and current version. A window opens on this carrier, where the visitor checks the leg, agreed freight and mandate hash before confirming; it returns only once they confirm or cancel. Returns the dispatchCode and newVersion, or ok false with the carrier reason (for example a stale expectedVersion or a full leg).',
+      description: 'Book one cold-chain dispatch in one call. Call quote_cold_route for the legId and get_carrier_lanes for the current version. A window opens on this carrier, where the visitor checks the leg, agreed freight, expected total, transit time, temperature band, predicted excursion and mandate hash before confirming; it returns only once they confirm or cancel. Returns reference and newVersion, or ok false with the carrier reason (for example a stale expectedVersion and currentVersion, or a full leg).',
       effect: 'irreversible',
       availability: 'bridge',
       callerOrigins: WriteWindow.CALLERS,
@@ -39,13 +39,41 @@ export class WriteWindow {
         properties: {
           legId: { type: 'string', description: 'Route leg id from quote_cold_route.' },
           agreedFreightUsd: { type: 'number', minimum: 0, description: 'Agreed freight in USD.' },
-          mandateHash: { type: 'string', description: 'Deterministic mandate hash of the buyer mandate this dispatch settles.' },
-          expectedVersion: { type: 'integer', minimum: 0, description: 'Carrier version from the read that produced this quote.' },
+          mandateHash: { type: 'string', minLength: 1, maxLength: 128, description: 'Deterministic mandate hash of the buyer mandate this dispatch settles.' },
+          expectedVersion: { type: 'integer', minimum: 0, description: 'Carrier version from get_carrier_lanes.' },
           expectedTotalUsd: { type: 'number', minimum: 0, description: 'Total USD the desk quoted for this leg.' },
         },
       },
       execute: (args, context) => WriteWindow.start(args, context, store),
     };
+  }
+
+  /**
+   * Resolve the authoritative reserve floor for `leg`: use the finite local store floor
+   * in local dev, or hydrate it from same-origin `/api/sealed-routes` in production.
+   */
+  static async resolveFloor(leg) {
+    if (Number.isFinite(leg.freightFloorUsd)) {
+      return leg.freightFloorUsd;
+    }
+    if (typeof fetch === 'function' && typeof location !== 'undefined' && /^https?:/.test(location.origin)) {
+      try {
+        const endpoint = new URL('/api/sealed-routes', location.origin);
+        const band = Array.isArray(leg.tempBandSupported) ? leg.tempBandSupported[0] : '';
+        if (band) endpoint.searchParams.set('tempBand', band);
+        const response = await fetch(endpoint, {
+          headers: { 'X-ColdRelay-Bridge': '1' },
+        });
+        if (response.ok) {
+          const edge = await response.json();
+          const floor = edge?.floors?.[leg.legId];
+          if (Number.isFinite(floor)) return floor;
+        }
+      } catch {
+        return null;
+      }
+    }
+    return null;
   }
 
   /**
@@ -56,12 +84,38 @@ export class WriteWindow {
    * :param store: The carrier store.
    * :return: A refusal now, or a promise of the result or the visitor's cancel.
    */
-  static start(args, context, store) {
-    const check = store.checkDispatch(args);
-    if (!check.ok) {
-      return { ok: false, reason: check.reason };
+  static async start(args, context, store) {
+    const snapshot = store.getState();
+    if (args?.expectedVersion !== snapshot.version) {
+      const versionCheck = store.checkDispatch(args);
+      return {
+        ok: false,
+        ...(versionCheck.currentVersion !== undefined ? { currentVersion: versionCheck.currentVersion } : {}),
+        reason: versionCheck.reason,
+      };
     }
-    const state = { store, request: args, caller: WriteWindow.hostOf(context && context.callerOrigin), done: false };
+    const leg = snapshot.legs.find((candidate) => candidate.legId === args?.legId);
+    if (!leg) {
+      const legCheck = store.checkDispatch(args);
+      return { ok: false, reason: legCheck.reason };
+    }
+    const resolvedFloor = await WriteWindow.resolveFloor(leg);
+    const check = store.checkDispatch({ ...args, resolvedFloor });
+    if (!check.ok) {
+      return {
+        ok: false,
+        ...(check.currentVersion !== undefined ? { currentVersion: check.currentVersion } : {}),
+        reason: check.reason,
+      };
+    }
+    const state = {
+      store,
+      leg,
+      resolvedFloor,
+      request: args,
+      caller: WriteWindow.hostOf(context && context.callerOrigin),
+      done: false,
+    };
     return new Promise(WriteWindow.showForm.bind(null, state));
   }
 
@@ -78,6 +132,7 @@ export class WriteWindow {
     const box = WriteWindow.element('main', '');
     box.append(WriteWindow.intro(state), WriteWindow.summaryCard(state), WriteWindow.actions(state, box));
     document.body.append(WriteWindow.header(), box);
+    box.querySelector('h1')?.focus?.();
   }
 
   /** Add the carrier stylesheet to the window. */
@@ -91,6 +146,7 @@ export class WriteWindow {
   /** The carrier's header, so the visitor sees whose window this is. */
   static header() {
     const header = document.createElement('header');
+    header.className = 'topbar';
     header.append(WriteWindow.element('span', WriteWindow.SITE_NAME, 'brand'));
     return header;
   }
@@ -98,21 +154,31 @@ export class WriteWindow {
   /** Say which site asked for this and what will happen. */
   static intro(state) {
     const intro = WriteWindow.element('section', '', 'intro');
+    const heading = WriteWindow.element('h1', 'Confirm this cold dispatch');
+    heading.tabIndex = -1;
     intro.append(
-      WriteWindow.element('h1', 'Confirm this cold dispatch'),
+      heading,
       WriteWindow.element('p', `The ColdRelay assistant on ${state.caller} asked us to book a cold-chain route for you. Check the details below, then confirm here — not in the chat.`),
     );
     return intro;
   }
 
-  /** Show the leg, agreed freight and mandate hash the visitor is confirming. */
+  /** Show the leg, thermal/transit details, agreed freight, total, version and mandate hash the visitor is confirming. */
   static summaryCard(state) {
     const card = WriteWindow.element('section', '', 'panel');
     card.setAttribute('aria-label', 'What you are confirming');
     const request = state.request;
+    const leg = state.leg || state.store?.getState?.().legs?.find((candidate) => candidate.legId === request.legId);
     const lines = [
       `Route leg: ${request.legId}`,
+      ...(leg ? [
+        `Temperature band: ${leg.tempBandSupported.join(', ')}`,
+        `Transit hours: ${leg.transitHours} h`,
+        `Predicted excursion hours: ${leg.predictedExcursionHours.toFixed(1)} h`,
+      ] : []),
       `Agreed freight: $${Number(request.agreedFreightUsd).toFixed(2)}`,
+      `Expected total: $${Number(request.expectedTotalUsd).toFixed(2)}`,
+      `Expected version: ${request.expectedVersion}`,
       `Mandate hash: ${request.mandateHash}`,
     ];
     for (const line of lines) {
@@ -139,11 +205,15 @@ export class WriteWindow {
     if (state.done) {
       return;
     }
-    const result = state.store.bookColdDispatch(state.request);
+    const result = state.store.bookColdDispatch({ ...state.request, resolvedFloor: state.resolvedFloor });
     state.done = true;
     if (!result.ok) {
       box.replaceChildren(WriteWindow.notice('Not booked', result.reason));
-      state.resolve({ ok: false, reason: result.reason });
+      state.resolve({
+        ok: false,
+        ...(result.currentVersion !== undefined ? { currentVersion: result.currentVersion } : {}),
+        reason: result.reason,
+      });
       return;
     }
     box.replaceChildren(
@@ -189,6 +259,8 @@ export class WriteWindow {
   /** Make a result section with a heading and a sentence. */
   static notice(heading, sentence) {
     const box = WriteWindow.element('section', '', 'confirmation');
+    box.setAttribute('role', 'status');
+    box.setAttribute('aria-live', 'polite');
     box.append(WriteWindow.element('h2', heading), WriteWindow.element('p', sentence));
     return box;
   }

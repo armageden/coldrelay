@@ -9,7 +9,7 @@ symbols:
   - verifyCoalitionReceipt
   - COLDCHAIN_CATALOG
   - NASH_ALPHA
-last_verified: 2026-12-14
+last_verified: 2026-12-15
 ---
 
 **Back:** [00-overview](./00-overview.md)
@@ -46,16 +46,17 @@ Nash-optimal winner.
   infeasible result surfaces.
 - **SKU + shelf-aware lot selection.** Candidate lots must match both `lot.sku`
   and `lot.tempBand`; lots are drawn only from those that already clear the
-  shelf-life gate for the leg's transit time, so a stale cheap lot never blocks a
-  feasible fresh lot (`SHELF_LIFE_EXPIRED` is reported only when no eligible lot exists).
-- **Interior price settlement.** For positive spread (`listTotal > floorTotal`)
-  and non-zero `wCost`, the price bargain uses the buyer's reservation total
-  `min(maxBudgetUsd, listTotal)` rather than raw budget headroom:
-  `surplus = (reservationTotal - floorTotal) / (2 * (listTotal - floorTotal))`,
-  clamped to the feasible budget interval. Freshness, speed, and thermal utility
-  do **not** push this price fraction to full list; they remain in the final
-  `buyerUtility`/`nashProduct` used to rank settled candidates. When `wCost = 0`
-  the active coalition still captures the maximum budget-limited surplus.
+  shelf-life gate for the leg's transit time. The fourth lot-order comparator
+  prefers fresher eligible lots, keeping a fresh alternative on the Pareto
+  frontier instead of allowing a cheaper stale lot to shadow it.
+- **Interior price settlement.** For positive spread (`listTotal > floorTotal`),
+  let `maxSurplus` be the already-computed feasible settlement range. The
+  bilateral weighted Nash product
+  `(1 - t / maxSurplus)^(2 * wCost) * (t / maxSurplus)` has the exact optimum
+  `targetSurplus = maxSurplus / (1 + 2 * wCost)`. It is continuous at `wCost = 0`
+  (`targetSurplus = maxSurplus`) and decreases as cost preference rises; other
+  buyer utilities still rank the settled Pareto candidates. With zero spread,
+  settlement keeps `surplus = uCost` rather than assigning a full surplus.
 - **Cent-consistent settlement.** Unit and freight prices round independently to
   cents, and `totalCostUsd` is their exact integer-cent line sum. If that rounding
   would cross budget, the solver lowers the common surplus fraction to the prior
@@ -68,10 +69,14 @@ Nash-optimal winner.
 - **Equal bargaining power.** `alpha = 1` and each party's `betaK = 1 / activeCoalitionParties`
   (suppliers + carrier), so a 2-supplier split is not diluted against a 1-supplier deal.
 - **Sealed floors.** `floorUnitPrice` / `freightFloorUsd` are consumed by the solver
-  only; `publicSummary` and signed receipts are floor-free. This is an output
-  boundary, not a claim that the host browser or a visitor-selected LLM provider
-  cannot see the input values.
-- **Receipt verification.** `verifyCoalitionReceipt(receipt, options?)` accepts only
+  only; `publicSummary` and signed receipts are floor-free. The desk browser's JS
+  heap still holds values needed for solving and can be inspected with DevTools;
+  `AssistantMount.wrapExecute` strips these fields from Flow 2 receipts before
+  returning them to the LLM runner or TraceBus.
+- **Receipt arithmetic and verification.** Before signing, `sealCoalitionReceipt`
+  rejects an invalid payload, an invalid `expiresAt`, or a `totalCostUsd` that
+  differs by more than `$0.01` from rounded allocation line items plus freight.
+  `verifyCoalitionReceipt(receipt, options?)` accepts only
   `algorithm: 'ECDSA-P256-SHA256'`, requires a valid ISO `expiresAt`, and treats an
   expired receipt as invalid by default because expiry is part of the signed payload.
   `options.now` overrides the verification clock for deterministic tests, and
@@ -94,18 +99,18 @@ fixtures. They are integration regressions for the solver, not solver constants:
 
 | preset | Nash winner | winner cost | surplus | Pareto points | comparison |
 |---|---|---:|---:|---:|---|
-| `insulin400` | `CR-MILKRUN-28` split | $4,097.50 | 0.5 | 2 | best solo $5,536.38, so −$1,438.88 landed cost and +20 d shelf-life |
-| `rabiesIg250` | `CR-MILKRUN-28` split | $7,744.99 | 0.41487603305785126 | 1 | no solo candidate survives the 2 h excursion ceiling |
-| `ultraCold180` | `CR-MILKRUN-M20` split | $7,620.00 | 0.5 | 1 | no solo candidate survives the -20C gates |
+| `insulin400` | `CR-MILKRUN-28` split | $4,199.06 | 0.5553460490463218 | 2 | best solo $5,587.98, so −$1,388.92 landed cost and +20 d shelf-life |
+| `rabiesIg250` | `CR-MILKRUN-28` split | $7,966.31 | 0.48803636363636377 | 1 | no solo candidate survives the 2 h excursion ceiling |
+| `ultraCold180` | `CR-MILKRUN-M20` split | $7,930.00 | 0.625 | 1 | no solo candidate survives the -20C gates |
 
-The second `insulin400` frontier point is `CR-MILKRUN-ECON28`: $3,997.50,
+The second `insulin400` frontier point is `CR-MILKRUN-ECON28`: $4,099.06,
 66 d shelf-life, 30 h transit, and 1.2 h thermal margin. It is cheaper than the
-$4,097.50 winner but slower, one day less fresh, and less thermally safe, so
+$4,199.06 winner but slower, one day less fresh, and less thermally safe, so
 both points are non-dominated.
 
 ## Change Impact
 
-- **Hits:** the ColdRelay buyer workbench (Task 6) consumes `SolverResult` and
+- **Hits:** the ColdRelay buyer workbench (`apps/coldrelay-desk`) consumes `SolverResult` and
   `SignedReceipt`; `packages/multi-arbiter/tests/solver.test.ts` asserts the fixture
   outcomes plus receipt tamper, algorithm, expiry, malformed-base64, and malformed-JWK
   verification failures.

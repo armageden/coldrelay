@@ -51,14 +51,22 @@ export class BridgeActions {
   }
 
   /** Overlay edge-sealed reserve floors when running behind Cloudflare Pages `_worker.js`. */
-  static async attachEdgeFloors(bundle) {
+  static async attachEdgeFloors(bundle, sku = '') {
     if (typeof fetch !== 'function' || typeof location === 'undefined' || !/^https?:/.test(location.origin)) {
       return bundle;
     }
 
+    const effectiveSku = typeof sku === 'string' && sku
+      ? sku
+      : (bundle.offers.length > 0 && bundle.offers.every((offer) => typeof offer.sku === 'string' && offer.sku && offer.sku === bundle.offers[0].sku)
+        ? bundle.offers[0].sku
+        : '');
+    const endpoint = new URL('/api/sealed-offers', location.origin);
+    if (effectiveSku) endpoint.searchParams.set('sku', effectiveSku);
+
     let edge = null;
     try {
-      const response = await fetch(new URL('/api/sealed-offers', location.origin), {
+      const response = await fetch(endpoint, {
         headers: { 'X-ColdRelay-Bridge': '1' },
       });
       if (response.ok) edge = await response.json();
@@ -69,17 +77,26 @@ export class BridgeActions {
     const edgeFloors = edge && typeof edge.floors === 'object' && edge.floors !== null && !Array.isArray(edge.floors)
       ? edge.floors
       : null;
+    let edgeFloorCount = 0;
     const offers = bundle.offers.map((offer) => {
       const edgeFloor = edgeFloors?.[offer.lotId];
-      return Number.isFinite(edgeFloor) ? { ...offer, floorUnitPrice: edgeFloor } : offer;
+      if (Number.isFinite(edgeFloor)) {
+        edgeFloorCount += 1;
+        return { ...offer, floorUnitPrice: edgeFloor };
+      }
+      return offer;
     });
     if (offers.some((offer) => !Number.isFinite(offer.floorUnitPrice))) {
       throw new Error('Sealed offer reserves are unavailable from the edge worker; refusing to quote without finite floors.');
     }
-    if (!edgeFloors) return bundle;
+    if (edgeFloorCount === 0) return bundle;
+    const allFromEdge = edgeFloorCount === offers.length;
+    const sealedSource = allFromEdge
+      ? (typeof edge?.sealedSource === 'string' && edge.sealedSource ? edge.sealedSource : 'cloudflare-edge-worker')
+      : 'client-fallback';
     return {
       ...bundle,
-      sealedSource: edge.sealedSource || 'cloudflare-edge-worker',
+      sealedSource,
       offers: offers.sort((left, right) => left.floorUnitPrice - right.floorUnitPrice || left.lotId.localeCompare(right.lotId)),
     };
   }
@@ -101,7 +118,7 @@ export class BridgeActions {
         required: ['sku'],
         additionalProperties: false,
       },
-      execute: (args) => BridgeActions.attachEdgeFloors(store.getSealedOffers(args)),
+      execute: (args) => BridgeActions.attachEdgeFloors(store.getSealedOffers(args), args?.sku),
     };
   }
 }

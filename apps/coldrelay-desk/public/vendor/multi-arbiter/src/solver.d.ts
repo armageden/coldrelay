@@ -1,8 +1,14 @@
 import type { BuyerMandate, CarrierQuote, SolverResult, SupplierOfferBundle } from './types.js';
 /** Buyer bargaining weight. Kept at 1 so buyer vs. active coalition is 1:1. */
 export declare const NASH_ALPHA = 1;
-/** Deterministic djb2 hash of the (private) mandate, used as a stable id. */
-export declare function hashMandate(mandate: BuyerMandate): string;
+/**
+ * Deterministic djb2 correlation id for public, non-secret mandate fields.
+ *
+ * Private `sly_data` (`maxBudgetUsd`, `minRemainingShelfLifeDays`, and preference
+ * weights) are intentionally excluded so peers cannot brute-force private limits
+ * from the 32-bit hash. Pass an optional per-session `salt` for unlinkability.
+ */
+export declare function hashMandate(mandate: BuyerMandate, salt?: string): string;
 /** Weights must be finite, non-negative, and sum to 1 within tolerance. */
 export declare function weightsValid(mandate: BuyerMandate): boolean;
 /**

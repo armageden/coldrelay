@@ -27,8 +27,9 @@ function field(label: string, control: HTMLElement, className = ''): HTMLElement
   return wrap;
 }
 
-function select(options: string[], value: string, onChange: (value: string) => void): HTMLSelectElement {
+function select(id: string, options: string[], value: string, onChange: (value: string) => void): HTMLSelectElement {
   const node = document.createElement('select');
+  node.id = id;
   for (const option of options) {
     const el = document.createElement('option');
     el.value = option;
@@ -40,18 +41,31 @@ function select(options: string[], value: string, onChange: (value: string) => v
   return node;
 }
 
-function number(value: number, min: number, step: number, onChange: (value: number) => void): HTMLInputElement {
+function number(id: string, value: number, min: number, step: number, onChange: (value: number) => void): HTMLInputElement {
   const node = document.createElement('input');
+  node.id = id;
   node.type = 'number';
   node.value = String(value);
   node.min = String(min);
   node.step = String(step);
-  node.addEventListener('change', () => onChange(Number(node.value)));
+  node.addEventListener('change', () => {
+    if (node.value.trim() === '') {
+      node.value = String(value);
+      return;
+    }
+    const parsed = Number(node.value);
+    if (!Number.isFinite(parsed) || parsed < min) {
+      node.value = String(value);
+      return;
+    }
+    onChange(parsed);
+  });
   return node;
 }
 
-function text(value: string, placeholder: string, onChange: (value: string) => void): HTMLInputElement {
+function text(id: string, value: string, placeholder: string, onChange: (value: string) => void): HTMLInputElement {
   const node = document.createElement('input');
+  node.id = id;
   node.type = 'text';
   node.value = value;
   node.placeholder = placeholder;
@@ -98,15 +112,15 @@ export function renderMandateVault(
   const grid = document.createElement('div');
   grid.className = 'vault-grid';
   grid.append(
-    field('SKU', select(SKUS, mandate.sku, (v) => commit({ sku: v }))),
-    field('Units', number(mandate.requiredUnits, 1, 10, (v) => commit({ requiredUnits: v }))),
-    field('Temp band', select(BANDS, mandate.requiredTempBand, (v) => commit({ requiredTempBand: v }))),
-    field('Budget USD', number(mandate.maxBudgetUsd, 1, 100, (v) => commit({ maxBudgetUsd: v }))),
-    field('Min shelf-life (d)', number(mandate.minRemainingShelfLifeDays, 0, 1, (v) => commit({ minRemainingShelfLifeDays: v }))),
-    field('Max transit (h)', number(mandate.maxTransitHours, 1, 1, (v) => commit({ maxTransitHours: v }))),
+    field('SKU', select('vault-sku', SKUS, mandate.sku, (v) => commit({ sku: v }))),
+    field('Units', number('vault-requiredUnits', mandate.requiredUnits, 1, 10, (v) => commit({ requiredUnits: v }))),
+    field('Temp band', select('vault-requiredTempBand', BANDS, mandate.requiredTempBand, (v) => commit({ requiredTempBand: v }))),
+    field('Budget USD', number('vault-maxBudgetUsd', mandate.maxBudgetUsd, 1, 100, (v) => commit({ maxBudgetUsd: v }))),
+    field('Min shelf-life (d)', number('vault-minRemainingShelfLifeDays', mandate.minRemainingShelfLifeDays, 0, 1, (v) => commit({ minRemainingShelfLifeDays: v }))),
+    field('Max transit (h)', number('vault-maxTransitHours', mandate.maxTransitHours, 1, 1, (v) => commit({ maxTransitHours: v }))),
     field(
       'Patient cohort note (sly_data only)',
-      text(cohortNote, 'Free-text clinic context — never sent to a peer', (v) => desk.setMandate({ patientCohortNote: v })),
+      text('vault-patientCohortNote', cohortNote, 'Optional clinic note (stays local)', (v) => desk.setMandate({ patientCohortNote: v })),
       'vault-field-wide',
     ),
   );
@@ -130,11 +144,11 @@ export function renderMandateVault(
 
     const prod = document.createElement('p');
     prod.className = 'fda-signal-product';
-    prod.textContent = fdaSignal.productName;
+    prod.textContent = fdaSignal.genericName ?? fdaSignal.productName;
 
     const meta = document.createElement('p');
     meta.className = 'fda-signal-meta';
-    meta.textContent = `${fdaSignal.detail} · ${fdaSignal.company} (${fdaSignal.updated})`;
+    meta.textContent = `${fdaSignal.detail} · ${fdaSignal.updated}`;
 
     fda.append(head, prod, meta);
     root.append(fda);
@@ -142,23 +156,39 @@ export function renderMandateVault(
 
   const weights = document.createElement('div');
   weights.className = 'vault-weights';
+  const weightOutputs = new Map<keyof ReturnType<DeskLike['mandate']>, HTMLOutputElement>();
+  const syncWeightOutputs = () => {
+    const latest = desk.mandate();
+    for (const [weightKey, out] of weightOutputs) {
+      out.textContent = Number(latest[weightKey]).toFixed(2);
+    }
+  };
   for (const [key, label] of WEIGHTS) {
     const row = document.createElement('div');
     row.className = 'vault-weight-row';
-    const span = document.createElement('span');
-    span.textContent = label;
+    const inputId = `vault-weight-${String(key)}`;
+    const labelEl = document.createElement('label');
+    labelEl.htmlFor = inputId;
+    labelEl.textContent = label;
     const input = document.createElement('input');
+    input.id = inputId;
     input.type = 'range';
     input.min = '0';
     input.max = '1';
     input.step = '0.05';
     input.value = String(mandate[key]);
+    const output = document.createElement('output');
+    output.className = 'vault-weight-value';
+    output.htmlFor = inputId;
+    output.textContent = Number(mandate[key]).toFixed(2);
+    weightOutputs.set(key, output);
     input.addEventListener('input', () => {
       desk.setMandate({ [key]: Number(input.value) } as Record<string, unknown>);
+      syncWeightOutputs();
       onEdit?.();
     });
     input.addEventListener('change', () => onChange?.());
-    row.append(span, input);
+    row.append(labelEl, input, output);
     weights.append(row);
   }
   root.append(weights);

@@ -7,26 +7,142 @@ import type {
 
 const encoder = new TextEncoder();
 const RECEIPT_ALGORITHM: SignedReceipt['algorithm'] = 'ECDSA-P256-SHA256';
-const ISO_TIMESTAMP_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/;
+const ISO_TIMESTAMP_PATTERN =
+  /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d+)?(?:Z|([+-])(\d{2}):(\d{2}))$/;
+const BASE64_PATTERN = /^[A-Za-z0-9+/]+={0,2}$/;
+const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
 /** Deterministic JSON: object keys sorted recursively so hashing is stable. */
 export function canonicalJson(value: unknown): string {
-  return JSON.stringify(sortValue(value));
+  return JSON.stringify(sortValue(value, new WeakSet<object>()));
 }
 
-function sortValue(value: unknown): unknown {
-  if (Array.isArray(value)) {
-    return value.map(sortValue);
+function sortValue(value: unknown, seen: WeakSet<object>): unknown {
+  if (value === undefined) {
+    throw new Error('undefined is not allowed in canonical JSON');
   }
-  if (value && typeof value === 'object') {
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value)) {
+      throw new Error('non-finite number is not allowed in canonical JSON');
+    }
+    return value;
+  }
+  if (typeof value === 'bigint' || typeof value === 'function' || typeof value === 'symbol') {
+    throw new Error(`unsupported type ${typeof value} in canonical JSON`);
+  }
+  if (value === null || typeof value !== 'object') {
+    return value;
+  }
+  if (seen.has(value)) {
+    throw new Error('circular reference in canonical JSON');
+  }
+  seen.add(value);
+  try {
+    if (Array.isArray(value)) {
+      if (Object.getPrototypeOf(value) !== Array.prototype) {
+        throw new Error('non-plain array in canonical JSON');
+      }
+      return value.map((item) => sortValue(item, seen));
+    }
+    const proto = Object.getPrototypeOf(value);
+    if (proto !== Object.prototype && proto !== null) {
+      throw new Error('non-plain object in canonical JSON');
+    }
     const source = value as Record<string, unknown>;
-    const sorted: Record<string, unknown> = {};
+    const sorted = Object.create(null) as Record<string, unknown>;
     for (const key of Object.keys(source).sort()) {
-      sorted[key] = sortValue(source[key]);
+      if (FORBIDDEN_KEYS.has(key)) {
+        throw new Error(`forbidden key ${key} in canonical JSON`);
+      }
+      Object.defineProperty(sorted, key, {
+        value: sortValue(source[key], seen),
+        enumerable: true,
+        configurable: true,
+        writable: true,
+      });
     }
     return sorted;
+  } finally {
+    seen.delete(value);
   }
-  return value;
+}
+
+function isValidIsoCalendarTimestamp(timestamp: string): boolean {
+  const match = ISO_TIMESTAMP_PATTERN.exec(timestamp);
+  if (!match) return false;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const hour = Number(match[4]);
+  const minute = Number(match[5]);
+  const second = Number(match[6]);
+  if (month < 1 || month > 12 || hour > 23 || minute > 59 || second > 59) {
+    return false;
+  }
+  if (match[7]) {
+    const offsetHours = Number(match[8]);
+    const offsetMinutes = Number(match[9]);
+    if (offsetHours > 23 || offsetMinutes > 59) return false;
+  }
+  const check = new Date(Date.UTC(year, month - 1, day));
+  return (
+    check.getUTCFullYear() === year &&
+    check.getUTCMonth() === month - 1 &&
+    check.getUTCDate() === day
+  );
+}
+
+function hasValidPayloadShape(payload: ReceiptPayload): boolean {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return false;
+  if (typeof payload.mandateHash !== 'string' || payload.mandateHash.length === 0) return false;
+  if (!Number.isInteger(payload.expectedVersion) || payload.expectedVersion < 0) return false;
+  if (typeof payload.totalCostUsd !== 'number' || !Number.isFinite(payload.totalCostUsd) || payload.totalCostUsd < 0) {
+    return false;
+  }
+  const exactPrices = payload.exactPrices;
+  if (!exactPrices || typeof exactPrices !== 'object' || Array.isArray(exactPrices)) return false;
+  if (
+    typeof exactPrices.totalCostUsd !== 'number' ||
+    !Number.isFinite(exactPrices.totalCostUsd) ||
+    exactPrices.totalCostUsd < 0
+  ) {
+    return false;
+  }
+  if (
+    typeof exactPrices.agreedFreightUsd !== 'number' ||
+    !Number.isFinite(exactPrices.agreedFreightUsd) ||
+    exactPrices.agreedFreightUsd < 0
+  ) {
+    return false;
+  }
+  if (payload.totalCostUsd !== exactPrices.totalCostUsd) return false;
+
+  const plan = payload.coalitionPlan;
+  if (!plan || typeof plan !== 'object' || Array.isArray(plan)) return false;
+  if (typeof plan.coalitionId !== 'string' || plan.coalitionId.length === 0) return false;
+  if (typeof plan.legId !== 'string' || plan.legId.length === 0) return false;
+  if (!Array.isArray(plan.hubs) || plan.hubs.length === 0) return false;
+  if (plan.hubs.some((hub) => typeof hub !== 'string' || hub.length === 0)) return false;
+  if (!Array.isArray(plan.allocations) || plan.allocations.length === 0) return false;
+  for (const allocation of plan.allocations) {
+    if (!allocation || typeof allocation !== 'object' || Array.isArray(allocation)) return false;
+    if (typeof allocation.lotId !== 'string' || allocation.lotId.length === 0) return false;
+    if (typeof allocation.hubId !== 'string' || allocation.hubId.length === 0) return false;
+    if (!Number.isInteger(allocation.units) || allocation.units <= 0) return false;
+    if (
+      typeof allocation.agreedUnitPrice !== 'number' ||
+      !Number.isFinite(allocation.agreedUnitPrice) ||
+      allocation.agreedUnitPrice < 0
+    ) {
+      return false;
+    }
+  }
+  const computedTotal = Math.round((
+    plan.allocations.reduce((sum, allocation) => sum + allocation.units * allocation.agreedUnitPrice, 0)
+    + exactPrices.agreedFreightUsd
+  ) * 100) / 100;
+  if (Math.abs(payload.totalCostUsd - computedTotal) > 0.01) return false;
+  return true;
 }
 
 function bytesToBase64(bytes: Uint8Array): string {
@@ -38,6 +154,9 @@ function bytesToBase64(bytes: Uint8Array): string {
 }
 
 function base64ToBytes(b64: string): Uint8Array<ArrayBuffer> {
+  if (b64.length % 4 !== 0 || !BASE64_PATTERN.test(b64)) {
+    throw new Error('invalid base64 encoding');
+  }
   const binary = atob(b64);
   const bytes = new Uint8Array(binary.length);
   for (let i = 0; i < binary.length; i += 1) {
@@ -62,15 +181,21 @@ export async function sha256Hex(text: string): Promise<string> {
 
 /**
  * Seal a receipt: canonicalize the payload, hash it with SHA-256, and sign the
- * canonical bytes with a fresh session-scoped ephemeral ECDSA P-256 key. The
+ * canonical bytes with a fresh per-receipt ephemeral ECDSA P-256 key. The
  * exported public JWK travels with the receipt so verification is self-contained.
  */
 export async function sealCoalitionReceipt(payload: ReceiptPayload): Promise<SignedReceipt> {
+  if (!hasValidPayloadShape(payload)) {
+    throw new Error('receipt payload failed consistency validation');
+  }
+  if (typeof payload.expiresAt !== 'string' || !isValidIsoCalendarTimestamp(payload.expiresAt)) {
+    throw new Error('expiresAt is not a valid ISO timestamp');
+  }
   const canonical = canonicalJson(payload);
   const digestHex = await sha256Hex(canonical);
   const keyPair = await globalThis.crypto.subtle.generateKey(
     { name: 'ECDSA', namedCurve: 'P-256' },
-    true,
+    false,
     ['sign', 'verify'],
   );
   const signature = await globalThis.crypto.subtle.sign(
@@ -120,7 +245,7 @@ export async function verifyCoalitionReceipt(
   if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
     return invalid('missing receipt payload');
   }
-  if (typeof payload.expiresAt !== 'string' || !ISO_TIMESTAMP_PATTERN.test(payload.expiresAt)) {
+  if (typeof payload.expiresAt !== 'string' || !isValidIsoCalendarTimestamp(payload.expiresAt)) {
     return invalid('expiresAt is not a valid ISO timestamp');
   }
   const expiresAtMs = Date.parse(payload.expiresAt);
@@ -181,5 +306,11 @@ export async function verifyCoalitionReceipt(
   } catch {
     return invalid('receipt signature verification failed');
   }
-  return ok ? { valid: true } : invalid('signature mismatch');
+  if (!ok) {
+    return invalid('signature mismatch');
+  }
+  if (!hasValidPayloadShape(payload)) {
+    return invalid('receipt payload failed consistency validation');
+  }
+  return { valid: true };
 }

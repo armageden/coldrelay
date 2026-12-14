@@ -1,8 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 
-import { CARRIER_ID, INITIAL_LEGS, CarrierStore } from '../public/js/carrier-store.js';
+import { CARRIER_ID, INITIAL_LEGS, STORAGE_KEY, CarrierStore, createStore } from '../public/js/carrier-store.js';
 import { BridgeActions } from '../public/bridge/bridge-actions.js';
+import { WriteWindow } from '../public/bridge/write-window.js';
 import { handleRequest } from '../public/_worker.js';
 
 // The exact tuned route legs. Change a number here only with the arbiter fixtures: the
@@ -362,4 +364,247 @@ test('edge _worker gates /api/sealed-routes to same-origin bridge and serves flo
   assert.ok(mcpText.includes('CR-MILKRUN-28'));
   assert.ok(mcpText.includes('CR-MILKRUN-ECON28'), 'the public MCP lane list includes the economy trade-off leg');
   assert.ok(!mcpText.includes('freightFloorUsd'), 'public /mcp must never leak freight reserve floors');
+});
+
+test('book_cold_dispatch enforces reserve floors, mandateHash bounds, and currentVersion on stale writes', async () => {
+  const store = new CarrierStore();
+  const before = store.getState();
+  const leg = before.legs.find((candidate) => candidate.legId === 'CR-MILKRUN-28');
+  const baseArgs = {
+    legId: 'CR-MILKRUN-28',
+    agreedFreightUsd: 700,
+    mandateHash: 'sha256:feedface',
+    expectedVersion: before.version,
+    expectedTotalUsd: 700,
+  };
+
+  for (const [label, freight] of [['zero-dollar', 0], ['below floor', 639.99]]) {
+    const res = store.bookColdDispatch({ ...baseArgs, agreedFreightUsd: freight, expectedTotalUsd: freight });
+    assert.equal(res.ok, false, `${label} dispatch must fail closed`);
+    assert.match(res.reason, /below the reserve floor/i);
+  }
+
+  for (const badHash of ['', '   ', 'x'.repeat(129), null, 42]) {
+    const res = store.bookColdDispatch({ ...baseArgs, mandateHash: badHash });
+    assert.equal(res.ok, false, `mandateHash ${JSON.stringify(badHash)} must fail closed`);
+    assert.match(res.reason, /mandateHash/i);
+  }
+
+  const stale = store.bookColdDispatch({ ...baseArgs, expectedVersion: before.version + 3 });
+  assert.equal(stale.ok, false);
+  assert.equal(stale.currentVersion, before.version);
+
+  const prodStore = new CarrierStore();
+  const prodState = prodStore.getState();
+  prodState.legs.find((candidate) => candidate.legId === 'CR-MILKRUN-28').freightFloorUsd = null;
+  prodStore.save(prodState);
+
+  const missingFloor = prodStore.bookColdDispatch(baseArgs);
+  assert.equal(missingFloor.ok, false);
+  assert.match(missingFloor.reason, /unavailable/i);
+
+  const belowHydrated = prodStore.bookColdDispatch({ ...baseArgs, agreedFreightUsd: 0, expectedTotalUsd: 0, resolvedFloor: 640 });
+  assert.equal(belowHydrated.ok, false);
+  assert.match(belowHydrated.reason, /below the reserve floor/i);
+
+  let requestedUrl = null;
+  let requestedBridgeHeader = null;
+  await withBrowserEnvironment(
+    'https://cryoroute-carrier.pages.dev',
+    async (url, init) => {
+      requestedUrl = String(url);
+      requestedBridgeHeader = init?.headers?.['X-ColdRelay-Bridge'] ?? null;
+      return new Response(JSON.stringify({ sealedSource: 'cloudflare-edge-worker', floors: { 'CR-MILKRUN-28': 640 } }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    },
+    async () => {
+      const zeroPopup = await WriteWindow.start(
+        { ...baseArgs, agreedFreightUsd: 0, expectedTotalUsd: 0 },
+        { callerOrigin: 'https://coldrelay-desk.pages.dev' },
+        prodStore,
+      );
+      assert.equal(zeroPopup.ok, false);
+      assert.match(zeroPopup.reason, /below the reserve floor/i);
+      assert.ok(requestedUrl.includes('/api/sealed-routes?tempBand=2-8C'));
+      assert.equal(requestedBridgeHeader, '1');
+    },
+  );
+
+  await withBrowserEnvironment(
+    'https://cryoroute-carrier.pages.dev',
+    async () => new Response('down', { status: 503 }),
+    async () => {
+      const outage = await WriteWindow.start(
+        baseArgs,
+        { callerOrigin: 'https://coldrelay-desk.pages.dev' },
+        prodStore,
+      );
+      assert.equal(outage.ok, false);
+      assert.match(outage.reason, /unavailable/i);
+    },
+  );
+
+  const after = store.getState();
+  assert.equal(after.version, before.version);
+  assert.equal(after.legs.find((candidate) => candidate.legId === 'CR-MILKRUN-28').slotsAvailable, leg.slotsAvailable);
+});
+
+test('MCP 2025-06-18 hardening, /mcp/ routing, 413 limit, and /api/sealed-routes headers', async () => {
+  const routes = JSON.parse(readFileSync(new URL('../public/_routes.json', import.meta.url), 'utf8'));
+  assert.ok(routes.include.includes('/mcp*'), '_routes.json must include /mcp*');
+
+  const options = await handleRequest(new Request('https://cryoroute-carrier.pages.dev/mcp', { method: 'OPTIONS' }));
+  assert.equal(options.status, 204);
+  assert.match(options.headers.get('Access-Control-Allow-Headers') ?? '', /\bMCP-Protocol-Version\b/);
+  assert.equal(options.headers.get('Cache-Control'), 'no-store');
+
+  for (const rawBody of ['[]', '[{"jsonrpc":"2.0","id":1,"method":"ping"}]', '"hello"', '42', '{"id":1,"method":"ping"}']) {
+    const res = await handleRequest(new Request('https://cryoroute-carrier.pages.dev/mcp', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: rawBody,
+    }));
+    assert.equal(res.status, 400, `invalid request ${rawBody} must return 400`);
+    assert.equal(res.headers.get('Cache-Control'), 'no-store');
+    const json = await res.json();
+    assert.equal(json.error?.code, -32600);
+  }
+
+  const ping = await handleRequest(new Request('https://cryoroute-carrier.pages.dev/mcp/', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 7, method: 'ping' }),
+  }));
+  assert.equal(ping.status, 200);
+  assert.equal(ping.headers.get('Cache-Control'), 'no-store');
+  assert.deepEqual(await ping.json(), { jsonrpc: '2.0', id: 7, result: {} });
+
+  const notification = await handleRequest(new Request('https://cryoroute-carrier.pages.dev/mcp', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: 1 } }),
+  }));
+  assert.equal(notification.status, 202);
+  assert.equal(notification.headers.get('Cache-Control'), 'no-store');
+  assert.equal(await notification.text(), '');
+
+  const oversized = await handleRequest(new Request('https://cryoroute-carrier.pages.dev/mcp', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 9, method: 'ping', params: { pad: 'a'.repeat(33 * 1024) } }),
+  }));
+  assert.equal(oversized.status, 413);
+  assert.equal(oversized.headers.get('Cache-Control'), 'no-store');
+
+  const sealedPost = await handleRequest(new Request('https://cryoroute-carrier.pages.dev/api/sealed-routes', { method: 'POST' }));
+  assert.equal(sealedPost.status, 405);
+  assert.equal(sealedPost.headers.get('Allow'), 'GET');
+  assert.equal(sealedPost.headers.get('Vary'), 'Origin, Sec-Fetch-Site, X-ColdRelay-Bridge, Referer');
+
+  const sealedOk = await handleRequest(new Request('https://cryoroute-carrier.pages.dev/api/sealed-routes', {
+    headers: { 'Sec-Fetch-Site': 'same-origin', 'X-ColdRelay-Bridge': '1' },
+  }));
+  assert.equal(sealedOk.status, 200);
+  assert.equal(sealedOk.headers.get('Vary'), 'Origin, Sec-Fetch-Site, X-ColdRelay-Bridge, Referer');
+});
+
+test('bridge edge floor overlay filters by tempBand, preserves sealedSource, and never mislabels fallbacks', async () => {
+  const store = new CarrierStore();
+  const defs = registeredDefinitions(store);
+  const quoteAction = defs.get('quote_cold_route');
+  let fetchedUrl = null;
+  await withBrowserEnvironment(
+    'https://cryoroute-carrier.pages.dev',
+    async (url) => {
+      fetchedUrl = String(url);
+      return new Response(JSON.stringify({
+        sealedSource: 'cloudflare-edge-worker',
+        floors: {
+          'CR-NORDIC-28': 600,
+          'CR-MERIDIAN-28': 650,
+          'CR-MILKRUN-28': 640,
+          'CR-MILKRUN-ECON28': 540,
+          'CR-EXPRESS-UNSAFE': 460,
+        },
+      }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    },
+    async () => {
+      const res = await quoteAction.execute({ tempBand: '2-8C', maxTransitHours: 30 });
+      assert.ok(fetchedUrl.endsWith('/api/sealed-routes?tempBand=2-8C'));
+      assert.ok(res.every((q) => q.sealedSource === 'cloudflare-edge-worker'));
+    },
+  );
+
+  const localQuotes = [{ legId: 'CR-MILKRUN-28', tempBandSupported: ['2-8C'], freightFloorUsd: 640 }];
+  const fallbackResult = await withBrowserEnvironment(
+    'http://127.0.0.1:8083',
+    async () => new Response(JSON.stringify({ sealedSource: 'cloudflare-edge-worker', floors: {} }), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    }),
+    () => BridgeActions.attachEdgeFloors(localQuotes, '2-8C'),
+  );
+  assert.equal(fallbackResult[0].sealedSource, undefined);
+});
+
+test('localStorage SecurityError falls back cleanly to memory and version validation rejects non-integers', () => {
+  const lsDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  Object.defineProperty(globalThis, 'localStorage', {
+    configurable: true,
+    get() {
+      throw new DOMException('Blocked by third-party storage policy', 'SecurityError');
+    },
+  });
+  try {
+    const store = createStore();
+    const before = store.getState();
+    assert.equal(before.version, 1);
+    const dispatch = store.bookColdDispatch({
+      legId: 'CR-NORDIC-28',
+      agreedFreightUsd: 675,
+      mandateHash: 'sha256:fallback',
+      expectedVersion: 1,
+      expectedTotalUsd: 675,
+    });
+    assert.equal(dispatch.ok, true);
+    assert.equal(store.getState().version, 2);
+  } finally {
+    if (lsDescriptor) Object.defineProperty(globalThis, 'localStorage', lsDescriptor);
+    else delete globalThis.localStorage;
+  }
+
+  const throwingStorage = {
+    getItem() { throw new DOMException('denied', 'SecurityError'); },
+    setItem() { throw new DOMException('denied', 'SecurityError'); },
+  };
+  const storeWithThrow = new CarrierStore(throwingStorage);
+  assert.equal(storeWithThrow.getCarrierLanes({}).version, 1);
+
+  const backing = new Map([[STORAGE_KEY, JSON.stringify({ version: '1', legs: [], dispatches: [] })]]);
+  const badVersionStore = new CarrierStore({
+    getItem: (k) => backing.get(k) ?? null,
+    setItem: (k, v) => backing.set(k, v),
+  });
+  assert.equal(badVersionStore.getState().version, 1);
+  assert.equal(badVersionStore.getState().legs.length, INITIAL_LEGS.length);
+});
+
+test('sealed route quotes stay off the homepage but remain available to partner bridges', () => {
+  const siteActions = readFileSync(new URL('../public/site-actions.js', import.meta.url), 'utf8');
+  assert.ok(!siteActions.includes('quote_cold_route'));
+  assert.ok(siteActions.includes('App.render()'));
+
+  const manifest = JSON.parse(readFileSync(new URL('../public/agent-manifest.json', import.meta.url), 'utf8'));
+  assert.ok(manifest.actions.agentTools.includes('quote_cold_route'));
+  assert.ok(manifest.networks[0].sample_queries.every((q) => !/sealed|quote_cold_route/i.test(q)));
+
+  const hocon = readFileSync(new URL('../public/cryoroute_carrier.hocon', import.meta.url), 'utf8');
+  assert.ok(hocon.includes('website_quote_cold_route'));
+  assert.match(hocon, /when asked by a partner for a sealed quote/i);
+  assert.match(hocon, /never repeat reserve floors/i);
 });

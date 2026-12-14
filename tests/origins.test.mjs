@@ -187,6 +187,10 @@ test('buildHeadersFile sets CORS on public JSON artifacts and sandbox CSP', () =
     !bridgeBlock.some((line) => /frame-ancestors/i.test(line)),
     '/bridge/* must not set a frame-ancestors directive so external callers can frame it',
   );
+  assert.ok(
+    bridgeBlock.includes("Content-Security-Policy: default-src 'self'; object-src 'none'; base-uri 'none'"),
+    '/bridge/* must re-emit a non-framing CSP after detaching the global frame-ancestors rule',
+  );
 });
 
 test('buildHeadersFile anti-frames pages while preserving bridge framing and worker CSP', () => {
@@ -205,8 +209,8 @@ test('buildHeadersFile anti-frames pages while preserving bridge framing and wor
     assert.deepEqual(headerValues(output, path, 'X-Frame-Options'), [], `${path} must not carry X-Frame-Options`);
     assert.deepEqual(
       headerValues(output, path, 'Content-Security-Policy'),
-      [],
-      `${path} must not carry any CSP after the broad frame-ancestors rule is detached`,
+      ["default-src 'self'; object-src 'none'; base-uri 'none'"],
+      `${path} must carry a non-framing CSP after detaching the broad frame-ancestors rule`,
     );
     assert.deepEqual(
       headerValues(output, path, 'Access-Control-Allow-Origin'),

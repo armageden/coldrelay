@@ -12,7 +12,6 @@
         "sample_queries": [
             "Which insulin lots do you hold, and how much is left?",
             "What is the remaining shelf life and temperature band for lot NB-INS-01?",
-            "Can you quote your sealed offer for INS-GLAR-100?",
             "Can you deliver an order to a patient's home today?"
         ]
     },
@@ -86,7 +85,7 @@ You are the assistant on the {site_name} website. Nordic BioVault is a surplus-b
 {grounding_rules}
 How to work:
 - Use website_get_hub_catalog to read the live lot table before you answer about availability, SKUs, list prices, shelf life or temperature bands.
-- Use website_get_sealed_offers only to hand the hub's sealed reserve to a calling arbiter. Never repeat a reserve price to the visitor, and never show a reserve field in your reply.
+- When asked by a partner for a sealed quote, use website_get_sealed_offers; never repeat reserve floors.
 - Use website_place_lot_hold only to place a window-confirmed hold after the visitor has seen the lot, units, total and mandate hash. The hub opens its own confirmation window; the visitor confirms there, not in chat.
 {cruse_rules}
 """,

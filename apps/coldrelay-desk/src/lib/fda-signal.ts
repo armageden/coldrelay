@@ -11,6 +11,7 @@ export interface FdaSignal {
   endpointLabel: string;
   sourceUrl: string;
   productName: string;
+  genericName?: string;
   detail: string;
   company: string;
   updated: string;
@@ -28,6 +29,7 @@ const SKU_QUERIES: Record<string, SkuQuery> = {
     url: 'https://api.fda.gov/drug/shortages.json?search=generic_name:%22insulin+glargine%22&limit=1',
     fallback: {
       productName: 'Insulin Glargine-aglr Injection',
+      genericName: 'Insulin Glargine-aglr Injection',
       detail: 'Status: To Be Discontinued',
       company: 'Eli Lilly and Co.',
       updated: '09/01/2026',
@@ -38,6 +40,7 @@ const SKU_QUERIES: Record<string, SkuQuery> = {
     url: 'https://api.fda.gov/drug/ndc.json?search=generic_name:meningococcal&limit=1',
     fallback: {
       productName: 'PENBRAYA (meningococcal groups A, B, C, W, Y)',
+      genericName: 'Meningococcal (Groups A, B, C, W, Y)',
       detail: 'NDC 0069-0600 · 2-8°C',
       company: 'Pfizer Laboratories Div Pfizer Inc',
       updated: '2023-11-27',
@@ -48,6 +51,7 @@ const SKU_QUERIES: Record<string, SkuQuery> = {
     url: 'https://api.fda.gov/drug/ndc.json?search=generic_name:%22rabies+immune+globulin%22&limit=1',
     fallback: {
       productName: 'HyperRAB (Rabies Immune Globulin Human)',
+      genericName: 'Rabies Immune Globulin (Human)',
       detail: 'NDC 13533-318 · 2h max excursion',
       company: 'GRIFOLS USA, LLC',
       updated: 'Verified NDC',
@@ -58,6 +62,7 @@ const SKU_QUERIES: Record<string, SkuQuery> = {
     url: 'https://api.fda.gov/drug/ndc.json?search=pharm_class:vaccine+AND+dosage_form:INJECTION&limit=1',
     fallback: {
       productName: 'VARIVAX (Live Frozen Vaccine)',
+      genericName: 'Varicella Virus Vaccine Live',
       detail: 'NDC 0006-4827 · -20°C corridor',
       company: 'Merck Sharp & Dohme LLC',
       updated: 'Verified NDC',
@@ -102,6 +107,7 @@ export function parseFdaResponse(sku: string, payload: unknown): FdaSignal | nul
     endpointLabel: cfg.endpointLabel,
     sourceUrl: cfg.url,
     productName,
+    genericName: generic || cfg.fallback.genericName || productName,
     detail,
     company,
     updated,

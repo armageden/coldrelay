@@ -1,8 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 
-import { HUB_ID, PICKUP_HUB, INITIAL_LOTS, HubStore } from '../public/js/hub-store.js';
+import { HUB_ID, PICKUP_HUB, INITIAL_LOTS, STORAGE_KEY, HubStore, createStore } from '../public/js/hub-store.js';
 import { BridgeActions } from '../public/bridge/bridge-actions.js';
+import { WriteWindow } from '../public/bridge/write-window.js';
 import { handleRequest } from '../public/_worker.js';
 
 // The exact tuned inventory. Change a number here only with the arbiter fixtures: the
@@ -357,4 +359,244 @@ test('edge _worker gates /api/sealed-offers to same-origin bridge and serves flo
   const mcpText = await mcpCall.text();
   assert.ok(mcpText.includes('MP-INS-01'));
   assert.ok(!mcpText.includes('floorUnitPrice'));
+});
+
+test('place_lot_hold enforces reserve floors, mandateHash bounds, and currentVersion on stale writes', async () => {
+  const store = new HubStore();
+  const before = store.getState();
+  const lot = before.lots.find((candidate) => candidate.lotId === 'MP-INS-01');
+  const baseArgs = {
+    lotId: 'MP-INS-01',
+    units: 10,
+    agreedUnitPrice: 8.0,
+    mandateHash: 'sha256:cafefeed',
+    expectedVersion: before.version,
+    expectedTotalUsd: 80.0,
+  };
+
+  for (const [label, price] of [['zero-dollar', 0], ['below floor', 6.59]]) {
+    const res = store.placeLotHold({ ...baseArgs, agreedUnitPrice: price, expectedTotalUsd: price * 10 });
+    assert.equal(res.ok, false, `${label} hold must fail closed`);
+    assert.match(res.reason, /below the reserve floor/i);
+  }
+
+  for (const badHash of ['', '   ', 'x'.repeat(129), null, 42]) {
+    const res = store.placeLotHold({ ...baseArgs, mandateHash: badHash });
+    assert.equal(res.ok, false, `mandateHash ${JSON.stringify(badHash)} must fail closed`);
+    assert.match(res.reason, /mandateHash/i);
+  }
+
+  const stale = store.placeLotHold({ ...baseArgs, expectedVersion: before.version + 4 });
+  assert.equal(stale.ok, false);
+  assert.equal(stale.currentVersion, before.version);
+
+  const prodStore = new HubStore();
+  const prodState = prodStore.getState();
+  prodState.lots.find((candidate) => candidate.lotId === 'MP-INS-01').floorUnitPrice = null;
+  prodStore.save(prodState);
+
+  const missingFloor = prodStore.placeLotHold(baseArgs);
+  assert.equal(missingFloor.ok, false);
+  assert.match(missingFloor.reason, /unavailable/i);
+
+  const belowHydrated = prodStore.placeLotHold({ ...baseArgs, agreedUnitPrice: 0, expectedTotalUsd: 0, resolvedFloor: 6.6 });
+  assert.equal(belowHydrated.ok, false);
+  assert.match(belowHydrated.reason, /below the reserve floor/i);
+
+  let requestedUrl = null;
+  let requestedBridgeHeader = null;
+  await withBrowserEnvironment(
+    'https://meridian-pharmahub.pages.dev',
+    async (url, init) => {
+      requestedUrl = String(url);
+      requestedBridgeHeader = init?.headers?.['X-ColdRelay-Bridge'] ?? null;
+      return new Response(JSON.stringify({ sealedSource: 'cloudflare-edge-worker', floors: { 'MP-INS-01': 6.6 } }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    },
+    async () => {
+      const zeroPopup = await WriteWindow.start(
+        { ...baseArgs, agreedUnitPrice: 0, expectedTotalUsd: 0 },
+        { callerOrigin: 'https://coldrelay-desk.pages.dev' },
+        prodStore,
+      );
+      assert.equal(zeroPopup.ok, false);
+      assert.match(zeroPopup.reason, /below the reserve floor/i);
+      assert.ok(requestedUrl.includes('/api/sealed-offers?sku=INS-GLAR-100'));
+      assert.equal(requestedBridgeHeader, '1');
+    },
+  );
+
+  await withBrowserEnvironment(
+    'https://meridian-pharmahub.pages.dev',
+    async () => new Response('down', { status: 503 }),
+    async () => {
+      const outage = await WriteWindow.start(
+        baseArgs,
+        { callerOrigin: 'https://coldrelay-desk.pages.dev' },
+        prodStore,
+      );
+      assert.equal(outage.ok, false);
+      assert.match(outage.reason, /unavailable/i);
+    },
+  );
+
+  const after = store.getState();
+  assert.equal(after.version, before.version);
+  assert.equal(after.lots.find((candidate) => candidate.lotId === 'MP-INS-01').unitsAvailable, lot.unitsAvailable);
+});
+
+test('MCP 2025-06-18 hardening, /mcp/ routing, 413 limit, and /api/sealed-offers headers', async () => {
+  const routes = JSON.parse(readFileSync(new URL('../public/_routes.json', import.meta.url), 'utf8'));
+  assert.ok(routes.include.includes('/mcp*'), '_routes.json must include /mcp*');
+
+  const options = await handleRequest(new Request('https://meridian-pharmahub.pages.dev/mcp', { method: 'OPTIONS' }));
+  assert.equal(options.status, 204);
+  assert.match(options.headers.get('Access-Control-Allow-Headers') ?? '', /\bMCP-Protocol-Version\b/);
+  assert.equal(options.headers.get('Cache-Control'), 'no-store');
+
+  for (const rawBody of ['[]', '[{"jsonrpc":"2.0","id":1,"method":"ping"}]', '"hello"', '42', '{"id":1,"method":"ping"}']) {
+    const res = await handleRequest(new Request('https://meridian-pharmahub.pages.dev/mcp', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: rawBody,
+    }));
+    assert.equal(res.status, 400, `invalid request ${rawBody} must return 400`);
+    assert.equal(res.headers.get('Cache-Control'), 'no-store');
+    const json = await res.json();
+    assert.equal(json.error?.code, -32600);
+  }
+
+  const ping = await handleRequest(new Request('https://meridian-pharmahub.pages.dev/mcp/', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 7, method: 'ping' }),
+  }));
+  assert.equal(ping.status, 200);
+  assert.equal(ping.headers.get('Cache-Control'), 'no-store');
+  assert.deepEqual(await ping.json(), { jsonrpc: '2.0', id: 7, result: {} });
+
+  const notification = await handleRequest(new Request('https://meridian-pharmahub.pages.dev/mcp', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: 1 } }),
+  }));
+  assert.equal(notification.status, 202);
+  assert.equal(notification.headers.get('Cache-Control'), 'no-store');
+  assert.equal(await notification.text(), '');
+
+  const oversized = await handleRequest(new Request('https://meridian-pharmahub.pages.dev/mcp', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 9, method: 'ping', params: { pad: 'a'.repeat(33 * 1024) } }),
+  }));
+  assert.equal(oversized.status, 413);
+  assert.equal(oversized.headers.get('Cache-Control'), 'no-store');
+
+  const sealedPost = await handleRequest(new Request('https://meridian-pharmahub.pages.dev/api/sealed-offers', { method: 'POST' }));
+  assert.equal(sealedPost.status, 405);
+  assert.equal(sealedPost.headers.get('Allow'), 'GET');
+  assert.equal(sealedPost.headers.get('Vary'), 'Origin, Sec-Fetch-Site, X-ColdRelay-Bridge, Referer');
+
+  const sealedOk = await handleRequest(new Request('https://meridian-pharmahub.pages.dev/api/sealed-offers', {
+    headers: { 'Sec-Fetch-Site': 'same-origin', 'X-ColdRelay-Bridge': '1' },
+  }));
+  assert.equal(sealedOk.status, 200);
+  assert.equal(sealedOk.headers.get('Vary'), 'Origin, Sec-Fetch-Site, X-ColdRelay-Bridge, Referer');
+});
+
+test('bridge edge floor overlay filters by sku and never mislabels client fallbacks', async () => {
+  const store = new HubStore();
+  const defs = registeredDefinitions(store);
+  const sealedAction = defs.get('get_sealed_offers');
+  let fetchedUrl = null;
+  await withBrowserEnvironment(
+    'https://meridian-pharmahub.pages.dev',
+    async (url) => {
+      fetchedUrl = String(url);
+      return new Response(JSON.stringify({ sealedSource: 'cloudflare-edge-worker', floors: { 'MP-INS-01': 6.6, 'MP-INS-02': 19.0 } }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    },
+    async () => {
+      const res = await sealedAction.execute({ sku: 'INS-GLAR-100' });
+      assert.ok(fetchedUrl.endsWith('/api/sealed-offers?sku=INS-GLAR-100'));
+      assert.equal(res.sealedSource, 'cloudflare-edge-worker');
+    },
+  );
+
+  const localBundle = {
+    hubId: HUB_ID,
+    pickupHub: PICKUP_HUB,
+    offers: [{ lotId: 'MP-INS-01', sku: 'INS-GLAR-100', floorUnitPrice: 6.6 }],
+  };
+  const fallbackResult = await withBrowserEnvironment(
+    'http://[::1]:8082',
+    async () => new Response(JSON.stringify({ sealedSource: 'cloudflare-edge-worker', floors: {} }), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    }),
+    () => BridgeActions.attachEdgeFloors(localBundle, 'INS-GLAR-100'),
+  );
+  assert.notEqual(fallbackResult.sealedSource, 'cloudflare-edge-worker');
+});
+
+test('localStorage SecurityError falls back cleanly to memory and version validation rejects non-integers', () => {
+  const lsDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  Object.defineProperty(globalThis, 'localStorage', {
+    configurable: true,
+    get() {
+      throw new DOMException('Blocked by third-party storage policy', 'SecurityError');
+    },
+  });
+  try {
+    const store = createStore();
+    const before = store.getState();
+    assert.equal(before.version, 1);
+    const hold = store.placeLotHold({
+      lotId: 'MP-INS-01',
+      units: 5,
+      agreedUnitPrice: 8.0,
+      mandateHash: 'sha256:fallback',
+      expectedVersion: 1,
+      expectedTotalUsd: 40.0,
+    });
+    assert.equal(hold.ok, true);
+    assert.equal(store.getState().version, 2);
+  } finally {
+    if (lsDescriptor) Object.defineProperty(globalThis, 'localStorage', lsDescriptor);
+    else delete globalThis.localStorage;
+  }
+
+  const throwingStorage = {
+    getItem() { throw new DOMException('denied', 'SecurityError'); },
+    setItem() { throw new DOMException('denied', 'SecurityError'); },
+  };
+  const storeWithThrow = new HubStore(throwingStorage);
+  assert.equal(storeWithThrow.getCatalog({}).version, 1);
+
+  const backing = new Map([[STORAGE_KEY, JSON.stringify({ version: '1', lots: [], holds: [] })]]);
+  const badVersionStore = new HubStore({
+    getItem: (k) => backing.get(k) ?? null,
+    setItem: (k, v) => backing.set(k, v),
+  });
+  assert.equal(badVersionStore.getState().version, 1);
+  assert.equal(badVersionStore.getState().lots.length, INITIAL_LOTS.length);
+});
+
+test('sealed offers stay off the homepage but remain available to partner bridges', () => {
+  const siteActions = readFileSync(new URL('../public/site-actions.js', import.meta.url), 'utf8');
+  assert.ok(!siteActions.includes('get_sealed_offers'));
+  assert.ok(siteActions.includes('App.render()'));
+
+  const manifest = JSON.parse(readFileSync(new URL('../public/agent-manifest.json', import.meta.url), 'utf8'));
+  assert.ok(manifest.actions.agentTools.includes('get_sealed_offers'));
+  assert.ok(manifest.networks[0].sample_queries.every((q) => !/sealed|get_sealed_offers/i.test(q)));
+
+  const hocon = readFileSync(new URL('../public/meridian_pharmahub.hocon', import.meta.url), 'utf8');
+  assert.ok(hocon.includes('website_get_sealed_offers'));
+  assert.match(hocon, /when asked by a partner for a sealed quote/i);
+  assert.match(hocon, /never repeat reserve floors/i);
 });

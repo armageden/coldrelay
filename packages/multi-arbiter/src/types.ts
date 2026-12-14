@@ -40,13 +40,18 @@ export interface BuyerMandate {
   wThermal: number;
 }
 
-/** A single supplier lot. `floorUnitPrice` is a sealed reserve, arbiter-only. */
+/**
+ * A single supplier lot. `floorUnitPrice` is a sealed reserve: the arbiter needs it, and
+ * it must not reach public `/mcp`, receipts, or rendered UI. In production it is stripped
+ * from browser-served JS and served only to same-origin bridge reads (browser-enforced,
+ * not cryptographic secrecy; see README.md).
+ */
 export interface SupplierLot {
   lotId: string;
   sku: SkuId;
   unitsAvailable: number;
   listUnitPrice: number;
-  /** SEALED: never rendered in UI or passed to an LLM. */
+  /** SEALED reserve; see the interface comment. */
   floorUnitPrice: number;
   remainingShelfLifeDays: number;
   tempBand: TempBand;
@@ -60,13 +65,13 @@ export interface SupplierOfferBundle {
   offers: SupplierLot[];
 }
 
-/** A carrier route leg. `freightFloorUsd` is a sealed reserve, arbiter-only. */
+/** A carrier route leg. `freightFloorUsd` is a sealed reserve; see `SupplierLot`. */
 export interface CarrierQuote {
   legId: string;
   hubsCovered: string[];
   kind: 'single' | 'consolidated';
   freightListUsd: number;
-  /** SEALED: never rendered in UI or passed to an LLM. */
+  /** SEALED reserve; see `SupplierLot`. */
   freightFloorUsd: number;
   transitHours: number;
   tempBandSupported: TempBand[];
@@ -79,7 +84,7 @@ export interface CoalitionAllocation {
   hubId: string;
   units: number;
   listUnitPrice: number;
-  /** SEALED: arbiter-only reserve. */
+  /** SEALED reserve; see `SupplierLot`. */
   floorUnitPrice: number;
   agreedUnitPrice: number;
 }

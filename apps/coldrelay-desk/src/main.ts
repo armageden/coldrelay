@@ -44,6 +44,9 @@ let lastFdaSku = '';
 /** Whether one Zero-Key federation is already in flight. */
 let arbiterRunning = false;
 
+/** Whether a coalition hold commit is already in flight. */
+let commitRunning = false;
+
 /** Catalog facts used only to evaluate the injected rogue fixture's gate violations. */
 let coldchainCatalog: RogueGateCatalog = {};
 
@@ -58,7 +61,7 @@ function refreshFdaSignal(sku: string): void {
       // peer-status spans or interrupts a user typing inside the vault.
       const vault = el('vault');
       if (!vault.contains(document.activeElement)) {
-        renderMandateVault(vault, desk, buildSanitizedPeerRequest, render, currentFdaSignal);
+        renderMandateVault(vault, desk, buildSanitizedPeerRequest, render, currentFdaSignal, syncCommitButton);
       }
     }
   }).catch(() => {});
@@ -86,6 +89,9 @@ function selectedCandidate(): Candidate | null {
 function selectCoalition(id: string): void {
   selectedCoalitionId = selectedCoalitionId === id ? null : id;
   render();
+  if (selectedCoalitionId && !selectedCandidate()) {
+    setStatus('Dominated option selected for inspection only — only Pareto-frontier coalitions can be committed.');
+  }
 }
 
 function el(id: string): HTMLElement {
@@ -120,20 +126,88 @@ function syncCommitButton(): void {
   // stale, so the commit stays disabled until the arbiter runs again. Both the
   // Zero-Key button and the assistant's own `solve_coalition` set it.
   const stale = state.solvedVersion == null || state.solvedVersion !== state.version;
-  commitButton.disabled = !(result && result.nashWinner) || stale;
-  commitButton.title = selectedCandidate()
-    ? 'Seal the coalition selected on the Pareto frontier.'
-    : 'Seal the Nash-recommended coalition.';
+  const dominatedSelected = Boolean(result && selectedCoalitionId && !selectedCandidate());
+  commitButton.disabled = commitRunning || !(result && result.nashWinner) || stale || dominatedSelected;
+  commitButton.title = dominatedSelected
+    ? 'Only Pareto-frontier options can be committed — select a frontier dot or the Nash winner.'
+    : selectedCandidate()
+      ? 'Seal the coalition selected on the Pareto frontier.'
+      : 'Seal the Nash-recommended coalition.';
+}
+
+interface FocusSnapshot {
+  container: 'vault' | 'pareto' | 'ledger';
+  selector: string;
+}
+
+function captureFocus(): FocusSnapshot | null {
+  const active = document.activeElement as (HTMLElement | SVGElement | null);
+  if (!active) return null;
+  const vault = document.getElementById('vault');
+  if (vault && vault.contains(active) && active.id) {
+    return { container: 'vault', selector: `#${CSS.escape(active.id)}` };
+  }
+  const pareto = document.getElementById('pareto');
+  if (pareto && pareto.contains(active)) {
+    const coalitionId = active.getAttribute('data-coalition-id');
+    if (coalitionId) return { container: 'pareto', selector: `[data-coalition-id="${CSS.escape(coalitionId)}"]` };
+    const inspectId = active.getAttribute('data-inspect-id');
+    if (inspectId) return { container: 'pareto', selector: `[data-inspect-id="${CSS.escape(inspectId)}"]` };
+  }
+  const ledger = document.getElementById('ledger');
+  if (ledger && ledger.contains(active)) {
+    const writeKey = active.getAttribute('data-write-key');
+    if (writeKey) return { container: 'ledger', selector: `[data-write-key="${CSS.escape(writeKey)}"]` };
+  }
+  return null;
+}
+
+function restoreFocus(snapshot: FocusSnapshot | null): void {
+  if (!snapshot) return;
+  const target = document.getElementById(snapshot.container)?.querySelector(snapshot.selector) as
+    | { focus?: (opts?: FocusOptions) => void }
+    | null;
+  target?.focus?.({ preventScroll: true });
+}
+
+function mandateMatchesPreset(mandate: ReturnType<DeskLike['mandate']>, preset: Record<string, unknown>): boolean {
+  return (
+    mandate.sku === preset.sku
+    && mandate.requiredUnits === preset.requiredUnits
+    && mandate.requiredTempBand === preset.requiredTempBand
+    && mandate.maxBudgetUsd === preset.maxBudgetUsd
+    && mandate.minRemainingShelfLifeDays === preset.minRemainingShelfLifeDays
+    && mandate.maxTransitHours === preset.maxTransitHours
+    && Math.abs(mandate.wCost - Number(preset.wCost)) < 1e-4
+    && Math.abs(mandate.wFreshness - Number(preset.wFreshness)) < 1e-4
+    && Math.abs(mandate.wSpeed - Number(preset.wSpeed)) < 1e-4
+    && Math.abs(mandate.wThermal - Number(preset.wThermal)) < 1e-4
+  );
+}
+
+function syncPresetButtons(): void {
+  const mandate = desk.mandate();
+  const chips = document.querySelectorAll<HTMLButtonElement>('#presets button.chip');
+  chips.forEach((chip) => {
+    const key = chip.dataset.presetKey;
+    const preset = key ? SCENARIO_PRESETS[key] : undefined;
+    const active = Boolean(preset && mandateMatchesPreset(mandate, preset));
+    chip.setAttribute('aria-pressed', String(active));
+    chip.classList.toggle('active', active);
+  });
 }
 
 function render(): void {
+  const focus = captureFocus();
   refreshFdaSignal(desk.mandate().sku);
   syncRogueButton();
+  syncPresetButtons();
   renderMandateVault(el('vault'), desk, buildSanitizedPeerRequest, render, currentFdaSignal, syncCommitButton);
   renderParetoChart(el('pareto'), desk, selectCoalition, selectedCoalitionId, lastRogueReport);
   renderReceiptLedger(el('ledger'), desk, (write: PeerWrite) =>
     openPeerConfirmationWindow(peerFor(write.peerRole), write.action, write.args));
   syncCommitButton();
+  restoreFocus(focus);
 }
 
 function renderPresets(): void {
@@ -143,6 +217,8 @@ function renderPresets(): void {
     const chip = document.createElement('button');
     chip.type = 'button';
     chip.className = 'chip';
+    chip.dataset.presetKey = key;
+    chip.setAttribute('aria-pressed', 'false');
     chip.textContent = PRESET_LABELS[key] ?? key;
     chip.addEventListener('click', () => {
       desk.setMandate(preset);
@@ -151,12 +227,15 @@ function renderPresets(): void {
     });
     bar.append(chip);
   }
+  syncPresetButtons();
 }
 
 interface ColdRelayEngine {
   onConsent?: (info: unknown) => Promise<string>;
   requestConsent?: (info: unknown) => Promise<string>;
   onActionConfirm?: (items: Array<Record<string, unknown>>) => Promise<boolean>;
+  resetHistory?: () => void;
+  consent?: Map<string, string>;
 }
 
 function engineOrNull(): ColdRelayEngine | null {
@@ -171,8 +250,10 @@ async function runArbiter(): Promise<void> {
     return;
   }
   const button = el('run-arbiter') as HTMLButtonElement;
+  const resetButton = el('reset') as HTMLButtonElement;
   arbiterRunning = true;
   button.disabled = true;
+  resetButton.disabled = true;
   try {
     setStatus('Collecting peer quotes with your consent…');
     const result = await runZeroKeyFederation(
@@ -207,55 +288,68 @@ async function runArbiter(): Promise<void> {
   } finally {
     arbiterRunning = false;
     button.disabled = false;
+    resetButton.disabled = false;
   }
 }
 
 async function commitHold(): Promise<void> {
+  if (commitRunning) return;
   const result = desk.getLastResult();
   if (!result || !result.nashWinner) {
     setStatus('Run the arbiter first.');
     return;
   }
+  if (selectedCoalitionId && !selectedCandidate()) {
+    setStatus('Dominated option selected for inspection only — only Pareto-frontier coalitions can be committed.');
+    return;
+  }
   const winner = selectedCandidate() ?? result.nashWinner;
   const state = desk.getDeskState() as { version: number };
   const engine = engineOrNull();
-  let confirmed = false;
+  commitRunning = true;
+  (el('commit-hold') as HTMLButtonElement).disabled = true;
   try {
-    confirmed = typeof engine?.onActionConfirm === 'function'
-      ? await engine.onActionConfirm([{
-          action: 'commit_coalition_hold',
-          description: 'Seal coalition settlement receipt and prepare peer confirmations.',
-          origin: location.origin,
-          effect: 'irreversible',
-          arguments: {
-            coalitionId: winner.coalitionId,
-            expectedVersion: state.version,
-            expectedTotalUsd: winner.totalCostUsd,
-          },
-        }])
-      : false;
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    setStatus(`Commit review failed: ${message}`);
-    return;
+    let confirmed = false;
+    try {
+      confirmed = typeof engine?.onActionConfirm === 'function'
+        ? await engine.onActionConfirm([{
+            action: 'commit_coalition_hold',
+            description: 'Seal coalition settlement receipt and prepare peer confirmations.',
+            origin: location.origin,
+            effect: 'irreversible',
+            arguments: {
+              coalitionId: winner.coalitionId,
+              expectedVersion: state.version,
+              expectedTotalUsd: winner.totalCostUsd,
+            },
+          }])
+        : false;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      setStatus(`Commit review failed: ${message}`);
+      return;
+    }
+    if (confirmed !== true) {
+      setStatus('Commit cancelled — nothing was sealed.');
+      return;
+    }
+    const outcome = await desk.commitCoalitionHold({
+      coalitionId: winner.coalitionId,
+      expectedVersion: state.version,
+      expectedTotalUsd: winner.totalCostUsd,
+    });
+    if (!outcome.ok) {
+      setStatus(`Commit refused: ${outcome.reason}`);
+      return;
+    }
+    selectedCoalitionId = null;
+    log(`Sealed receipt for ${winner.coalitionId}${winner === result.nashWinner ? '' : ' (selected coalition)'}.`);
+    render();
+    setStatus(`Sealed. Version ${outcome.newVersion}. Confirm each hold on its peer site below.`);
+  } finally {
+    commitRunning = false;
+    syncCommitButton();
   }
-  if (confirmed !== true) {
-    setStatus('Commit cancelled — nothing was sealed.');
-    return;
-  }
-  const outcome = await desk.commitCoalitionHold({
-    coalitionId: winner.coalitionId,
-    expectedVersion: state.version,
-    expectedTotalUsd: winner.totalCostUsd,
-  });
-  if (!outcome.ok) {
-    setStatus(`Commit refused: ${outcome.reason}`);
-    return;
-  }
-  selectedCoalitionId = null;
-  log(`Sealed receipt for ${winner.coalitionId}${winner === result.nashWinner ? '' : ' (selected coalition)'}.`);
-  render();
-  setStatus(`Sealed. Version ${outcome.newVersion}. Confirm each hold on its peer site below.`);
 }
 
 async function init(): Promise<void> {
@@ -293,12 +387,31 @@ async function init(): Promise<void> {
     render();
   });
   el('reset').addEventListener('click', () => {
+    if (arbiterRunning) return;
     desk.resetDemoState();
+    const engine = engineOrNull();
+    engine?.resetHistory?.();
+    engine?.consent?.clear?.();
     selectedCoalitionId = null;
     roguePeerEnabled = false;
     lastRogueReport = null;
-    el('run-log').replaceChildren();
-    log('Confirmed peer holds live in each peer origin\'s own localStorage; use that peer site\'s Reset Demo State button if inventory is depleted.');
+    const runLog = el('run-log');
+    runLog.replaceChildren();
+    const item = document.createElement('li');
+    item.append(
+      document.createTextNode('Confirmed peer holds live in each peer origin\'s own localStorage; use that peer site\'s Reset Demo State button if inventory is depleted: '),
+    );
+    PEERS.forEach((peer, index) => {
+      if (index > 0) item.append(document.createTextNode(', '));
+      const link = document.createElement('a');
+      link.href = peer.origin;
+      link.target = '_blank';
+      link.rel = 'noopener';
+      link.textContent = peer.label;
+      item.append(link);
+    });
+    item.append(document.createTextNode('.'));
+    runLog.append(item);
     setStatus('Desk demo state reset; confirmed peer holds outside this origin were not cleared.');
     render();
   });

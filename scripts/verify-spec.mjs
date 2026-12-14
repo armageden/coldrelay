@@ -32,11 +32,62 @@ function listFiles(dir, prefix = '') {
   return out;
 }
 
+function findDotEntries(dir, prefix = '') {
+  const found = [];
+  for (const name of readdirSync(dir).sort()) {
+    const rel = prefix ? `${prefix}/${name}` : name;
+    if (name.startsWith('.')) {
+      found.push(rel);
+      continue;
+    }
+    const path = join(dir, name);
+    if (statSync(path).isDirectory()) found.push(...findDotEntries(path, rel));
+  }
+  return found;
+}
+
+function getTrackedFiles(dir) {
+  const result = spawnSync('git', ['-C', dir, 'ls-files'], { encoding: 'utf8' });
+  if (result.status !== 0) return null;
+  const files = result.stdout
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .sort();
+  return files.length > 0 ? files : null;
+}
+
 /** Compare two runtime directories byte-for-byte. */
 export function verifyRuntimeIntegrity(vendorDir, targetDir) {
   if (!existsSync(targetDir)) return { ok: false, reason: `missing directory ${targetDir}` };
   if (!existsSync(vendorDir)) return { ok: false, reason: `missing directory ${vendorDir}` };
+
+  const vendorDots = findDotEntries(vendorDir);
+  if (vendorDots.length > 0) {
+    return { ok: false, reason: `forbidden dot entry in vendor runtime: ${vendorDots[0]}` };
+  }
+  const targetDots = findDotEntries(targetDir);
+  if (targetDots.length > 0) {
+    return { ok: false, reason: `forbidden dot entry in target runtime: ${targetDots[0]}` };
+  }
+
   const vendorFiles = listFiles(vendorDir);
+  const trackedFiles = getTrackedFiles(vendorDir);
+  if (trackedFiles) {
+    const trackedSet = new Set(trackedFiles);
+    const vendorSet = new Set(vendorFiles);
+    for (const rel of vendorFiles) {
+      if (!trackedSet.has(rel)) {
+        return { ok: false, reason: `untracked file in vendor runtime: ${rel}` };
+      }
+    }
+    for (const rel of trackedFiles) {
+      if (!vendorSet.has(rel)) {
+        return { ok: false, reason: `missing tracked file in vendor runtime: ${rel}` };
+      }
+    }
+  }
+
   const targetFiles = listFiles(targetDir);
   if (vendorFiles.length !== targetFiles.length) {
     return {

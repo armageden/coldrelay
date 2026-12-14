@@ -31,7 +31,7 @@ symbols:
   - resetDemoState
   - BridgeActions
   - WriteWindow
-last_verified: 2026-12-14
+last_verified: 2026-12-15
 ---
 
 **Back:** [00-overview](./00-overview.md)
@@ -78,6 +78,14 @@ Registered by `BridgeActions.registerActions` in each hub's
 
 ## Invariants & Behavior
 
+- **Partner bridge tools stay off homepages.**
+  `apps/nordic-biovault/public/agent-manifest.json` (and peer equivalents) keeps
+  `get_sealed_offers` (hubs) and `quote_cold_route` (carrier) in
+  `actions.agentTools` so partner bridge execution can discover them; the public
+  `apps/nordic-biovault/public/site-actions.js` (and peer equivalents) does not
+  register either action, and `sample_queries` does not promote sealed quotes.
+  Each peer HOCON tells its partner agent to use the corresponding `website_*`
+  tool for sealed quotes and never repeat reserve floors.
 - **One shared store.** The hub page script, `apps/nordic-biovault/public/site-actions.js`,
   and `apps/nordic-biovault/public/bridge/bridge-actions.js` all import the same
   `apps/nordic-biovault/public/js/hub-store.js` module URL (with the Meridian twins
@@ -89,25 +97,21 @@ Registered by `BridgeActions.registerActions` in each hub's
   `.table-scroll` (`overflow-x: auto; max-width: 100%`), and `main`/`section`
   have `min-width: 0`; the table may scroll inside its card but the page itself
   must not overflow horizontally at `390x844`.
-- **Strictly gated edge-sealed reserves.** In production (`--target prod`),
-  `scripts/build-all.mjs` strips numeric `floorUnitPrice` and `freightFloorUsd`
-  values from each peer's built store (`apps/nordic-biovault/public/js/hub-store.js`,
-  `apps/meridian-pharmahub/public/js/hub-store.js`, and
-  `apps/cryoroute-carrier/public/js/carrier-store.js`, replacing them with `null`).
-  Each peer ships a route map (`apps/nordic-biovault/public/_routes.json` and its
-  peers', routing only `/api/*` and `/mcp`) and an edge worker
+- **Strictly gated edge-sealed reserves.** Production builds (`scripts/build-all.mjs`,
+  `stripClientReserves`, lines 96-98) rewrite `floorUnitPrice` and `freightFloorUsd`
+  to `null` in the browser-served stores (`apps/nordic-biovault/public/js/hub-store.js`,
+  `apps/meridian-pharmahub/public/js/hub-store.js`, `apps/cryoroute-carrier/public/js/carrier-store.js`); the
+  desk's `stripSealedReserves` (`apps/coldrelay-desk/public/site.js:76-86`) does the
+  same. Each peer's route map (for example `apps/nordic-biovault/public/_routes.json`)
+  routes only `/api/*` and `/mcp` to its edge worker
   (`apps/nordic-biovault/public/_worker.js`, `apps/meridian-pharmahub/public/_worker.js`,
-  `apps/cryoroute-carrier/public/_worker.js`) executed strictly on the Cloudflare
-  edge. `GET /api/sealed-offers` (hubs) and `GET /api/sealed-routes` (carrier)
-  require `X-ColdRelay-Bridge: 1` and exactly `Sec-Fetch-Site: same-origin`;
-  a missing fetch-site header is a `403`, and the responses never carry
-  `Access-Control-Allow-Origin`. `Origin` and `Referer` must match the peer
-  origin when present, but are not required: Chromium's same-origin `fetch()`
-  from the generated action-bridge page omits `Origin` on this GET, and the
-  site's `Referrer-Policy: no-referrer` can omit `Referer`. This edge gate keeps
-  floors out of static client JS and cross-origin browser reads; once a legitimate
-  bridge read returns them to the desk, it does not conceal them from that browser's
-  local user or from a visitor-selected Flow 2 LLM provider.
+  `apps/cryoroute-carrier/public/_worker.js`). `GET /api/sealed-offers` (hubs) and
+  `GET /api/sealed-routes` (carrier) answer only when `X-ColdRelay-Bridge: 1` and
+  `Sec-Fetch-Site: same-origin` are both present (`isSameOriginBridgeRequest`, for
+  example `apps/cryoroute-carrier/public/_worker.js:60-74`). A present `Origin` or
+  `Referer` must match the worker's origin; a missing one is accepted. Cross-site
+  requests and missing fetch metadata get `403`, and sealed responses set no
+  `Access-Control-Allow-Origin`. Public `/mcp` stays floor-free.
 - **Fail-closed floor hydration.** Each peer's bridge module
   (`apps/nordic-biovault/public/bridge/bridge-actions.js` and its peers') overlays
   the edge floors before answering the desk. In a browser, if any floor remains
@@ -116,16 +120,12 @@ Registered by `BridgeActions.registerActions` in each hub's
   throws instead of letting JavaScript treat the missing reserve as a `$0.00`
   floor. Local static runs keep their finite dev numbers, so the absent local
   edge endpoint leaves `scripts/dev-cluster.mjs` and unit-test behavior unchanged.
-- **Public read-only `/mcp`.** `POST /mcp` exposes a public, CORS-enabled (`*`),
-  read-only Streamable HTTP MCP endpoint (`get_hub_catalog` /
-  `get_carrier_lanes`) with zero reserve floors. SSE is not implemented, so
-  `GET /mcp` returns `405` with `Allow: POST, OPTIONS`. `tools/call`
-  `params.arguments` may be omitted or be a plain object whose only optional
-  string key is `sku` (hubs) or `tempBand` (carrier); strings, arrays, numbers,
-  `null`, wrong value types, and extra keys receive JSON-RPC `-32602`. The peer
-  manifests therefore advertise `agent_mcp.available: true` and
-  `deployment.public_mcp_facade: true`, scoped by `read_only`, the `/mcp`
-  endpoint, and the single public tool.
+- **Public read-only `/mcp`.** `POST /mcp` is a read-only JSON-RPC facade over
+  `get_hub_catalog` (hubs) or `get_carrier_lanes` (carrier), with CORS `*` and no
+  reserve floors. `GET /mcp` returns `405` with `Allow: POST, OPTIONS`
+  (`apps/nordic-biovault/public/_worker.js:112-118`). `tools/call` arguments must be
+  omitted or a plain object whose only key is the optional string `sku` or
+  `tempBand`; anything else returns JSON-RPC `-32602` (`validToolArguments`).
 - **Deterministic mandate ids.** The write-window schemas describe `mandateHash`
   as a deterministic mandate hash, not SHA-256: the solver's synchronous djb2
   stable id is only an anti-stale correlation value, while the receipt payload's
@@ -148,8 +148,8 @@ legs — single and consolidated (`CR-MILKRUN-28`, `CR-MILKRUN-ECON28`,
 `CR-MILKRUN-M20`) across the `nordic` and `meridian` hubs, in `2-8C` and `-20C`
 bands. `CR-MILKRUN-ECON28` is the cheaper but slower and less thermally safe
 2-8C milk-run ($640 list / $540 reserve, 30 h, 2.8 h predicted excursion) that
-keeps the insulin Pareto frontier multi-point while the faster `CR-MILKRUN-28`
-remains the Nash winner. Its 2.8 h excursion still fails the Rabies IG 2 h gate.
+keeps the insulin Pareto frontier multi-point. Its 2.8 h excursion exceeds the
+2 h Rabies IG limit noted in `apps/cryoroute-carrier/public/js/carrier-store.js:21-22`.
 `CR-EXPRESS-UNSAFE` deliberately predicts a `5.0h` excursion so the arbiter's
 fail-closed `EXCURSION_EXCEEDED` gate is provably exercised for strict SKUs.
 
@@ -164,7 +164,11 @@ Registered by `BridgeActions.registerActions` in
   the sealed `freightFloorUsd` and `predictedExcursionHours`.
 - `book_cold_dispatch(...)` — irreversible, bridge, `confirmsInWindow: true`,
   `callerOrigins: ["__ORIGIN_DESK__"]` (never `"*"`). Defined by
-  `apps/cryoroute-carrier/public/bridge/write-window.js`.
+  `apps/cryoroute-carrier/public/bridge/write-window.js`. Before the window opens it
+  resolves the reserve floor: the local store floor in dev, otherwise a same-origin
+  `/api/sealed-routes` read with `X-ColdRelay-Bridge: 1`
+  (`apps/cryoroute-carrier/public/bridge/write-window.js:51-63`). That value is passed
+  to `checkDispatch` as `resolvedFloor` (`apps/cryoroute-carrier/public/bridge/write-window.js:102-103`).
 
 `CarrierStore` (`apps/cryoroute-carrier/public/js/carrier-store.js`) mirrors the
 hub shape: one shared store across the page, `SiteActions` and the bridge; a

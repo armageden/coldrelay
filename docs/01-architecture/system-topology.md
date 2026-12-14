@@ -48,9 +48,10 @@ four hostnames stay distinct, so cookie/localStorage isolation is preserved.
   `Content-Security-Policy: frame-ancestors 'none'`.
 - Cloudflare Pages combines every matching `_headers` rule in file order rather
   than letting a narrower block replace a broader one. `/bridge/*` therefore
-  explicitly detaches `X-Frame-Options` and `Content-Security-Policy` before
-  setting `Access-Control-Allow-Origin: *`; after those detaches it has **no**
-  `X-Frame-Options` and **no** `frame-ancestors`, so read-only bridges
+  explicitly detaches `X-Frame-Options` and `Content-Security-Policy`, re-emits
+  `Content-Security-Policy: default-src 'self'; object-src 'none'; base-uri 'none'`
+  (no `frame-ancestors`), and sets `Access-Control-Allow-Origin: *`. The result has
+  **no** `X-Frame-Options` and **no** `frame-ancestors`, so read-only bridges
   (`callerOrigins: ["*"]`) stay framable by external callers. The splat covers
   both `/bridge/action-bridge.html` and Cloudflare's pretty-URL target
   `/bridge/action-bridge`.

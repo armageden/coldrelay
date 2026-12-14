@@ -1,5 +1,7 @@
 # ColdRelay — Design Specification
 
+> **Historical archive (pre-implementation, 2026-12-06).** This spec predates the shipped code and is not the current source of truth. Known superseded details: the desk's local origin is `127.0.0.2:8080` (not `127.0.0.1:8080`), the buyer mandate id is a djb2 correlation id (not a SHA-256 hash), the "no backend" wording is now "no central backend or database", and the edge reserve-floor gate is described in `README.md` and `docs/03-origins/peer-hubs.md`. Current behavior: see `docs/00-how-to/00-overview.md` and `docs/01-architecture/00-overview.md`.
+
 **Target:** [Open Agentic Web Challenge](https://cognizant-agenticweb.devpost.com/) (Deadline: January 11, 2027 @ 8:00am PST)  
 **Status:** Draft for Builder Review (Pre-Implementation)  
 **Spec Target:** Open Agentic Web MVP Profile 0.3 (`cognizant-ai-labs/agentic-web` @ commit `973af218c654c3da30b013b7361a5f002bad2f94`)  

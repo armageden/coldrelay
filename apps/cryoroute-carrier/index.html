@@ -17,7 +17,8 @@
     <main>
       <section aria-labelledby="lanes-heading">
         <h1 id="lanes-heading">Live cold-chain lanes</h1>
-        <p>Public list freight, transit time, supported temperature bands and thermal excursion rating for every route leg. Sealed freight reserves are released only to the same-origin arbiter bridge and never appear in this public catalog.</p>
+        <p>Public list freight, transit time, supported temperature bands and thermal excursion rating for every route leg. Sealed freight reserves are released only to the sandboxed peer-origin bridge and never appear in this public catalog.</p>
+        <p class="table-scroll-hint" aria-hidden="true">Scroll table →</p>
         <div class="table-scroll">
           <table>
             <thead>
@@ -41,6 +42,7 @@
         <h2 id="dispatch-heading">Dispatches on this carrier</h2>
         <ul id="dispatch-list"><li>No dispatches yet.</li></ul>
         <button id="reset-demo" type="button">Reset Demo State</button>
+        <p id="reset-status" class="reset-status" role="status" aria-live="polite"></p>
       </section>
 
       <section id="assistant" class="assistant" aria-labelledby="assistant-heading">

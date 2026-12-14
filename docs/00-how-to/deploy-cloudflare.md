@@ -4,7 +4,7 @@ universe: live
 covers:
   - tests/e2e/cross-origin.test.mjs
   - scripts/smoke-flow2.mjs
-last_verified: 2026-12-14
+last_verified: 2026-12-15
 ---
 
 **Back:** [00-overview](./00-overview.md)
@@ -88,25 +88,28 @@ node vendor/agentic-web/scripts/check_partner.mjs https://cryoroute-carrier.page
 
 Each must print `OK: <peer> can be called from <desk>` and exit `0`. That is the
 same protocol check `scripts/verify-spec.mjs` runs against a `dist`, now against
-the live public origins. It is the post-deploy smoke test for Task 7.
+the live public origins. It is the post-deploy smoke test for the four-origin deploy.
 
 ## Local rehearsal before the deploy
 
 `npm run test:e2e` runs `tests/e2e/cross-origin.test.mjs` (real headless
 Chromium) against the four local origins: it spawns `scripts/dev-cluster.mjs`
-when nothing answers yet, then runs eleven suites — consent decline, the full
-split-lot coalition through the two-point insulin Pareto breakdown (`$4,097.50`,
-surplus `0.5`, `−$1,438.88`/`+20 d` versus best solo), commit dialog, and live
+when nothing answers yet, then runs thirteen suites — consent decline, the full
+split-lot coalition through the two-point insulin Pareto breakdown (`$4,199.06`,
+surplus `0.5553460490463218`, economy point `$4,099.06`, best-solo savings
+`−$1,388.92`/`+20 d`), commit dialog, and live
 plus persisted receipt-tamper invalidation, all three peer write windows (`HOLD-NB-*`,
 `HOLD-MP-*`, `DISPATCH-CR-*`) with reload-persisted references and reset-boundary
-messaging, the `Rabies IG` (`$7,744.99`) and `Ultra-Cold` (`$7,620.00`) presets,
+messaging, the `Rabies IG` (`$7,966.31`) and `Ultra-Cold` (`$7,930.00`) presets,
 display-only cohort-note vs solver-edit staleness semantics plus review-error
 status handling, `390x844` zero-overflow checks on the desk and all three peer
 sites plus `1440x900` desktop zero-overflow, keyboard-operable Pareto dots and
 consent-card scrolling, Rogue Peer simulation attribution with the openFDA signal box, the
 `$100` `BUDGET_INSUFFICIENT` fail-closed banner with `Clinic-Alpha-VIP` kept
 off the wire, and stale-version refusal at desk and hub. Every federation also
-asserts `#run-arbiter` is disabled while in flight and re-enabled afterwards.
+asserts `#run-arbiter` is disabled while in flight and re-enabled afterwards;
+only expected local dev-cluster 404s for `/api/sealed-offers` and
+`/api/sealed-routes` are excluded from the zero-unexpected-console-errors check.
 Run `npm run build:all` first so the local bundles carry the local origins, and
 rebuild local again after any `--target prod` build.
 

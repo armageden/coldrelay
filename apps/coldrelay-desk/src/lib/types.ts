@@ -47,10 +47,10 @@ export interface SolverResult {
 export interface PeerWrite {
   peerRole: string;
   action: string;
-  /** The peer origin is resolved at runtime from the runner's PEERS table. */
-  origin?: string;
   request: string;
   args: Record<string, unknown>;
+  /** Digest of the sealed receipt this write belongs to. */
+  receiptDigest?: string;
   /** Latest captured peer-window outcome, persisted with the write. */
   status?: 'confirmed' | 'failed';
   reference?: string;
@@ -84,7 +84,7 @@ export interface DeskLike {
   resetDemoState(): Record<string, unknown>;
   recordPeerWriteResult?(
     write: PeerWrite,
-    result: { ok: boolean; reference?: string; reason?: string },
+    result: { ok: boolean; reference?: string; reason?: string; newVersion?: number; currentVersion?: number },
   ): boolean;
   peerWrites?: PeerWrite[];
 }

@@ -1,5 +1,7 @@
 # ColdRelay Implementation Plan
 
+> **Historical archive (2026-12-08).** This plan is superseded by the shipped code. Its task numbers (`Task 2`–`Task 7`) and "Review Focus" references are not current; current behavior is in `docs/00-how-to/00-overview.md` and `docs/01-architecture/00-overview.md`.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 > **User Execution Constraint:** The human partner drives coding execution via `zcode` (`deepseek 4.1flash`), while the strategist validates every diff against automated gates (`docs-check.py --strict --diff`, `verify-spec.mjs`, unit tests, and Playwright E2E).
 

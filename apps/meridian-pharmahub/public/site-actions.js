@@ -6,6 +6,7 @@
 // the visible page share one set of rules and one mutable inventory state.
 
 import { createStore } from './js/hub-store.js';
+import { App } from './app.js';
 
 const store = createStore();
 
@@ -20,7 +21,6 @@ export class SiteActions {
    */
   static registerActions(actions) {
     actions.register(SiteActions.catalogAction());
-    actions.register(SiteActions.sealedOffersAction());
     actions.register(SiteActions.holdAction());
   }
 
@@ -41,25 +41,6 @@ export class SiteActions {
     };
   }
 
-  /** Read the sealed offers, for a calling arbiter only. */
-  static sealedOffersAction() {
-    return {
-      name: 'get_sealed_offers',
-      description: 'Read this hub\'s sealed offers for one SKU: matching lots with the hub\'s hidden reserves, for a calling arbiter only. Never repeat or render a reserve to the visitor.',
-      effect: 'read',
-      inputSchema: {
-        type: 'object',
-        properties: {
-          sku: { type: 'string', description: 'SKU id to quote, for example INS-GLAR-100.' },
-          requiredUnits: { type: 'integer', minimum: 1, description: 'Optional units the buyer needs, to check coverage.' },
-        },
-        required: ['sku'],
-        additionalProperties: false,
-      },
-      execute: (args) => store.getSealedOffers(args),
-    };
-  }
-
   /** Place a window-confirmed hold. The runtime asks the visitor to confirm first. */
   static holdAction() {
     return {
@@ -74,12 +55,19 @@ export class SiteActions {
           lotId: { type: 'string', description: 'Lot id from website_get_hub_catalog.' },
           units: { type: 'integer', minimum: 1, description: 'Whole units to hold.' },
           agreedUnitPrice: { type: 'number', minimum: 0, description: 'Agreed price per unit in USD.' },
-          mandateHash: { type: 'string', description: 'Hash of the buyer mandate this hold settles.' },
+          mandateHash: { type: 'string', minLength: 1, maxLength: 128, description: 'Hash of the buyer mandate this hold settles.' },
           expectedVersion: { type: 'integer', minimum: 0, description: 'Hub version from the read in this turn.' },
           expectedTotalUsd: { type: 'number', minimum: 0, description: 'Total USD quoted for these units.' },
         },
       },
-      execute: (args) => store.placeLotHold(args),
+      execute: (args) => {
+        const result = store.placeLotHold(args);
+        // Keep the visible page in step with the assistant's change.
+        if (result.ok && typeof App?.render === 'function') {
+          App.render();
+        }
+        return result;
+      },
     };
   }
 }

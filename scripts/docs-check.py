@@ -64,6 +64,11 @@ COVERAGE_GLOBS: list[str] = [
     "apps/*/public/site-actions.js",
     "apps/*/public/js/*.js",
     "apps/*/public/bridge/bridge-actions.js",
+    "apps/*/public/_worker.js",
+    "apps/*/public/_routes.json",
+    "apps/*/public/bridge/write-window.js",
+    "apps/*/public/site.js",
+    "apps/*/app.js",
     "apps/coldrelay-desk/src/**/*.ts",
     "tests/e2e/*.test.mjs",
 ]
@@ -88,7 +93,11 @@ EXTRA_LINK_DOCS = ["README.md"]
 
 # Optional repo-specific prose consistency rules:
 # list of (doc_glob, forbidden_regex, message) checked across active docs.
-SYNC_RULES: list[tuple[str, str, str]] = []
+SYNC_RULES: list[tuple[str, str, str]] = [
+    ("*", r"No API key, no backend", "stale claim: say 'No API key, no central backend or database'"),
+    ("*", r"127\.0\.0\.1:8080", "stale claim: the desk origin is 127.0.0.2:8080 (scripts/origins.mjs)"),
+    ("*", r"SHA-256 hash of the buyer mandate", "stale claim: mandateHash is a 32-bit djb2 correlation id (packages/multi-arbiter/src/solver.ts hashMandate), not SHA-256"),
+]
 
 # Token prefixes that are never repo-relative paths.
 IGNORE_PREFIXES = ("http://", "https://", "mailto:", "tel:", "~", "/")

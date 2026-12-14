@@ -44,7 +44,38 @@ const WEIGHT_KEYS = ['wCost', 'wFreshness', 'wSpeed', 'wThermal'];
  * Clinic context is kept in the vault for display, but `toMandate()` omits it,
  * so it cannot change the solver's input or invalidate a quoted solve.
  */
-const DISPLAY_ONLY_MANDATE_KEYS = new Set(['patientCohortNote', 'clinicName']);
+const DISPLAY_ONLY_MANDATE_KEYS = new Set(['patientCohortNote']);
+const POSITIVE_INTEGER_KEYS = new Set(['requiredUnits']);
+const POSITIVE_NUMBER_KEYS = new Set(['maxBudgetUsd', 'maxTransitHours']);
+const NON_NEGATIVE_NUMBER_KEYS = new Set(['minRemainingShelfLifeDays', ...WEIGHT_KEYS]);
+const NON_EMPTY_STRING_KEYS = new Set(['sku', 'requiredTempBand']);
+
+function sanitizeMandatePatch(partial) {
+  const valid = {};
+  const invalidKeys = [];
+  if (!partial || typeof partial !== 'object' || Array.isArray(partial)) {
+    return { valid, invalidKeys };
+  }
+  for (const [key, value] of Object.entries(partial)) {
+    if (POSITIVE_INTEGER_KEYS.has(key)) {
+      if (typeof value === 'number' && Number.isInteger(value) && value > 0) valid[key] = value;
+      else invalidKeys.push(key);
+    } else if (POSITIVE_NUMBER_KEYS.has(key)) {
+      if (typeof value === 'number' && Number.isFinite(value) && value > 0) valid[key] = value;
+      else invalidKeys.push(key);
+    } else if (NON_NEGATIVE_NUMBER_KEYS.has(key)) {
+      if (typeof value === 'number' && Number.isFinite(value) && value >= 0) valid[key] = value;
+      else invalidKeys.push(key);
+    } else if (NON_EMPTY_STRING_KEYS.has(key)) {
+      if (typeof value === 'string' && value.trim().length > 0) valid[key] = value;
+      else invalidKeys.push(key);
+    } else if (DISPLAY_ONLY_MANDATE_KEYS.has(key)) {
+      if (typeof value === 'string') valid[key] = value;
+      else invalidKeys.push(key);
+    }
+  }
+  return { valid, invalidKeys };
+}
 
 /** Round a USD amount to whole cents. */
 export function round2(value) {
@@ -74,15 +105,15 @@ export class MandateStore {
   constructor(preset = SCENARIO_PRESETS.insulin400) {
     this.data = normalizeWeights({
       patientCohortNote: '',
-      clinicName: '',
       ...JSON.parse(JSON.stringify(preset)),
     });
   }
 
   /** Merge a partial mandate, normalizing the weights when one of them changes. */
   set(partial) {
-    const merged = { ...this.data, ...partial };
-    this.data = WEIGHT_KEYS.some((key) => Object.hasOwn(partial ?? {}, key))
+    const { valid } = sanitizeMandatePatch(partial);
+    const merged = { ...this.data, ...valid };
+    this.data = WEIGHT_KEYS.some((key) => Object.hasOwn(valid, key))
       ? normalizeWeights(merged)
       : merged;
     return this.data;
@@ -213,6 +244,7 @@ export class ColdRelayDesk {
     this.solvedVersion = null;
     this.receipts = [];
     this.peerWrites = [];
+    this.knownPeerVersions = {};
     this._load();
   }
 
@@ -250,8 +282,19 @@ export class ColdRelayDesk {
    * commits fail closed; display-only clinic context persists without doing so.
    */
   setMandate(partial) {
-    this.mandateStore.set(partial);
-    const solverAffecting = Object.keys(partial ?? {})
+    const { valid, invalidKeys } = sanitizeMandatePatch(partial);
+    if (invalidKeys.length > 0) {
+      const mandate = this.mandate();
+      return {
+        ok: false,
+        reason: `Invalid mandate value for ${invalidKeys.join(', ')}.`,
+        version: this.version,
+        sku: mandate.sku,
+        requiredUnits: mandate.requiredUnits,
+      };
+    }
+    this.mandateStore.set(valid);
+    const solverAffecting = Object.keys(valid)
       .some((key) => !DISPLAY_ONLY_MANDATE_KEYS.has(key));
     if (solverAffecting) this.version += 1;
     this._persist();
@@ -332,15 +375,24 @@ export class ColdRelayDesk {
     return { ok: true, candidate };
   }
 
+  knownPeerVersion(role) {
+    const version = this.knownPeerVersions?.[role];
+    return Number.isInteger(version) && version >= 0 ? version : 0;
+  }
+
   /**
    * Per-allocation window-write requests a committed plan exposes as confirmation buttons.
    * One `place_lot_hold` per allocation row — the peer schema accepts a single lot per
-   * hold — plus one `book_cold_dispatch` for the carrier, pinned to the carrier's own
-   * version as last reported by `get_carrier_lanes`.
+   * hold — plus one `book_cold_dispatch` for the carrier, pinned to the highest known
+   * peer/carrier version so storage-partitioned reads never produce stale repeat-hold writes.
    */
   peerWritesFor(candidate, mandateHash) {
     const writes = [];
     for (const allocation of candidate.allocations) {
+      const expectedVersion = Math.max(
+        this.coalitionStore.peerVersion(allocation.hubId),
+        this.knownPeerVersion(allocation.hubId),
+      );
       writes.push({
         peerRole: allocation.hubId,
         action: 'place_lot_hold',
@@ -350,11 +402,15 @@ export class ColdRelayDesk {
           units: allocation.units,
           agreedUnitPrice: allocation.agreedUnitPrice,
           mandateHash,
-          expectedVersion: this.coalitionStore.peerVersion(allocation.hubId),
+          expectedVersion,
           expectedTotalUsd: round2(allocation.units * allocation.agreedUnitPrice),
         },
       });
     }
+    const carrierExpectedVersion = Math.max(
+      this.coalitionStore.carrierVersion(),
+      this.knownPeerVersion('cryoroute'),
+    );
     writes.push({
       peerRole: 'cryoroute',
       action: 'book_cold_dispatch',
@@ -363,7 +419,7 @@ export class ColdRelayDesk {
         legId: candidate.legId,
         agreedFreightUsd: candidate.agreedFreightUsd,
         mandateHash,
-        expectedVersion: this.coalitionStore.carrierVersion(),
+        expectedVersion: carrierExpectedVersion,
         expectedTotalUsd: candidate.agreedFreightUsd,
       },
     });
@@ -371,21 +427,42 @@ export class ColdRelayDesk {
   }
 
   /**
-   * Capture the latest peer-window outcome on its write and persist it, so a
-   * reload keeps the confirmation state beside the write button.
+   * Capture the latest peer-window outcome on its write, update `knownPeerVersions`,
+   * advance unconfirmed sibling writes on the same commit & hub, and persist.
    */
   recordPeerWriteResult(write, result) {
     const target = this.peerWrites.find((candidate) => candidate === write);
     if (!target) return false;
+    const hasNewVersion = Number.isInteger(result?.newVersion) && result.newVersion >= 0;
+    const hasCurrentVersion = Number.isInteger(result?.currentVersion) && result.currentVersion >= 0;
     if (result && result.ok && typeof result.reference === 'string' && result.reference) {
       target.status = 'confirmed';
       target.reference = result.reference;
       delete target.error;
+      if (hasNewVersion && typeof target.peerRole === 'string') {
+        this.knownPeerVersions[target.peerRole] = result.newVersion;
+        for (const sibling of this.peerWrites) {
+          if (
+            sibling !== target
+            && sibling.peerRole === target.peerRole
+            && sibling.status !== 'confirmed'
+            && (target.receiptDigest
+              ? sibling.receiptDigest === target.receiptDigest
+              : sibling.args?.mandateHash === target.args?.mandateHash)
+            && sibling.args
+          ) {
+            sibling.args.expectedVersion = result.newVersion;
+          }
+        }
+      }
     } else {
       target.status = 'failed';
       target.error = result && typeof result.reason === 'string' && result.reason
         ? result.reason
         : 'No confirmation';
+      if (hasCurrentVersion && typeof target.peerRole === 'string') {
+        this.knownPeerVersions[target.peerRole] = result.currentVersion;
+      }
     }
     this._persist();
     return true;
@@ -427,9 +504,13 @@ export class ColdRelayDesk {
 
     this.version += 1;
     this.receipts.push(receipt);
-    this.peerWrites = this.peerWritesFor(candidate, mandateHash);
+    const newWrites = this.peerWritesFor(candidate, mandateHash).map((write) => ({
+      ...write,
+      receiptDigest: receipt.digestHex,
+    }));
+    this.peerWrites = [...this.peerWrites, ...newWrites];
     this._persist();
-    return { ok: true, receipt, newVersion: this.version, peerWrites: this.peerWrites };
+    return { ok: true, receipt, newVersion: this.version, peerWrites: newWrites };
   }
 
   /** Restore the default mandate, drop packed peer data and receipts, reset the version. */
@@ -468,6 +549,13 @@ export class ColdRelayDesk {
             && typeof write.request === 'string'
             && write.args && typeof write.args === 'object' && !Array.isArray(write.args))
           : [];
+        if (parsed.knownPeerVersions && typeof parsed.knownPeerVersions === 'object' && !Array.isArray(parsed.knownPeerVersions)) {
+          const versions = {};
+          for (const [role, ver] of Object.entries(parsed.knownPeerVersions)) {
+            if (Number.isInteger(ver) && ver >= 0) versions[role] = ver;
+          }
+          this.knownPeerVersions = versions;
+        }
       }
     } catch {
       // A corrupt value is ignored; the demo state stands.
@@ -482,6 +570,7 @@ export class ColdRelayDesk {
         mandate: this.mandateStore.snapshot(),
         receipts: this.receipts,
         peerWrites: this.peerWrites,
+        knownPeerVersions: this.knownPeerVersions,
       }));
     } catch {
       // Storage may be full or blocked; the in-memory state still stands.

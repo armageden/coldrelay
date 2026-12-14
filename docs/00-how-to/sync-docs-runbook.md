@@ -44,9 +44,10 @@ and the validator output before reading diffs file by file.
 
 | Source path (glob) | Docs subject & companion docs |
 |---|---|
-| `<src/<domain>/**>` | `docs/01-<subject>/`, `AGENTS.md` |
-| `<src/<other>/**>` | `docs/02-<subject>/` |
-| `<manifest / config / test suites>` | `AGENTS.md`, deploy/release docs (when present) |
+| `packages/multi-arbiter/src/**` | `docs/02-multi-arbiter/`, `docs/99-design-decisions/` |
+| `apps/coldrelay-desk/**` | `docs/01-architecture/desk-workbench.md`, `docs/99-design-decisions/` |
+| `apps/{nordic-biovault,meridian-pharmahub,cryoroute-carrier}/**` | `docs/03-origins/`, `docs/01-architecture/` |
+| `scripts/**`, `tests/**` | `docs/00-how-to/build-and-verify.md`, `docs/00-how-to/deploy-cloudflare.md`, `AGENTS.md` |
 
 Unmapped paths are a coverage gap: add a row here and update `COVERAGE_GLOBS`
 and `covers:` in the owning doc page.
@@ -74,9 +75,10 @@ covered by `COVERAGE_GLOBS` and documented in a reference page with `covers:`.
 ### 5. ADR logging (only for significant architectural decisions)
 
 If the change introduced a major dependency, schema, or cross-cutting design
-choice, add `docs/99-design-decisions/adr-NNN-<slug>.md` (next sequential
-number, never reused) with `Status`, `Context`, `Decision`, and `Consequences`,
-then regenerate overviews.
+choice, add `docs/99-design-decisions/NNN-<slug>.md` (next sequential
+three-digit number, never reused, e.g. `002-<slug>.md` after the existing
+`001-*.md` ADR) with `Status`, `Context`, `Decision`, and
+`Consequences`, then regenerate overviews.
 
 ### 6. Regenerate indexes and pass the strict validator
 

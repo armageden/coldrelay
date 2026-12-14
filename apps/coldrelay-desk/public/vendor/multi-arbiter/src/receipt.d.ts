@@ -5,7 +5,7 @@ export declare function canonicalJson(value: unknown): string;
 export declare function sha256Hex(text: string): Promise<string>;
 /**
  * Seal a receipt: canonicalize the payload, hash it with SHA-256, and sign the
- * canonical bytes with a fresh session-scoped ephemeral ECDSA P-256 key. The
+ * canonical bytes with a fresh per-receipt ephemeral ECDSA P-256 key. The
  * exported public JWK travels with the receipt so verification is self-contained.
  */
 export declare function sealCoalitionReceipt(payload: ReceiptPayload): Promise<SignedReceipt>;

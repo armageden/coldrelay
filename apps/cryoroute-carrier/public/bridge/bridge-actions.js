@@ -51,14 +51,22 @@ export class BridgeActions {
   }
 
   /** Overlay edge-sealed freight reserve floors when running behind Cloudflare Pages `_worker.js`. */
-  static async attachEdgeFloors(quotes) {
+  static async attachEdgeFloors(quotes, tempBand = '') {
     if (typeof fetch !== 'function' || typeof location === 'undefined' || !/^https?:/.test(location.origin)) {
       return quotes;
     }
 
+    const effectiveBand = typeof tempBand === 'string' && tempBand
+      ? tempBand
+      : (quotes.length > 0 && quotes.every((quote) => Array.isArray(quote.tempBandSupported) && quote.tempBandSupported.length === 1 && quote.tempBandSupported[0] === quotes[0].tempBandSupported[0])
+        ? quotes[0].tempBandSupported[0]
+        : '');
+    const endpoint = new URL('/api/sealed-routes', location.origin);
+    if (effectiveBand) endpoint.searchParams.set('tempBand', effectiveBand);
+
     let edge = null;
     try {
-      const response = await fetch(new URL('/api/sealed-routes', location.origin), {
+      const response = await fetch(endpoint, {
         headers: { 'X-ColdRelay-Bridge': '1' },
       });
       if (response.ok) edge = await response.json();
@@ -69,14 +77,22 @@ export class BridgeActions {
     const edgeFloors = edge && typeof edge.floors === 'object' && edge.floors !== null && !Array.isArray(edge.floors)
       ? edge.floors
       : null;
+    let edgeFloorCount = 0;
+    const edgeSource = typeof edge?.sealedSource === 'string' && edge.sealedSource
+      ? edge.sealedSource
+      : 'cloudflare-edge-worker';
     const overlaid = quotes.map((quote) => {
       const edgeFloor = edgeFloors?.[quote.legId];
-      return Number.isFinite(edgeFloor) ? { ...quote, freightFloorUsd: edgeFloor } : quote;
+      if (Number.isFinite(edgeFloor)) {
+        edgeFloorCount += 1;
+        return { ...quote, freightFloorUsd: edgeFloor, sealedSource: edgeSource };
+      }
+      return quote;
     });
     if (overlaid.some((quote) => !Number.isFinite(quote.freightFloorUsd))) {
       throw new Error('Sealed freight reserves are unavailable from the edge worker; refusing to quote without finite floors.');
     }
-    if (!edgeFloors) return quotes;
+    if (edgeFloorCount === 0) return quotes;
     return overlaid;
   }
 
@@ -97,7 +113,7 @@ export class BridgeActions {
         required: ['tempBand'],
         additionalProperties: false,
       },
-      execute: (args) => BridgeActions.attachEdgeFloors(store.quoteColdRoute(args)),
+      execute: (args) => BridgeActions.attachEdgeFloors(store.quoteColdRoute(args), args?.tempBand),
     };
   }
 }

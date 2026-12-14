@@ -20,7 +20,7 @@ import {
   statSync,
   writeFileSync,
 } from 'node:fs';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 import { buildHeadersFile, resolveOrigins } from './origins.mjs';
@@ -121,7 +121,11 @@ export function buildApp(app, origins, rootDir = process.cwd(), target = 'local'
     copyRootStatics(app.dir, dist);
   }
 
-  cpSync(join(rootDir, 'vendor/agentic-web/runtime'), join(dist, 'runtime'), { recursive: true });
+  const runtimeSrc = join(rootDir, 'vendor/agentic-web/runtime');
+  cpSync(runtimeSrc, join(dist, 'runtime'), {
+    recursive: true,
+    filter: (src) => src === runtimeSrc || !basename(src).startsWith('.'),
+  });
   renderTokensInTree(dist, origins);
   if (target === 'prod') stripReservesInPeerDist(dist);
 

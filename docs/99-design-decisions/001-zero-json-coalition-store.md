@@ -26,7 +26,11 @@ the arbiter as a large JSON array argument makes the model round-trip (echo) tha
 blob, which is slow, lossy, and easy to get wrong. The sealed peer floors
 (`floorUnitPrice`, `freightFloorUsd`) and the buyer's `sly_data`
 (`maxBudgetUsd`, `minRemainingShelfLifeDays`, weights, `patientCohortNote`) must
-never appear in a tool argument, a tool result, or a rendered surface.
+not appear in a tool argument or in a peer request, and floors must not reach public
+`/mcp`, receipts, or rendered UI. This is a browser-enforced boundary, not
+cryptographic secrecy: once a sealed read returns, the desk's JS heap holds the
+floors for solving, and in BYOK / Flow 2 an LLM provider may see tool results. See
+`README.md` for the full boundary.
 
 ## Decision
 
@@ -65,8 +69,13 @@ never appear in a tool argument, a tool result, or a rendered surface.
 
 ## Consequences
 
-- The model calls `solve_coalition({})` and reads a short summary; it cannot echo
-  or leak the sealed payload, because it never holds it.
+- The model calls `solve_coalition({})` and reads a short summary; it never has the
+  sealed payload in its arguments, so it cannot echo it.
+- Floors reach the desk's browser only through the same-origin bridge read, and
+  `apps/coldrelay-desk/public/site.js` (`stripSealedReserves`) strips them from the
+  results it returns to the model.
+  Floors are not hidden from a local user inspecting the page, or from a non-browser
+  client that forges fetch-metadata headers.
 - The desk and the assistant share one store instance (one `/js/desk-store.js`
   URL), so a solve run from either sees the same packed coalition.
 - Adding a new peer means teaching the runner to ingest its read into the store,

@@ -1,5 +1,5 @@
 ---
-description: How to build, verify, and locally serve the four ColdRelay origins with the Task 3 scripts.
+description: How to build, verify, and locally serve the four ColdRelay origins with the cross-origin build, verify, and cluster scripts.
 universe: live
 covers:
   - scripts/build-all.mjs
@@ -59,10 +59,24 @@ Cloudflare Pages site and check it against the Open Agentic Web profile.
   agent-manifest.json URLs (one per origin root) from `resolveOrigins('local')`
   until HTTP 200 before launching Chromium.
 
+## Edge and browser entry points
+
+- Per-app scripts: `apps/nordic-biovault/app.js`, `apps/meridian-pharmahub/app.js`,
+  and `apps/cryoroute-carrier/app.js`.
+- Cloudflare Pages edge gate, one pair per peer: `apps/nordic-biovault/public/_worker.js`,
+  `apps/nordic-biovault/public/_routes.json`, `apps/meridian-pharmahub/public/_worker.js`,
+  `apps/meridian-pharmahub/public/_routes.json`, `apps/cryoroute-carrier/public/_worker.js`,
+  and `apps/cryoroute-carrier/public/_routes.json`. They serve sealed reserves only to
+  same-origin bridge reads.
+- Browser scripts: `apps/nordic-biovault/public/site.js`, `apps/meridian-pharmahub/public/site.js`,
+  `apps/cryoroute-carrier/public/site.js`, and the desk copy `apps/coldrelay-desk/public/site.js`,
+  which exports `AssistantMount` with `stripSealedReserves`.
+- Desk types: `apps/coldrelay-desk/src/lib/types.ts`.
+
 ## Change Impact
 
 - **Hits:** `tests/build-scripts.test.mjs` asserts the pure helpers and the peer
-  manifests' scoped public MCP facade metadata; Task 4–7 apps must ship an
+  manifests' scoped public MCP facade metadata; every peer app must ship an
   `apps/<dir>/agentic.config.json` for discovery.
 - **Does not hit:** `vendor/agentic-web/**`, which is copied verbatim and never edited.
 - **External consumers:** the Cloudflare Pages deploy reads each `dist` at deploy time.

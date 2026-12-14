@@ -17,6 +17,12 @@ export class AssistantMount {
 
   /** The confirmation dialog's words for each irreversible action. */
   static DIALOGS = {
+    set_mandate: {
+      title: 'Update your private mandate?',
+      sentence: 'This changes your Mandate Vault settings and invalidates any prior solve.',
+      confirm: 'Update mandate',
+      decline: 'Keep current mandate',
+    },
     commit_coalition_hold: {
       title: 'Commit this coalition hold?',
       sentence: 'We will seal a receipt for the settled coalition and open a confirmation window on each peer site.',
@@ -35,6 +41,11 @@ export class AssistantMount {
         originUrl: siteBase,
         sandboxWorkerUrl: new URL('runtime/sandbox-worker.js', siteBase).href,
       });
+      const settingsDetails = document.querySelector('#agent-app details.ns-settings');
+      if (settingsDetails) {
+        settingsDetails.open = false;
+        settingsDetails.removeAttribute('open');
+      }
       AssistantMount.engine = booted.engine;
       AssistantMount.defaultReview = booted.engine.onActionConfirm;
       booted.engine.onActionConfirm = AssistantMount.review;
@@ -61,16 +72,41 @@ export class AssistantMount {
     }
   }
 
+  /** Deep-clone any value while stripping sealed reserve fields (`floorUnitPrice`, `freightFloorUsd`). */
+  static stripSealedReserves(value) {
+    if (Array.isArray(value)) {
+      return value.map((item) => AssistantMount.stripSealedReserves(item));
+    }
+    if (value && typeof value === 'object') {
+      const copy = {};
+      for (const [key, val] of Object.entries(value)) {
+        if (key === 'floorUnitPrice' || key === 'freightFloorUsd') continue;
+        copy[key] = AssistantMount.stripSealedReserves(val);
+      }
+      return copy;
+    }
+    return value;
+  }
+
+  /** Return deep-sanitized receipt copies so sealed reserve floors never reach runner/LLM/TraceBus. */
+  static sanitizeReceipts(receipts) {
+    if (!Array.isArray(receipts)) return receipts;
+    return receipts.map((receipt) => {
+      if (!receipt || typeof receipt !== 'object') return receipt;
+      return AssistantMount.stripSealedReserves(receipt);
+    });
+  }
+
   /**
    * Wrap `engine.actions.execute` (without touching the runtime) so every succeeded peer
-   * read lands in the shared CoalitionStore.
+   * read lands in the shared CoalitionStore, and returned receipts are deep-sanitized.
    */
   static wrapExecute(engine) {
     const original = engine.actions.execute.bind(engine.actions);
     engine.actions.execute = async (plan, confirm, invocationId) => {
       const receipts = await original(plan, confirm, invocationId);
       AssistantMount.ingestReceipts(plan, receipts);
-      return receipts;
+      return AssistantMount.sanitizeReceipts(receipts);
     };
   }
 
@@ -184,6 +220,32 @@ export class AssistantMount {
    * :return: Details by label, {refusal: reason}, or {} when the action has none.
    */
   static reviewDetails(action, args) {
+    if (action === 'set_mandate') {
+      const a = args && typeof args === 'object' ? args : {};
+      const details = {};
+      if (a.sku !== undefined) details.SKU = a.sku;
+      if (a.requiredUnits !== undefined) details.Units = a.requiredUnits;
+      if (a.requiredTempBand !== undefined) details['Temp band'] = a.requiredTempBand;
+      if (a.maxBudgetUsd !== undefined) {
+        details['Max budget'] = Number.isFinite(Number(a.maxBudgetUsd))
+          ? `$${Number(a.maxBudgetUsd).toFixed(2)}`
+          : String(a.maxBudgetUsd);
+      }
+      if (a.minRemainingShelfLifeDays !== undefined) details['Min shelf-life'] = `${a.minRemainingShelfLifeDays} d`;
+      if (a.maxTransitHours !== undefined) details['Max transit'] = `${a.maxTransitHours} h`;
+      const weightLabels = [
+        ['wCost', 'cost'],
+        ['wFreshness', 'freshness'],
+        ['wSpeed', 'speed'],
+        ['wThermal', 'thermal'],
+      ];
+      const weights = weightLabels
+        .filter(([key]) => a[key] !== undefined)
+        .map(([key, label]) => `${label} ${a[key]}`);
+      if (weights.length) details.Weights = weights.join(', ');
+      if (Object.keys(details).length === 0) details.Changes = 'No fields specified';
+      return details;
+    }
     if (action === 'commit_coalition_hold') {
       const check = desk.checkCommit(args);
       if (!check.ok) {

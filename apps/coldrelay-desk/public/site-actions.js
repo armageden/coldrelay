@@ -49,7 +49,7 @@ export class SiteActions {
     return {
       name: 'set_mandate',
       description: 'Update the buyer mandate: SKU, required units, temperature band, budget, minimum remaining shelf life, transit ceiling, and the four preference weights (which are normalized to sum to 1). This edits the private mandate vault and bumps the version. Returns the new version and the SKU and units.',
-      effect: 'write',
+      effect: 'irreversible',
       inputSchema: {
         type: 'object',
         additionalProperties: false,
@@ -68,7 +68,7 @@ export class SiteActions {
       },
       execute: (args) => {
         const result = store.setMandate(args);
-        notifyUpdate();
+        if (result.ok) notifyUpdate();
         return result;
       },
     };

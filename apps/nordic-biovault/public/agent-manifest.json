@@ -12,7 +12,6 @@
       "sample_queries": [
         "Which insulin lots do you hold, and how much is left?",
         "What is the remaining shelf life and temperature band for lot NB-INS-01?",
-        "Can you quote your sealed offer for INS-GLAR-100?",
         "Can you deliver an order to a patient's home today?"
       ]
     }

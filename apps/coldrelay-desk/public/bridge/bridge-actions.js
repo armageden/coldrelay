@@ -29,7 +29,18 @@ export class BridgeActions {
       availability: 'bridge',
       callerOrigins: BridgeActions.CALLERS,
       inputSchema: { type: 'object', properties: {}, additionalProperties: false },
-      execute: () => store.getDeskState(),
+      execute: () => {
+        const state = store.getDeskState();
+        return {
+          sku: state.sku,
+          requiredUnits: state.requiredUnits,
+          requiredTempBand: state.requiredTempBand,
+          maxTransitHours: state.maxTransitHours,
+          version: state.version,
+          peersConnected: state.peersConnected,
+          solved: Boolean(state.lastSummary),
+        };
+      },
     };
   }
 }

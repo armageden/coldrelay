@@ -4,3 +4,4 @@ dist/
 *.tsbuildinfo
 .wrangler/
 .mimosa/
+.freebuff/
