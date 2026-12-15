@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": false,
   "type": "module",
-  "description": "Zero-dependency, browser-native multi-party multi-issue coalition arbiter: 4D Pareto frontier, generalized Nash bargaining, and WebCrypto SHA-256/ECDSA receipts.",
+  "description": "Zero-dependency, browser-native multi-party multi-issue coalition arbiter: 4D Pareto frontier, cost-weighted bilateral price split, equal-power Nash coalition ranking, and WebCrypto SHA-256/ECDSA receipts.",
   "license": "MIT",
   "exports": {
     ".": {

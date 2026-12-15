@@ -10,7 +10,7 @@ symbols:
   - CoalitionStore
   - solveCoalitions
   - buildSanitizedPeerRequest
-last_verified: 2026-12-15
+last_verified: 2026-12-16
 ---
 
 **Back:** [00-overview](./00-overview.md)
@@ -78,13 +78,16 @@ confidentiality from the provider. See `README.md` for the full boundary.
   bumping the desk version or invalidating the solve. Solver-affecting edits
   still bump it.
 - Flow 2 validates supplier bundle and per-offer `pickupHub` values against the
-  role in the action plan, then `AssistantMount.wrapExecute` applies
-  `stripSealedReserves` and per-action field allowlists before returning sealed
-  read results to the LLM runner or TraceBus.
+  role in the action plan, and validates carrier quote/lane reads against the
+  CryoRoute origin before ingestion. `AssistantMount.wrapExecute` applies
+  `stripSealedReserves` and per-action field allowlists to sealed offers/routes
+  and public catalogs/lanes before returning peer-read results to the LLM runner
+  or TraceBus.
 - The desk persists `peerWrites` beside receipts and captures each peer
-  window's latest status/reference with `recordPeerWriteResult`, so reloading
-  the buyer origin does not strand an already sealed coalition without its
-  confirmation controls.
+  window's status/reference with `recordPeerWriteResult`. A confirmed write is
+  immutable and cannot adopt later peer versions; unconfirmed failures can still
+  advance same-receipt siblings. The ledger enables writes only after receipt
+  verification and keeps confirmed, invalid, and expired controls disabled.
 - Reset clears `knownPeerVersions` because resetting a peer can restore its
   version to 1. When a peer refusal supplies a valid integer `currentVersion`,
   the target and unconfirmed same-receipt sibling writes adopt it so the visitor

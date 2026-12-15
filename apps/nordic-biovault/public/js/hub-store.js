@@ -181,6 +181,9 @@ export class HubStore {
     if (!Number.isFinite(agreedUnitPrice) || agreedUnitPrice < 0) {
       return { ok: false, reason: 'The agreed unit price must be a finite, non-negative USD amount. Ask for a fresh quote.' };
     }
+    if (agreedUnitPrice > lot.listUnitPrice) {
+      return { ok: false, reason: `Agreed unit price $${round2(agreedUnitPrice).toFixed(2)} exceeds the list price for ${lotId}.` };
+    }
     const floor = resolvedFloor !== undefined ? resolvedFloor : lot.floorUnitPrice;
     if (!Number.isFinite(floor) || floor < 0) {
       return { ok: false, reason: `Sealed reserve floor is unavailable for ${lotId}; refusing to hold without a verified floor.` };

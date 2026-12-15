@@ -37,13 +37,13 @@ const SKU_QUERIES: Record<string, SkuQuery> = {
   },
   'MCV4-CONJ-10': {
     endpointLabel: 'U.S. FDA NDC Directory API',
-    url: 'https://api.fda.gov/drug/ndc.json?search=generic_name:meningococcal&limit=1',
+    url: 'https://api.fda.gov/drug/ndc.json?search=generic_name:%22Meningococcal+(Groups+A,+C,+Y+and+W-135)+Oligosaccharide+Diphtheria+CRM197+Conjugate+Vaccine%22&limit=1',
     fallback: {
-      productName: 'Meningococcal conjugate vaccine (Groups A, B, C, W, Y)',
-      genericName: 'Meningococcal (Groups A, B, C, W, Y)',
-      detail: 'NDC 0069-0600 · 2-8°C',
+      productName: 'Meningococcal conjugate vaccine (Groups A, C, Y, W-135)',
+      genericName: 'Meningococcal (Groups A, C, Y, W-135)',
+      detail: 'NDC 58160-827 · 2-8°C',
       company: 'Manufacturer not specified',
-      updated: '2023-11-27',
+      updated: '2022-12-09',
     },
   },
   'RAB-IG-150': {
@@ -87,10 +87,13 @@ export function parseFdaResponse(sku: string, payload: unknown): FdaSignal | nul
     (typeof first.company_name === 'string' && first.company_name)
     || (typeof first.labeler_name === 'string' && first.labeler_name)
     || cfg.fallback.company;
-  const updated =
+  const rawUpdated =
     (typeof first.update_date === 'string' && first.update_date)
     || (typeof first.marketing_start_date === 'string' && first.marketing_start_date)
     || cfg.fallback.updated;
+  const updated = /^\d{8}$/.test(rawUpdated)
+    ? `${rawUpdated.slice(0, 4)}-${rawUpdated.slice(4, 6)}-${rawUpdated.slice(6)}`
+    : rawUpdated;
 
   const productName = brand && generic && !brand.toLowerCase().includes(generic.toLowerCase())
     ? `${brand} (${generic})`

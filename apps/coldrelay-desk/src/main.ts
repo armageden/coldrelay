@@ -287,6 +287,9 @@ async function runArbiter(): Promise<void> {
       log('Local rogue-peer simulation injected: bait lot ($1.50/u, 4 d, 6.5 h excursion) + inert injection text blocked by deterministic gates.');
     }
     render();
+    if (window.innerWidth <= 1100) {
+      el('pareto').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
     setStatus(result && result.feasible
       ? `Coalition feasible: ${result.nashWinner ? result.nashWinner.hubs.join(' + ') : 'no winner'}.`
       : 'No peer offers collected, or the mandate is infeasible.');
@@ -357,7 +360,7 @@ async function commitHold(): Promise<void> {
     selectedCoalitionId = null;
     log(`Sealed receipt for ${winner.coalitionId}${winner === result.nashWinner ? '' : ' (selected coalition)'}.`);
     render();
-    setStatus(`Sealed. Version ${outcome.newVersion}. Confirm each hold on its peer site below.`);
+    setStatus(`Sealed. Version ${outcome.newVersion}. Confirm each hold on its peer site in the Receipt Ledger.`);
   } finally {
     commitRunning = false;
     syncResetButton();

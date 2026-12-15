@@ -12,7 +12,7 @@ symbols:
   - stripClientReserves
   - verifyRuntimeIntegrity
   - buildClusterSpecs
-last_verified: 2026-12-15
+last_verified: 2026-12-16
 ---
 
 **Back:** [00-overview](./00-overview.md)
@@ -49,7 +49,9 @@ Cloudflare Pages site and check it against the Open Agentic Web profile.
   `__ORIGIN_`/`TODO` tokens, and on `--target prod` asserts that every peer ships
   an edge worker and route map (from `apps/nordic-biovault/public/_worker.js`,
   `apps/nordic-biovault/public/_routes.json`, and their peer twins) and contains
-  zero numeric reserve floors in its built hub or carrier store. The `<placeholder>`
+  zero numeric reserve floors in its built hub or carrier store. For either
+  target it also checks the desk's built `allowed_peers` and each peer bridge's
+  desk origin against that target, rejecting opposite-target origins. The `<placeholder>`
   scan runs on `.json`/`.hocon` only (HTML tags in JS are literals, not placeholders),
   and `dist/runtime` is skipped because `verifyRuntimeIntegrity` already proves
   it byte-identical.
@@ -59,7 +61,8 @@ Cloudflare Pages site and check it against the Open Agentic Web profile.
 - `tests/e2e/cross-origin.test.mjs` reuses a running cluster when one answers
   and otherwise spawns `scripts/dev-cluster.mjs` and polls the four
   agent-manifest.json URLs (one per origin root) from `resolveOrigins('local')`
-  until HTTP 200 before launching Chromium.
+  until HTTP 200 before launching Chromium. If a desk dist manifest exists, it
+  must include the local Nordic origin before the test reuses or starts the cluster.
 
 ## Edge and browser entry points
 

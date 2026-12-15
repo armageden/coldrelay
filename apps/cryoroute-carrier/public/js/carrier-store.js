@@ -191,6 +191,9 @@ export class CarrierStore {
     if (!Number.isFinite(agreedFreightUsd) || agreedFreightUsd < 0) {
       return { ok: false, reason: 'The agreed freight must be a finite, non-negative USD amount. Ask for a fresh quote.' };
     }
+    if (agreedFreightUsd > leg.freightListUsd) {
+      return { ok: false, reason: `Agreed freight $${round2(agreedFreightUsd).toFixed(2)} exceeds the list freight for ${legId}.` };
+    }
     const floor = resolvedFloor !== undefined ? resolvedFloor : leg.freightFloorUsd;
     if (!Number.isFinite(floor) || floor < 0) {
       return { ok: false, reason: `Sealed freight reserve is unavailable for ${legId}; refusing to dispatch without a verified floor.` };

@@ -109,7 +109,12 @@ function hasValidPayloadShape(payload: ReceiptPayload): boolean {
   if (!hasExactKeys(payload, ['mandateHash', 'coalitionPlan', 'exactPrices', 'expectedVersion', 'totalCostUsd', 'expiresAt'])) return false;
   if (typeof payload.mandateHash !== 'string' || payload.mandateHash.length === 0) return false;
   if (!Number.isInteger(payload.expectedVersion) || payload.expectedVersion < 0) return false;
-  if (typeof payload.totalCostUsd !== 'number' || !Number.isFinite(payload.totalCostUsd) || payload.totalCostUsd < 0) {
+  if (
+    typeof payload.totalCostUsd !== 'number' ||
+    !Number.isFinite(payload.totalCostUsd) ||
+    payload.totalCostUsd < 0 ||
+    !(Math.abs(payload.totalCostUsd * 100 - Math.round(payload.totalCostUsd * 100)) <= 1e-9)
+  ) {
     return false;
   }
   const exactPrices = payload.exactPrices;
@@ -125,7 +130,8 @@ function hasValidPayloadShape(payload: ReceiptPayload): boolean {
   if (
     typeof exactPrices.agreedFreightUsd !== 'number' ||
     !Number.isFinite(exactPrices.agreedFreightUsd) ||
-    exactPrices.agreedFreightUsd < 0
+    exactPrices.agreedFreightUsd < 0 ||
+    !(Math.abs(exactPrices.agreedFreightUsd * 100 - Math.round(exactPrices.agreedFreightUsd * 100)) <= 1e-9)
   ) {
     return false;
   }
@@ -138,7 +144,11 @@ function hasValidPayloadShape(payload: ReceiptPayload): boolean {
   if (typeof plan.legId !== 'string' || plan.legId.length === 0) return false;
   if (!Array.isArray(plan.hubs) || plan.hubs.length === 0) return false;
   if (plan.hubs.some((hub) => typeof hub !== 'string' || hub.length === 0)) return false;
+  const planHubs = new Set(plan.hubs);
+  if (planHubs.size !== plan.hubs.length) return false;
   if (!Array.isArray(plan.allocations) || plan.allocations.length === 0) return false;
+  const allocationHubs = new Set<string>();
+  const lotIds = new Set<string>();
   for (const allocation of plan.allocations) {
     if (!allocation || typeof allocation !== 'object' || Array.isArray(allocation)) return false;
     if (!hasExactKeys(allocation, ['lotId', 'hubId', 'units', 'agreedUnitPrice'])) return false;
@@ -148,15 +158,20 @@ function hasValidPayloadShape(payload: ReceiptPayload): boolean {
     if (
       typeof allocation.agreedUnitPrice !== 'number' ||
       !Number.isFinite(allocation.agreedUnitPrice) ||
-      allocation.agreedUnitPrice < 0
+      allocation.agreedUnitPrice < 0 ||
+      !(Math.abs(allocation.agreedUnitPrice * 100 - Math.round(allocation.agreedUnitPrice * 100)) <= 1e-9)
     ) {
       return false;
     }
+    if (lotIds.has(allocation.lotId)) return false;
+    lotIds.add(allocation.lotId);
+    allocationHubs.add(allocation.hubId);
   }
-  const computedCents = Math.round((
-    plan.allocations.reduce((sum, allocation) => sum + allocation.units * allocation.agreedUnitPrice, 0)
-    + exactPrices.agreedFreightUsd
-  ) * 100);
+  if (planHubs.size !== allocationHubs.size || [...planHubs].some((hub) => !allocationHubs.has(hub))) return false;
+  const computedCents = plan.allocations.reduce(
+    (sum, allocation) => sum + Math.round(allocation.agreedUnitPrice * 100) * allocation.units,
+    Math.round(exactPrices.agreedFreightUsd * 100),
+  );
   if (Math.round(payload.totalCostUsd * 100) !== computedCents) return false;
   return true;
 }

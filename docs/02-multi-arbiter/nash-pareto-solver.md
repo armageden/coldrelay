@@ -9,7 +9,7 @@ symbols:
   - verifyCoalitionReceipt
   - COLDCHAIN_CATALOG
   - NASH_ALPHA
-last_verified: 2026-12-15
+last_verified: 2026-12-16
 ---
 
 **Back:** [00-overview](./00-overview.md)
@@ -36,11 +36,12 @@ non-dominated frontier plus the Nash-optimal winner.
   a positive finite number, else the result fails closed (`CAPACITY_INSUFFICIENT`
   for units, `BUDGET_INSUFFICIENT` for budget).
 - **Reserve-floor validation.** Supplier lots with invalid `floorUnitPrice` or
-  `listUnitPrice < floorUnitPrice` are excluded from allocation plans; carrier
-  legs with invalid `freightFloorUsd` or `freightListUsd < freightFloorUsd` are
-  rejected. When invalid prices make a candidate infeasible, the result records
-  `INVALID_RESERVE_FLOOR`; it is never coerced to zero. The solve fails closed
-  with its rejection reasons when no valid coalition remains.
+  a cent-ceiled floor above `listUnitPrice` are excluded from allocation plans;
+  carrier legs with invalid `freightFloorUsd` or a cent-ceiled floor above
+  `freightListUsd` are rejected. This ensures settlement cents cannot exceed the
+  peer's list ceiling. When invalid prices make a candidate infeasible, the result
+  records `INVALID_RESERVE_FLOOR`; it is never coerced to zero. The solve fails
+  closed with its rejection reasons when no valid coalition remains.
 - **Weight validation.** `wCost + wFreshness + wSpeed + wThermal` must equal
   `1` within tolerance, else the result fails closed with `INVALID_WEIGHTS`.
 - **Transit-limit rejection.** A leg with `transitHours > mandate.maxTransitHours`
@@ -86,8 +87,10 @@ non-dominated frontier plus the Nash-optimal winner.
   `AssistantMount.wrapExecute` strips these fields from Flow 2 receipts before
   returning them to the LLM runner or TraceBus.
 - **Receipt arithmetic and verification.** Before signing,
-  `sealCoalitionReceipt` rejects an invalid payload, an invalid `expiresAt`, or a
-  `totalCostUsd` that differs from allocation lines plus freight in integer cents.
+  `sealCoalitionReceipt` rejects an invalid payload, duplicate lot IDs, duplicate
+  or mismatched plan/allocation hubs, sub-cent unit prices, freight, or total cost,
+  an invalid `expiresAt`, or a `totalCostUsd` that differs from allocation lines
+  plus freight in integer cents.
   The payload, `exactPrices`, `coalitionPlan`, and each allocation record have
   strict exact-key allowlists, so reserve-floor fields and other extra payload
   keys are rejected. Canonical JSON also rejects sparse arrays and unsafe record

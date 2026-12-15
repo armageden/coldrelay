@@ -103,6 +103,10 @@ export class AssistantMount {
         sanitized.result = AssistantMount.sanitizeSupplierBundle(receipt.result);
       } else if (entry?.name === 'quote_cold_route') {
         sanitized.result = AssistantMount.sanitizeCarrierQuotes(receipt.result);
+      } else if (entry?.name === 'get_hub_catalog') {
+        sanitized.result = AssistantMount.sanitizeHubCatalog(receipt.result);
+      } else if (entry?.name === 'get_carrier_lanes') {
+        sanitized.result = AssistantMount.sanitizeCarrierLanes(receipt.result);
       }
       return sanitized;
     });
@@ -154,6 +158,55 @@ export class AssistantMount {
     });
   }
 
+  static sanitizeHubCatalog(result) {
+    if (!result || typeof result !== 'object' || Array.isArray(result)) return null;
+    const catalog = {};
+    for (const key of ['hubId', 'pickupHub']) {
+      if (typeof result[key] === 'string') catalog[key] = result[key];
+    }
+    if (Number.isInteger(result.version) && result.version >= 0) catalog.version = result.version;
+    if (Array.isArray(result.lots)) {
+      catalog.lots = result.lots.map((lot) => {
+        if (!lot || typeof lot !== 'object' || Array.isArray(lot)) return null;
+        const clean = {};
+        for (const key of ['lotId', 'sku', 'tempBand', 'pickupHub']) {
+          if (typeof lot[key] === 'string') clean[key] = lot[key];
+        }
+        for (const key of ['unitsAvailable', 'listUnitPrice', 'remainingShelfLifeDays']) {
+          if (Number.isFinite(lot[key])) clean[key] = lot[key];
+        }
+        return clean;
+      });
+    }
+    return catalog;
+  }
+
+  static sanitizeCarrierLanes(result) {
+    if (!result || typeof result !== 'object' || Array.isArray(result)) return null;
+    const carrier = {};
+    if (typeof result.carrierId === 'string') carrier.carrierId = result.carrierId;
+    if (Number.isInteger(result.version) && result.version >= 0) carrier.version = result.version;
+    if (Array.isArray(result.lanes)) {
+      carrier.lanes = result.lanes.map((lane) => {
+        if (!lane || typeof lane !== 'object' || Array.isArray(lane)) return null;
+        const clean = {};
+        for (const key of ['legId', 'kind']) {
+          if (typeof lane[key] === 'string') clean[key] = lane[key];
+        }
+        for (const key of ['freightListUsd', 'transitHours', 'predictedExcursionHours', 'slotsAvailable']) {
+          if (Number.isFinite(lane[key])) clean[key] = lane[key];
+        }
+        for (const key of ['hubsCovered', 'tempBandSupported']) {
+          if (Array.isArray(lane[key]) && lane[key].every((item) => typeof item === 'string')) {
+            clean[key] = [...lane[key]];
+          }
+        }
+        return clean;
+      });
+    }
+    return carrier;
+  }
+
   /**
    * Wrap `engine.actions.execute` (without touching the runtime) so every succeeded peer
    * read lands in the shared CoalitionStore, and returned receipts are deep-sanitized.
@@ -201,14 +254,21 @@ export class AssistantMount {
           }
         }
         changed = desk.ingestSupplierBundle(result) || changed;
-      } else if (name === 'quote_cold_route' || (Array.isArray(result) && result[0] && result[0].legId)) {
+      } else if (name === 'quote_cold_route') {
+        if (normalizeOrigin(entry?.base) !== normalizeOrigin('__ORIGIN_CRYOROUTE__')) {
+          throw new Error(`Unexpected carrier quote origin "${entry?.base ?? ''}".`);
+        }
         changed = desk.ingestCarrierQuotes(result) || changed;
-      } else if (result && typeof result === 'object' && Number.isInteger(result.version)
-        && (name === 'get_carrier_lanes' || result.carrierId)) {
+      } else if (name === 'get_carrier_lanes') {
+        if (normalizeOrigin(entry?.base) !== normalizeOrigin('__ORIGIN_CRYOROUTE__')) {
+          throw new Error(`Unexpected carrier lanes origin "${entry?.base ?? ''}".`);
+        }
         // The lanes read reports the carrier's own version, which the dispatch write pins.
         // A null or result-less lanes receipt carries no version, so it changes nothing.
-        desk.ingestCarrierVersion(result.version);
-        changed = true;
+        if (result && typeof result === 'object' && Number.isInteger(result.version)) {
+          desk.ingestCarrierVersion(result.version);
+          changed = true;
+        }
       }
     }
     if (changed) AssistantMount.announceUpdate();

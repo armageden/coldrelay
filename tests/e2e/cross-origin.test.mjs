@@ -17,6 +17,7 @@
 import { after, before, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -80,6 +81,18 @@ async function waitForOrigins(deadlineMs) {
 }
 
 before(async () => {
+  const deskManifestPath = join(ROOT, 'apps/coldrelay-desk/dist/agent-manifest.json');
+  if (existsSync(deskManifestPath)) {
+    let manifest;
+    try {
+      manifest = JSON.parse(readFileSync(deskManifestPath, 'utf8'));
+    } catch {
+      throw new Error('apps/coldrelay-desk/dist is not built for local target; run npm run build:all first');
+    }
+    if (!Array.isArray(manifest.allowed_peers) || !manifest.allowed_peers.includes(origins.nordic)) {
+      throw new Error('apps/coldrelay-desk/dist is not built for local target; run npm run build:all first');
+    }
+  }
   if (!(await allOriginsRespond())) {
     cluster = spawn('node', [join(ROOT, 'scripts/dev-cluster.mjs')], {
       cwd: ROOT,
@@ -408,6 +421,52 @@ describe('ColdRelay 4-origin E2E (local cluster)', () => {
         (await page.locator('#pareto svg circle.dot.dominated').count()) >= 1,
         'the chart plots the dominated solo deals beside the winner',
       );
+      const soloPoint = await page.evaluate(() => {
+        const result = globalThis.coldrelayDesk.getLastResult();
+        const solo = result.candidates
+          .filter((candidate) => candidate.hubs.length === 1)
+          .reduce((best, candidate) => !best || candidate.totalCostUsd < best.totalCostUsd ? candidate : best, null);
+        const collision = result.candidates.find((candidate) =>
+          candidate !== solo && candidate.hubs.length > 1 && !result.paretoFrontier.includes(candidate));
+        const previousCost = collision.totalCostUsd;
+        const previousShelf = collision.effectiveShelfLifeDays;
+        const frontierLength = result.paretoFrontier.length;
+        try {
+          collision.totalCostUsd = solo.totalCostUsd;
+          collision.effectiveShelfLifeDays = solo.effectiveShelfLifeDays;
+          result.paretoFrontier.push(collision);
+          window.dispatchEvent(new Event('coldrelay:update'));
+        const costs = result.candidates.map((candidate) => candidate.totalCostUsd);
+        const shelves = result.candidates.map((candidate) => candidate.effectiveShelfLifeDays);
+        const minCost = Math.min(...costs);
+        const maxCost = Math.max(...costs) || minCost + 1;
+        const minShelf = Math.min(...shelves);
+        const maxShelf = Math.max(...shelves) || minShelf + 1;
+        const expectedX = Math.max(58, Math.min(402, 48 + ((solo.totalCostUsd - minCost) / (maxCost - minCost || 1)) * 364));
+        const expectedY = Math.max(58, Math.min(272, 272 - ((solo.effectiveShelfLifeDays - minShelf) / (maxShelf - minShelf || 1)) * 224));
+        const dot = [...document.querySelectorAll('#pareto svg circle.dot')]
+          .find((candidate) => candidate.dataset.coalitionId === solo.coalitionId);
+        return {
+          x: Number(dot.getAttribute('cx')),
+          y: Number(dot.getAttribute('cy')),
+          expectedX,
+          expectedY,
+          cost: solo.totalCostUsd,
+          title: dot.querySelector('title').textContent,
+          dotColor: getComputedStyle(document.querySelector('#pareto svg circle.dot.dominated')).fill,
+          legendColor: getComputedStyle(document.querySelector('#pareto .pareto-legend .swatch.dominated')).backgroundColor,
+        };
+        } finally {
+          collision.totalCostUsd = previousCost;
+          collision.effectiveShelfLifeDays = previousShelf;
+          result.paretoFrontier.splice(frontierLength, 1);
+          window.dispatchEvent(new Event('coldrelay:update'));
+        }
+      });
+      assert.ok(Math.abs(soloPoint.x - soloPoint.expectedX) < 1e-6, 'best solo keeps its exact landed-cost coordinate');
+      assert.ok(Math.abs(soloPoint.y - soloPoint.expectedY) < 1e-6, 'best solo keeps its exact shelf-life coordinate');
+      assert.ok(soloPoint.title.includes(`$${soloPoint.cost.toFixed(2)}`), 'Pareto tooltip prices use two decimal places');
+      assert.equal(soloPoint.legendColor, soloPoint.dotColor, 'dominated legend swatch matches the plotted dot color');
       const breakdown = await readBreakdown(page);
       assert.match(breakdown.badge, /Nash recommendation/, 'the winner stays clearly badged');
       assert.match(breakdown.title, /^nordic \+ meridian via CR-MILKRUN-28$/);
@@ -507,6 +566,10 @@ describe('ColdRelay 4-origin E2E (local cluster)', () => {
 
       // Sealed receipt: ECDSA badge, SHA-256 digest, per-peer write buttons.
       await page.waitForSelector('#ledger .badge.verified', { timeout: 30000 });
+      assert.match(
+        (await page.locator('#status').textContent()) ?? '',
+        /Confirm each hold on its peer site in the Receipt Ledger\./,
+      );
       const ledger = (await page.locator('#ledger').textContent()) ?? '';
       assert.match(ledger, /✓ Local ECDSA P-256 verified \(self-signed\)/);
       assert.match(ledger, /SHA-256: [0-9a-f]{64}/);
@@ -581,6 +644,13 @@ describe('ColdRelay 4-origin E2E (local cluster)', () => {
       assert.match(
         (await page.locator('#ledger .badge.invalid').textContent()) ?? '',
         /✕ Receipt tampered/,
+      );
+      const peerButtons = page.locator('#ledger .peer-button');
+      assert.ok(await peerButtons.count() > 0, 'the tampered receipt has peer write buttons');
+      assert.equal(
+        await peerButtons.evaluateAll((buttons) => buttons.every((button) => button.disabled)),
+        true,
+        'all peer write buttons are disabled for an invalid receipt',
       );
     } finally {
       assert.deepEqual(signals.pageErrors, [], 'no page errors');
@@ -882,9 +952,11 @@ describe('ColdRelay 4-origin E2E (local cluster)', () => {
     try {
       await page.evaluate(() => {
         window.__consentScrolls = [];
+        window.__paretoScrolls = [];
         const original = Element.prototype.scrollIntoView;
         Element.prototype.scrollIntoView = function patchedScrollIntoView(options) {
           if (this.classList?.contains('ns-consent')) window.__consentScrolls.push(options);
+          if (this.id === 'pareto') window.__paretoScrolls.push(options);
           return original.call(this, options);
         };
       });
@@ -897,6 +969,7 @@ describe('ColdRelay 4-origin E2E (local cluster)', () => {
         scrollWidth: document.documentElement.scrollWidth,
         innerWidth: window.innerWidth,
         consentScrolls: window.__consentScrolls,
+        paretoScrolls: window.__paretoScrolls,
       }));
       assert.ok(
         widths.scrollWidth <= widths.innerWidth,
@@ -906,6 +979,7 @@ describe('ColdRelay 4-origin E2E (local cluster)', () => {
       for (const options of widths.consentScrolls) {
         assert.deepEqual(options, { behavior: 'smooth', block: 'nearest' });
       }
+      assert.deepEqual(widths.paretoScrolls, [{ behavior: 'smooth', block: 'start' }]);
 
       for (const [role, origin] of [
         ['nordic', origins.nordic],
@@ -931,6 +1005,22 @@ describe('ColdRelay 4-origin E2E (local cluster)', () => {
           `${role} announces reset status`,
         );
       }
+    } finally {
+      assert.deepEqual(signals.pageErrors, [], 'no page errors');
+      assert.deepEqual(signals.corsCspErrors, [], 'no CORS/CSP console errors');
+      await context.close();
+    }
+  });
+
+  test('desktop receipt status points peer confirmations to the Receipt Ledger', async () => {
+    const { context, page, signals } = await openDesk({ viewport: { width: 1440, height: 900 } });
+    try {
+      await runFederation(page, () => 'allow');
+      await commitWinner(page);
+      assert.match(
+        (await page.locator('#status').textContent()) ?? '',
+        /Confirm each hold on its peer site in the Receipt Ledger\./,
+      );
     } finally {
       assert.deepEqual(signals.pageErrors, [], 'no page errors');
       assert.deepEqual(signals.corsCspErrors, [], 'no CORS/CSP console errors');
@@ -1090,12 +1180,56 @@ describe('ColdRelay 4-origin E2E (local cluster)', () => {
       // 2) One real Nordic hold succeeds...
       const firstHold = await placeNordicHold(page);
       assert.match(firstHold, /^✓ HOLD-NB-/, 'the first hold lands');
-      // ...and the same button again is refused by the hub, which bumped its version,
-      // while preserving the earlier confirmed hold reference in the status line.
-      const second = await placeNordicHold(page);
+      assert.equal(
+        await page.locator('#ledger .peer-row:has-text("Nordic") button').first().isDisabled(),
+        true,
+        'a confirmed Nordic write cannot be submitted again',
+      );
+
+      // Add a distinct unconfirmed stale write to prove the hub independently rejects
+      // version 1 after the confirmed hold advanced Nordic to version 2.
+      await page.evaluate(() => {
+        const desk = globalThis.coldrelayDesk;
+        const confirmed = desk.peerWrites.find((write) => write.peerRole === 'nordic' && write.status === 'confirmed');
+        if (!confirmed) throw new Error('the confirmed Nordic write was not recorded');
+        const staleWrite = {
+          ...confirmed,
+          request: `${confirmed.request} (stale retry test)`,
+          args: { ...confirmed.args, expectedVersion: 1 },
+          status: undefined,
+          reference: undefined,
+          error: undefined,
+        };
+        desk.peerWrites.push(staleWrite);
+        globalThis.dispatchEvent(new Event('coldrelay:update'));
+      });
+      const staleRow = page.locator('#ledger .peer-row:has-text("Nordic")').nth(1);
+      await staleRow.waitFor({ timeout: 30000 });
+      const staleRequest = (await staleRow.locator('.peer-request').textContent()) ?? '';
+      const popupPromise = page.waitForEvent('popup', { timeout: 30000 });
+      await staleRow.locator('button').click();
+      const prompt = page.locator('.ns-action-window').last();
+      await prompt.waitFor({ timeout: 30000 });
+      await prompt.locator('button[data-d="open"]').click();
+      const popup = await popupPromise;
+      await page.waitForFunction(
+        (request) => [...document.querySelectorAll('#ledger .peer-row')].some((row) => {
+          const currentRequest = row.querySelector('.peer-request')?.textContent ?? '';
+          const status = row.querySelector('.peer-status')?.textContent ?? '';
+          return currentRequest === request && /^✕/.test(status);
+        }),
+        staleRequest,
+        { timeout: 30000 },
+      );
+      const second = (await staleRow.locator('.peer-status').textContent()) ?? '';
+      await popup.close().catch(() => {});
       assert.match(second, /^✕/, 'the second hold is refused');
       assert.match(second, /version/i, 'the refusal names the stale version');
-      assert.ok(second.includes(firstHold.replace(/^✓\s*/, '')), 'confirmed hold code is preserved after failed retry');
+      assert.equal(
+        await page.locator('#ledger .peer-row:has-text("Nordic")').first().locator('.peer-status').textContent(),
+        firstHold,
+        'the original confirmed hold reference remains visible',
+      );
     } finally {
       assert.deepEqual(signals.pageErrors, [], 'no page errors');
       assert.deepEqual(signals.corsCspErrors, [], 'no CORS/CSP console errors');

@@ -228,6 +228,32 @@ test('place_lot_hold fails closed on a non-finite or negative price and total', 
   }
 });
 
+test('place_lot_hold rejects an agreed price above the lot list price without mutating state', () => {
+  const store = new HubStore();
+  const before = store.getState();
+  const lot = before.lots.find((candidate) => candidate.lotId === 'NB-INS-01');
+  const args = {
+    lotId: lot.lotId,
+    units: 100,
+    agreedUnitPrice: 9999,
+    mandateHash: 'sha256:deadbeef',
+    expectedVersion: before.version,
+    expectedTotalUsd: 999900,
+  };
+
+  const check = store.checkLotHold(args);
+  assert.equal(check.ok, false);
+  assert.match(check.reason, /exceeds the list price/);
+  const outcome = store.placeLotHold(args);
+  assert.equal(outcome.ok, false);
+  assert.match(outcome.reason, /exceeds the list price/);
+
+  const after = store.getState();
+  assert.equal(after.version, before.version, 'a refused price does not bump the version');
+  assert.equal(after.lots.find((candidate) => candidate.lotId === lot.lotId).unitsAvailable, lot.unitsAvailable);
+  assert.equal(after.holds.length, 0, 'a refused price records no hold');
+});
+
 test('bridge catalog read is public but sealed reserves and the hold write are desk-only', () => {
   const defs = registeredDefinitions(new HubStore());
   const catalog = defs.get('get_hub_catalog');

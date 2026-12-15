@@ -35,12 +35,12 @@ function validNonNegativeFinite(value) {
 function validLotPrices(lot) {
     return (validNonNegativeFinite(lot.floorUnitPrice) &&
         validNonNegativeFinite(lot.listUnitPrice) &&
-        lot.listUnitPrice >= lot.floorUnitPrice);
+        lot.listUnitPrice >= ceilCents(lot.floorUnitPrice) / 100);
 }
 function validCarrierPrices(leg) {
     return (validNonNegativeFinite(leg.freightFloorUsd) &&
         validNonNegativeFinite(leg.freightListUsd) &&
-        leg.freightListUsd >= leg.freightFloorUsd);
+        leg.freightListUsd >= ceilCents(leg.freightFloorUsd) / 100);
 }
 function validCarrierHubs(leg) {
     if (!Array.isArray(leg.hubsCovered))

@@ -433,6 +433,7 @@ export class ColdRelayDesk {
   recordPeerWriteResult(write, result) {
     const target = this.peerWrites.find((candidate) => candidate === write);
     if (!target) return false;
+    if (target.status === 'confirmed') return false;
     const hasNewVersion = Number.isInteger(result?.newVersion) && result.newVersion >= 0;
     const hasCurrentVersion = Number.isInteger(result?.currentVersion) && result.currentVersion >= 0;
     if (result && result.ok && typeof result.reference === 'string' && result.reference) {

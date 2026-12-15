@@ -150,14 +150,14 @@ export function renderParetoChart(
   svg.append(...ticks);
 
   const winnerId = result.nashWinner ? result.nashWinner.coalitionId : null;
+  const solo = bestSolo(result);
+  const soloId = solo?.coalitionId;
   const rank = (candidate: Candidate) => {
     if (candidate.coalitionId === winnerId) return 2;
-    return result.paretoFrontier.includes(candidate) ? 1 : 0;
+    return result.paretoFrontier.includes(candidate) || candidate.coalitionId === soloId ? 1 : 0;
   };
 
-  // Compute deterministic non-occluding coordinates: winner & frontier claim exact
-  // coordinates first; any clustered dot within 17px gets a small radial offset
-  // inside the plot bounds with a hairline tether back to its exact value.
+  // Keep the best solo's coordinate exact; offset other clustered dots by at most 16px.
   const coordsById = new Map<string, { bx: number; by: number; cx: number; cy: number }>();
   const placedDots: Array<{ cx: number; cy: number }> = [];
   const clampX = (val: number) => Math.max(PAD + 10, Math.min(W - PAD - 10, val));
@@ -169,14 +169,14 @@ export function renderParetoChart(
     (a, b) => rank(b) - rank(a) || a.coalitionId.localeCompare(b.coalitionId),
   );
   const ANGLES = [180, -150, -120, -90, 150, -60, -30, 0, 30, 60, 90, 120].map((deg) => (deg * Math.PI) / 180);
-  const RADII = [18, 26, 34, 42, 50, 58, 68, 78, 88];
+  const RADII = [10, 16];
 
   for (const candidate of placementOrder) {
     const bx = clampX(sx(candidate.totalCostUsd));
     const by = clampY(sy(candidate.effectiveShelfLifeDays));
     let cx = bx;
     let cy = by;
-    if (minDistToPlaced(bx, by) < 17) {
+    if (candidate.coalitionId !== soloId && minDistToPlaced(bx, by) < 17) {
       let best = { cx: bx, cy: by, dist: minDistToPlaced(bx, by) };
       let found = false;
       for (const r of RADII) {
@@ -243,14 +243,13 @@ export function renderParetoChart(
       selectDot();
     });
     const title = svgEl('title', {});
-    title.textContent = `${candidate.coalitionId}\n$${candidate.totalCostUsd} · ${candidate.effectiveShelfLifeDays} d · ${candidate.hubs.join(' + ')}`;
+    title.textContent = `${candidate.coalitionId}\n$${candidate.totalCostUsd.toFixed(2)} · ${candidate.effectiveShelfLifeDays} d · ${candidate.hubs.join(' + ')}`;
     dot.append(title);
     svg.append(dot);
   }
 
   // Permanent labels only on anchor dots: the Nash winner, the selected dot, and the best solo.
   const selected = selectedOf(result, selectedId);
-  const solo = bestSolo(result);
   const anchors: Array<{ candidate: Candidate; text: string }> = [];
   if (result.nashWinner) anchors.push({ candidate: result.nashWinner, text: 'Nash winner' });
   if (selected && selected.coalitionId !== winnerId) anchors.push({ candidate: selected, text: 'Selected' });

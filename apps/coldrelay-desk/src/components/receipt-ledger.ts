@@ -97,6 +97,13 @@ function paintVerificationBadge(
   if (verification.valid) {
     badge.classList.add('verified');
     badge.textContent = '✓ Local ECDSA P-256 verified (self-signed)';
+    card?.querySelectorAll<HTMLButtonElement>('.peer-button').forEach((btn) => {
+      const key = btn.dataset.writeKey ?? '';
+      if (btn.dataset.confirmed !== 'true' && !inFlightWrites.has(key)) {
+        btn.disabled = false;
+        if (btn.title === 'Verifying receipt…') btn.removeAttribute('title');
+      }
+    });
   } else if (verification.reason === 'receipt expired') {
     badge.classList.add('expired');
     badge.textContent = 'Receipt expired (30m TTL)';
@@ -114,6 +121,12 @@ function paintVerificationBadge(
   } else {
     badge.classList.add('invalid');
     badge.textContent = `✕ Receipt invalid: ${verification.reason ?? 'verification failed'}`;
+  }
+  if (!verification.valid && verification.reason !== 'receipt expired') {
+    card?.querySelectorAll<HTMLButtonElement>('.peer-button').forEach((btn) => {
+      btn.disabled = true;
+      btn.title = 'Receipt invalid — confirmation disabled';
+    });
   }
 }
 
@@ -142,6 +155,7 @@ function renderPeerWritesBlock(
   desk: DeskLike,
   openWindow?: (write: PeerWrite) => Promise<{ ok: boolean; reference?: string; reason?: string }>,
   expired = false,
+  blocked = false,
 ): HTMLElement {
   const actions = document.createElement('div');
   actions.className = 'peer-writes';
@@ -152,9 +166,14 @@ function renderPeerWritesBlock(
     button.type = 'button';
     button.className = 'peer-button';
     button.dataset.writeKey = key;
-    button.disabled = expired || inFlightWrites.has(key);
-    if (expired) {
+    button.dataset.confirmed = String(write.status === 'confirmed');
+    button.disabled = expired || write.status === 'confirmed' || inFlightWrites.has(key) || blocked;
+    if (write.status === 'confirmed') {
+      button.title = 'Already confirmed on peer site';
+    } else if (expired) {
       button.title = 'Receipt expired (30m TTL)';
+    } else if (blocked) {
+      button.title = 'Verifying receipt…';
     }
     button.textContent = `${peerLabel(write.peerRole)} · ${write.action === 'place_lot_hold' ? 'Confirm Hold' : 'Book Dispatch'}`;
     const req = document.createElement('span');
@@ -166,7 +185,7 @@ function renderPeerWritesBlock(
     status.setAttribute('aria-live', 'polite');
     paintWriteStatus(status, write);
     button.addEventListener('click', async () => {
-      if (inFlightWrites.has(key) || button.disabled) return;
+      if (inFlightWrites.has(key) || button.disabled || write.status === 'confirmed') return;
       inFlightWrites.add(key);
       button.disabled = true;
       status.textContent = 'Waiting for confirmation…';
@@ -181,13 +200,14 @@ function renderPeerWritesBlock(
         };
       } finally {
         stopScrollWatch();
+        desk.recordPeerWriteResult?.(write, result ?? { ok: false, reason: 'No confirmation' });
         inFlightWrites.delete(key);
-        const cardExpired = Boolean(button.closest('.receipt')?.querySelector('.badge.expired'));
-        if (!cardExpired) {
+        const cardBlocked = Boolean(button.closest('.receipt')?.querySelector('.badge.expired, .badge.invalid'));
+        if (write.status !== 'confirmed' && !cardBlocked) {
           button.disabled = false;
         }
+        if (write.status === 'confirmed') button.title = 'Already confirmed on peer site';
       }
-      desk.recordPeerWriteResult?.(write, result ?? { ok: false, reason: 'No confirmation' });
       paintWriteStatus(status, write, result);
     });
     const row = document.createElement('div');
@@ -247,7 +267,7 @@ export function renderReceiptLedger(
       const receiptWrites = writes.filter((w) => w.receiptDigest === receiptDigest);
       if (receiptWrites.length > 0) {
         for (const w of receiptWrites) matchedWrites.add(w);
-        card.append(renderPeerWritesBlock(receiptWrites, desk, openWindow, expired));
+        card.append(renderPeerWritesBlock(receiptWrites, desk, openWindow, expired, true));
       }
     }
 
@@ -266,6 +286,6 @@ export function renderReceiptLedger(
 
   const orphanedWrites = writes.filter((w) => !matchedWrites.has(w));
   if (orphanedWrites.length > 0) {
-    root.append(renderPeerWritesBlock(orphanedWrites, desk, openWindow));
+    root.append(renderPeerWritesBlock(orphanedWrites, desk, openWindow, false, true));
   }
 }

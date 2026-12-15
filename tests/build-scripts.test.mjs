@@ -6,11 +6,12 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { renderAppTokens, renderTokensInTree, discoverApps, stripClientReserves } from '../scripts/build-all.mjs';
-import { verifyRuntimeIntegrity, findTokenLeaks } from '../scripts/verify-spec.mjs';
+import { verifyApp, verifyRuntimeIntegrity, findTokenLeaks } from '../scripts/verify-spec.mjs';
 import { buildClusterSpecs } from '../scripts/dev-cluster.mjs';
 import { resolveOrigins } from '../scripts/origins.mjs';
 
 const VENDOR_RUNTIME = fileURLToPath(new URL('../vendor/agentic-web/runtime', import.meta.url));
+const ROOT_DIR = fileURLToPath(new URL('../', import.meta.url));
 
 test('renderAppTokens replaces every __ORIGIN_*__ token for local and prod', () => {
   const template =
@@ -139,6 +140,75 @@ test('verifyRuntimeIntegrity fails when a .mimosa entry is present in vendor or 
     assert.match(vendorDirty.reason, /\.mimosa|dot/i);
   } finally {
     rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('verifyApp rejects dist artifacts rendered for the other target', () => {
+  for (const [target, renderedTarget] of [['local', 'prod'], ['prod', 'local']]) {
+    const expectedOrigins = resolveOrigins(target);
+    const renderedOrigins = resolveOrigins(renderedTarget);
+    const tmp = mkdtempSync(join(tmpdir(), 'coldrelay-origin-parity-'));
+    try {
+      const deskDir = join(tmp, 'desk');
+      const deskDist = join(deskDir, 'dist');
+      mkdirSync(deskDist, { recursive: true });
+      writeFileSync(join(deskDist, 'agent-manifest.json'), JSON.stringify({
+        allowed_peers: [renderedOrigins.nordic, renderedOrigins.meridian, renderedOrigins.cryoroute],
+      }));
+      const deskFailures = verifyApp(
+        { dir: deskDir, config: { role: 'desk', network: 'coldrelay_desk' } },
+        ROOT_DIR,
+        target,
+      );
+      assert.ok(
+        deskFailures.some((failure) => failure.includes('allowed_peers') && failure.includes(expectedOrigins.nordic)),
+        `desk ${renderedTarget} dist must fail ${target} verification: ${deskFailures.join('; ')}`,
+      );
+      writeFileSync(join(deskDist, 'agent-manifest.json'), JSON.stringify({
+        allowed_peers: [expectedOrigins.nordic, expectedOrigins.meridian, expectedOrigins.cryoroute, renderedOrigins.nordic],
+      }));
+      const mixedDeskFailures = verifyApp(
+        { dir: deskDir, config: { role: 'desk', network: 'coldrelay_desk' } },
+        ROOT_DIR,
+        target,
+      );
+      assert.ok(
+        mixedDeskFailures.some((failure) => failure.includes(`other-target origin "${renderedOrigins.nordic}"`)),
+        `desk ${target} dist must reject opposite-target peers: ${mixedDeskFailures.join('; ')}`,
+      );
+
+      for (const role of ['nordic', 'meridian', 'cryoroute']) {
+        const peerDir = join(tmp, role);
+        const bridgeDir = join(peerDir, 'dist', 'bridge');
+        mkdirSync(bridgeDir, { recursive: true });
+        for (const file of ['bridge-actions.js', 'write-window.js']) {
+          writeFileSync(join(bridgeDir, file), `const caller = '${renderedOrigins.desk}';`);
+        }
+        const peerFailures = verifyApp(
+          { dir: peerDir, config: { role, network: `${role}_network` } },
+          ROOT_DIR,
+          target,
+        );
+        assert.ok(
+          peerFailures.some((failure) => failure.includes(expectedOrigins.desk)),
+          `${role} ${renderedTarget} dist must fail ${target} verification: ${peerFailures.join('; ')}`,
+        );
+        for (const file of ['bridge-actions.js', 'write-window.js']) {
+          writeFileSync(join(bridgeDir, file), `const callers = ['${expectedOrigins.desk}', '${renderedOrigins.desk}'];`);
+        }
+        const mixedPeerFailures = verifyApp(
+          { dir: peerDir, config: { role, network: `${role}_network` } },
+          ROOT_DIR,
+          target,
+        );
+        assert.ok(
+          mixedPeerFailures.some((failure) => failure.includes(`other-target desk origin "${renderedOrigins.desk}"`)),
+          `${role} ${target} dist must reject the opposite-target desk: ${mixedPeerFailures.join('; ')}`,
+        );
+      }
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
   }
 });
 

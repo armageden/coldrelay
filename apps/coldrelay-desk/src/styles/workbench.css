@@ -386,7 +386,7 @@ h2 {
 
 .pareto-legend .swatch.winner { background: var(--amber); }
 .pareto-legend .swatch.frontier { background: var(--teal); }
-.pareto-legend .swatch.dominated { background: #cbd5e1; }
+.pareto-legend .swatch.dominated { background: #94a3b8; }
 
 .pareto-inspect {
   display: flex;

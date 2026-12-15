@@ -220,6 +220,29 @@ test('test_invalid_reserve_floors_fail_closed', () => {
   }
 });
 
+test('sub-cent reserve floors that ceil above list prices fail closed', () => {
+  const supplier: SupplierOfferBundle[] = [{
+    hubId: 'nordic',
+    pickupHub: 'nordic',
+    offers: [{ lotId: 'SUB', sku: 'INS-GLAR-100', unitsAvailable: 500, listUnitPrice: 10.004, floorUnitPrice: 10.004, remainingShelfLifeDays: 70, tempBand: '2-8C', pickupHub: 'nordic' }],
+  }];
+  const carrier: CarrierQuote[] = [
+    { legId: 'leg-nordic', hubsCovered: ['nordic'], kind: 'single', freightListUsd: 600, freightFloorUsd: 500, transitHours: 12, tempBandSupported: ['2-8C'], predictedExcursionHours: 1 },
+  ];
+  const invalidLot = solveCoalitions(baseMandate(), supplier, carrier);
+  assert.equal(invalidLot.feasible, false);
+  assert.deepEqual(invalidLot.rejections, ['INVALID_RESERVE_FLOOR']);
+  assert.equal(invalidLot.nashWinner, null);
+
+  const validSupplier = [{ ...supplier[0], offers: [{ ...supplier[0].offers[0], listUnitPrice: 10, floorUnitPrice: 6 }] }];
+  const invalidCarrier = solveCoalitions(baseMandate(), validSupplier, [
+    { ...carrier[0], freightListUsd: 500.004, freightFloorUsd: 500.004 },
+  ]);
+  assert.equal(invalidCarrier.feasible, false);
+  assert.deepEqual(invalidCarrier.rejections, ['INVALID_RESERVE_FLOOR']);
+  assert.equal(invalidCarrier.nashWinner, null);
+});
+
 test('test_transit_exceeded_is_recorded_when_every_leg_is_too_slow', () => {
   const slowCarriers: CarrierQuote[] = [
     { legId: 'leg-slow', hubsCovered: ['nordic'], kind: 'single', freightListUsd: 600, freightFloorUsd: 500, transitHours: 80, tempBandSupported: ['2-8C'], predictedExcursionHours: 1 },
@@ -330,6 +353,53 @@ test('test_receipt_seal_and_tamper_detection', async () => {
     { valid: true },
     'a cryptographic audit may explicitly opt out of the expiry check',
   );
+});
+
+test('receipt payload rejects inconsistent hubs, duplicate lots, and sub-cent prices', async () => {
+  const payload: ReceiptPayload = {
+    mandateHash: 'receipt-test',
+    coalitionPlan: {
+      coalitionId: 'coalition-test',
+      hubs: ['nordic'],
+      legId: 'leg-test',
+      allocations: [{ lotId: 'LOT-1', hubId: 'nordic', units: 1, agreedUnitPrice: 10 }],
+    },
+    exactPrices: { totalCostUsd: 10.01, agreedFreightUsd: 0.01 },
+    expectedVersion: 1,
+    totalCostUsd: 10.01,
+    expiresAt: futureExpiresAt(),
+  };
+
+  const mismatchedHubs: ReceiptPayload = {
+    ...payload,
+    coalitionPlan: {
+      ...payload.coalitionPlan,
+      allocations: [{ ...payload.coalitionPlan.allocations[0], hubId: 'meridian' }],
+    },
+  };
+  const duplicateLot: ReceiptPayload = {
+    ...payload,
+    coalitionPlan: {
+      ...payload.coalitionPlan,
+      allocations: [
+        { lotId: 'LOT-1', hubId: 'nordic', units: 1, agreedUnitPrice: 5 },
+        { lotId: 'LOT-1', hubId: 'nordic', units: 1, agreedUnitPrice: 5 },
+      ],
+    },
+    exactPrices: { totalCostUsd: 10.01, agreedFreightUsd: 0.01 },
+    totalCostUsd: 10.01,
+  };
+  const subCentPrice: ReceiptPayload = {
+    ...payload,
+    coalitionPlan: {
+      ...payload.coalitionPlan,
+      allocations: [{ ...payload.coalitionPlan.allocations[0], agreedUnitPrice: 10.004 }],
+    },
+  };
+
+  for (const invalid of [mismatchedHubs, duplicateLot, subCentPrice]) {
+    await assert.rejects(sealCoalitionReceipt(invalid), /receipt payload failed consistency validation/);
+  }
 });
 
 test('test_no_floor_leak_in_public_summary', async () => {
@@ -839,14 +909,16 @@ test('test_adversarial_gate_bypasses_and_lot_selection', () => {
     [{
       hubId: 'nordic',
       pickupHub: 'nordic',
-      offers: [{ lotId: 'SUB', sku: 'INS-GLAR-100', unitsAvailable: 100, listUnitPrice: 6.004, floorUnitPrice: 6.004, remainingShelfLifeDays: 70, tempBand: '2-8C', pickupHub: 'nordic' }],
+      offers: [{ lotId: 'SUB', sku: 'INS-GLAR-100', unitsAvailable: 100, listUnitPrice: 6.01, floorUnitPrice: 6.004, remainingShelfLifeDays: 70, tempBand: '2-8C', pickupHub: 'nordic' }],
     }],
-    [{ legId: 'leg-sub', hubsCovered: ['nordic'], kind: 'single', freightListUsd: 500.004, freightFloorUsd: 500.004, transitHours: 12, tempBandSupported: ['2-8C'], predictedExcursionHours: 1 }],
+    [{ legId: 'leg-sub', hubsCovered: ['nordic'], kind: 'single', freightListUsd: 500.01, freightFloorUsd: 500.004, transitHours: 12, tempBandSupported: ['2-8C'], predictedExcursionHours: 1 }],
   );
   assert.equal(subCent.feasible, true);
   assert.ok(subCent.nashWinner);
   assert.ok(subCent.nashWinner.allocations[0].agreedUnitPrice >= 6.004);
+  assert.ok(subCent.nashWinner.allocations[0].agreedUnitPrice <= 6.01);
   assert.ok(subCent.nashWinner.agreedFreightUsd >= 500.004);
+  assert.ok(subCent.nashWinner.agreedFreightUsd <= 500.01);
 
   // 10) Lot A ($6/$30) must NOT shadow cheaper-midpoint Lot B ($7/$8).
   const lotSelection = solveCoalitions(

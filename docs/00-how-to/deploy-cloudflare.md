@@ -4,7 +4,7 @@ universe: live
 covers:
   - tests/e2e/cross-origin.test.mjs
   - scripts/smoke-flow2.mjs
-last_verified: 2026-12-15
+last_verified: 2026-12-16
 ---
 
 **Back:** [00-overview](./00-overview.md)
@@ -101,8 +101,9 @@ Chromium) against the four local origins: it spawns `scripts/dev-cluster.mjs`
 when nothing answers yet, then runs 15 E2E tests in one suite — consent decline, the full
 split-lot coalition through the two-point insulin Pareto breakdown (`$4,199.06`,
 surplus `0.5553460490463218`, economy point `$4,099.06`, best-solo savings
-`−$1,388.92`/`+20 d`), commit dialog, and live
-plus persisted receipt-tamper invalidation, all three peer write windows (`HOLD-NB-*`,
+`−$1,388.92`/`+20 d`), commit dialog, live
+plus persisted receipt-tamper invalidation with peer buttons disabled, confirmed-write
+lockout and stale hub-version refusal, all three peer write windows (`HOLD-NB-*`,
 `HOLD-MP-*`, `DISPATCH-CR-*`) with reload-persisted references and reset-boundary
 messaging, the `Rabies IG` (`$7,966.31`) and `Ultra-Cold` (`$7,930.00`) presets,
 display-only cohort-note vs solver-edit staleness semantics plus review-error

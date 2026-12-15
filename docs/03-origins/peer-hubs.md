@@ -43,7 +43,7 @@ symbols:
   - resetDemoState
   - BridgeActions
   - WriteWindow
-last_verified: 2026-12-15
+last_verified: 2026-12-16
 ---
 
 **Back:** [00-overview](./00-overview.md)
@@ -158,7 +158,8 @@ Registered by `BridgeActions.registerActions` in each hub's
   separate `digestHex` is the real SHA-256 digest.
 - **Fail-closed holds.** `checkLotHold` and `placeLotHold` run every check
   before any mutation. Both refuse a non-finite or negative `agreedUnitPrice`,
-  and a non-finite or negative `expectedTotalUsd`, before they compare totals —
+  an `agreedUnitPrice` above the lot's `listUnitPrice`, and a non-finite or
+  negative `expectedTotalUsd`, before they compare totals —
   so `NaN`, `undefined`, and `Infinity` can never slip past the `$0.01` gap
   check. A stale `expectedVersion`, an `expectedTotalUsd` off by more than
   `$0.01`, or `units > unitsAvailable` is refused the same way. Every refusal
@@ -202,8 +203,9 @@ Registered by `BridgeActions.registerActions` in
 `CarrierStore` (`apps/cryoroute-carrier/public/js/carrier-store.js`) mirrors the
 hub shape: one shared store across the page, `SiteActions` and the bridge; a
 Node-safe `createStore`; and a fail-closed `checkDispatch` / `bookColdDispatch`
-that rejects a non-finite or negative `agreedFreightUsd`, a non-finite or
-negative `expectedTotalUsd`, a stale `expectedVersion`, an
+that rejects a non-finite or negative `agreedFreightUsd`, freight above
+`freightListUsd`, a non-finite or negative `expectedTotalUsd`, a stale
+`expectedVersion`, an
 `agreedFreightUsd`/`expectedTotalUsd` gap above `$0.01`, an unknown `legId`, or a
 leg with no free slot — mutating nothing — before a valid confirmation
 decrements `slotsAvailable`, bumps `version`, and records a `dispatchCode`.
@@ -211,9 +213,9 @@ decrements `slotsAvailable`, bumps `version`, and records a `dispatchCode`.
 `apps/nordic-biovault/tests/peer.test.mjs`,
 `apps/meridian-pharmahub/tests/peer.test.mjs`, and
 `apps/cryoroute-carrier/tests/carrier.test.mjs` each pin the non-finite /
-negative price and total refusals: `NaN`, `undefined`, `Infinity`, and a
-negative amount all fail closed with no version bump and no inventory or slot
-change. They also pin the strict sealed-floor gate (`X-ColdRelay-Bridge: 1`
+negative and above-list price and total refusals: `NaN`, `undefined`, `Infinity`,
+an above-list amount, and a negative amount all fail closed with no version bump
+and no inventory or slot change. They also pin the strict sealed-floor gate (`X-ColdRelay-Bridge: 1`
 without `Sec-Fetch-Site` is `403`, and mismatched `Origin`/`Referer` hints are
 rejected), edge-first write floors and 404-only local fallback, persisted-state
 validation, shared-store identity, MCP security headers/body caps/JSON-RPC errors,

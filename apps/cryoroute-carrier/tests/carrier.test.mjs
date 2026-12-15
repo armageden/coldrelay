@@ -219,6 +219,31 @@ test('book_cold_dispatch fails closed on a non-finite or negative price and tota
   }
 });
 
+test('book_cold_dispatch rejects agreed freight above the list freight without mutating state', () => {
+  const store = new CarrierStore();
+  const before = store.getState();
+  const leg = before.legs.find((candidate) => candidate.legId === 'CR-MILKRUN-28');
+  const args = {
+    legId: leg.legId,
+    agreedFreightUsd: 9999,
+    mandateHash: 'sha256:feedface',
+    expectedVersion: before.version,
+    expectedTotalUsd: 9999,
+  };
+
+  const check = store.checkDispatch(args);
+  assert.equal(check.ok, false);
+  assert.match(check.reason, /exceeds the list freight/);
+  const outcome = store.bookColdDispatch(args);
+  assert.equal(outcome.ok, false);
+  assert.match(outcome.reason, /exceeds the list freight/);
+
+  const after = store.getState();
+  assert.equal(after.version, before.version, 'a refused freight amount does not bump the version');
+  assert.equal(after.legs.find((candidate) => candidate.legId === leg.legId).slotsAvailable, leg.slotsAvailable);
+  assert.equal(after.dispatches.length, 0, 'a refused price records no dispatch');
+});
+
 test('a valid dispatch decrements slots, bumps the version, and records a dispatch code', () => {
   const store = new CarrierStore();
   const before = store.getState();

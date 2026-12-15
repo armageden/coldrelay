@@ -336,9 +336,17 @@ test('peer writes and captured confirmation status persist across desk reloads',
   const restoredHold = reloadedAgain.peerWrites.find((write) => write.action === 'place_lot_hold');
   assert.equal(restoredHold.status, 'confirmed');
   assert.equal(restoredHold.reference, 'HOLD-NB-TEST');
-  reloadedAgain.recordPeerWriteResult(restoredHold, { ok: false, reason: 'stale version on retry' });
-  assert.equal(restoredHold.status, 'failed', 'the latest retry outcome is still recorded');
-  assert.equal(restoredHold.reference, 'HOLD-NB-TEST', 'a failed retry does not erase the captured hold reference');
+  const expectedVersion = restoredHold.args.expectedVersion;
+  const knownVersion = reloadedAgain.knownPeerVersions.nordic;
+  assert.equal(
+    reloadedAgain.recordPeerWriteResult(restoredHold, { ok: false, currentVersion: 8, reason: 'stale version on retry' }),
+    false,
+    'a confirmed write ignores subsequent outcomes',
+  );
+  assert.equal(restoredHold.status, 'confirmed', 'a later outcome cannot downgrade a confirmed write');
+  assert.equal(restoredHold.reference, 'HOLD-NB-TEST', 'a later outcome preserves the captured hold reference');
+  assert.equal(restoredHold.args.expectedVersion, expectedVersion, 'a confirmed write keeps its original expected version');
+  assert.equal(reloadedAgain.knownPeerVersions.nordic, knownVersion, 'a confirmed write cannot adopt a later peer version');
 
   const dispatch = reloadedAgain.peerWrites.find((write) => write.action === 'book_cold_dispatch');
   assert.ok(dispatch, 'a restored dispatch write exists');
@@ -548,7 +556,7 @@ test('AssistantMount.ingestReceipts records the carrier version from get_carrier
   assert.equal(desk.coalitionStore.carrierVersion(), 1, 'the carrier version starts at 1');
 
   AssistantMount.ingestReceipts(
-    [{ entry: { ref: 'lanes-1', name: 'get_carrier_lanes' } }],
+    [{ entry: { ref: 'lanes-1', name: 'get_carrier_lanes', base: '__ORIGIN_CRYOROUTE__' } }],
     [{ action: 'lanes-1', status: 'succeeded', result: { carrierId: 'cryoroute-carrier', version: 4, lanes: [] } }],
   );
   assert.equal(desk.coalitionStore.carrierVersion(), 4, 'the lanes receipt feeds the carrier version');
@@ -562,7 +570,7 @@ test('AssistantMount.ingestReceipts ignores a get_carrier_lanes receipt with no 
 
   assert.doesNotThrow(() => {
     AssistantMount.ingestReceipts(
-      [{ entry: { ref: 'lanes-null', name: 'get_carrier_lanes' } }],
+      [{ entry: { ref: 'lanes-null', name: 'get_carrier_lanes', base: '__ORIGIN_CRYOROUTE__' } }],
       [{ action: 'lanes-null', status: 'succeeded', result: null }],
     );
   }, 'a null lanes result must not throw');
@@ -570,12 +578,103 @@ test('AssistantMount.ingestReceipts ignores a get_carrier_lanes receipt with no 
 
   assert.doesNotThrow(() => {
     AssistantMount.ingestReceipts(
-      [{ entry: { ref: 'lanes-missing', name: 'get_carrier_lanes' } }],
+      [{ entry: { ref: 'lanes-missing', name: 'get_carrier_lanes', base: '__ORIGIN_CRYOROUTE__' } }],
       [{ action: 'lanes-missing', status: 'succeeded' }],
     );
   }, 'a missing lanes result must not throw');
   assert.equal(desk.coalitionStore.carrierVersion(), 4, 'a missing lanes result must not reset the version');
   desk.resetDemoState();
+});
+
+test('AssistantMount.ingestReceipts rejects carrier quotes from supplier origins', () => {
+  desk.resetDemoState();
+  for (const [hub, origin] of [
+    ['nordic', '__ORIGIN_NORDIC__'],
+    ['meridian', '__ORIGIN_MERIDIAN__'],
+  ]) {
+    const action = `${origin}/quote_cold_route`;
+    assert.throws(
+      () => AssistantMount.ingestReceipts(
+        [{ entry: { ref: action, name: 'quote_cold_route', base: origin } }],
+        [{ action, status: 'succeeded', result: CARRIER_QUOTES }],
+      ),
+      /Unexpected carrier quote origin/,
+      `${hub} cannot provide carrier quotes`,
+    );
+    assert.equal(desk.coalitionStore.carrierQuotes().length, 0, `${hub} quotes never reach the solver`);
+  }
+  desk.resetDemoState();
+});
+
+test('AssistantMount.ingestReceipts rejects carrier versions from supplier origins', () => {
+  desk.resetDemoState();
+  for (const [hub, origin] of [
+    ['nordic', '__ORIGIN_NORDIC__'],
+    ['meridian', '__ORIGIN_MERIDIAN__'],
+  ]) {
+    const action = `${origin}/get_carrier_lanes`;
+    assert.throws(
+      () => AssistantMount.ingestReceipts(
+        [{ entry: { ref: action, name: 'get_carrier_lanes', base: origin } }],
+        [{ action, status: 'succeeded', result: { carrierId: 'cryoroute-carrier', version: 8, lanes: [] } }],
+      ),
+      /Unexpected carrier lanes origin/,
+      `${hub} cannot overwrite the carrier version`,
+    );
+    assert.equal(desk.coalitionStore.carrierVersion(), 1, `${hub} cannot change the carrier version`);
+  }
+  desk.resetDemoState();
+});
+
+test('AssistantMount.sanitizeReceipts allowlists public hub catalogs and carrier lanes', () => {
+  const catalogAction = 'catalog-1';
+  const lanesAction = 'lanes-2';
+  const sanitized = AssistantMount.sanitizeReceipts([
+    {
+      action: catalogAction,
+      result: {
+        hubId: 'nordic-biovault', pickupHub: 'nordic', version: 3, injected: 'untrusted',
+        lots: [{
+          lotId: 'NB-INS-01', sku: 'INS-GLAR-100', unitsAvailable: 100, listUnitPrice: 10.5,
+          remainingShelfLifeDays: 60, tempBand: '2-8C', pickupHub: 'nordic',
+          floorUnitPrice: 2, injected: 'untrusted',
+        }],
+      },
+    },
+    {
+      action: lanesAction,
+      result: {
+        carrierId: 'cryoroute-carrier', version: 4, injected: 'untrusted',
+        lanes: [{
+          legId: 'CR-MILKRUN-28', hubsCovered: ['nordic', 'meridian'], kind: 'consolidated',
+          freightListUsd: 740, transitHours: 18, tempBandSupported: ['2-8C'],
+          predictedExcursionHours: 1.5, slotsAvailable: 3, freightFloorUsd: 1,
+          injected: 'untrusted',
+        }],
+      },
+    },
+  ], [
+    { entry: { ref: catalogAction, name: 'get_hub_catalog' } },
+    { entry: { ref: lanesAction, name: 'get_carrier_lanes' } },
+  ]);
+
+  assert.deepEqual(sanitized.map((receipt) => receipt.result), [
+    {
+      hubId: 'nordic-biovault', pickupHub: 'nordic', version: 3,
+      lots: [{
+        lotId: 'NB-INS-01', sku: 'INS-GLAR-100', unitsAvailable: 100, listUnitPrice: 10.5,
+        remainingShelfLifeDays: 60, tempBand: '2-8C', pickupHub: 'nordic',
+      }],
+    },
+    {
+      carrierId: 'cryoroute-carrier', version: 4,
+      lanes: [{
+        legId: 'CR-MILKRUN-28', hubsCovered: ['nordic', 'meridian'], kind: 'consolidated',
+        freightListUsd: 740, transitHours: 18, tempBandSupported: ['2-8C'],
+        predictedExcursionHours: 1.5, slotsAvailable: 3,
+      }],
+    },
+  ]);
 });
 
 test('runZeroKeyFederation consents via requestConsent and executes with a requestId each', async () => {
@@ -696,6 +795,22 @@ test('openFDA parser extracts real shortage and NDC signals with offline fallbac
       assert.ok(!labels.toLowerCase().includes(name.toLowerCase()), `${sku} fallback contains no ${name} brand or manufacturer label`);
     }
   }
+});
+
+test('openFDA formats YYYYMMDD dates for vaccine and rabies NDC records', () => {
+  assert.equal(parseFdaResponse('RAB-IG-150', { results: [{ marketing_start_date: '19740612' }] })?.updated, '1974-06-12');
+  assert.equal(parseFdaResponse('MCV4-CONJ-10', { results: [{ update_date: '20250827' }] })?.updated, '2025-08-27');
+  assert.equal(parseFdaResponse('MRNA-RESP-20', { results: [{ marketing_start_date: '20251005' }] })?.updated, '2025-10-05');
+});
+
+test('MCV4 openFDA query targets the quadrivalent A/C/Y/W conjugate vaccine', () => {
+  const baseline = getCachedFdaSignal('MCV4-CONJ-10');
+  assert.ok(baseline);
+  assert.match(baseline.sourceUrl, /generic_name:%22Meningococcal\+\(Groups\+A,\+C,\+Y\+and\+W-135\)/);
+  assert.doesNotMatch(baseline.sourceUrl, /Groups\+A,\+B|Trumenba|PENBRAYA/i);
+  assert.match(`${baseline.productName} ${baseline.genericName}`, /Groups A, C, Y, W-135/);
+  assert.doesNotMatch(`${baseline.productName} ${baseline.genericName}`, /Groups A, B/);
+  assert.match(baseline.detail, /58160-827/);
 });
 
 test('rogue peer bait lot + prompt injection is neutralized fail-closed by the arbiter', () => {

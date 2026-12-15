@@ -14,6 +14,7 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 import { discoverApps } from './build-all.mjs';
+import { resolveOrigins } from './origins.mjs';
 
 const LEAK_EXTENSIONS = new Set(['.json', '.jsonc', '.hocon', '.js', '.mjs', '.cjs']);
 // `<...>` placeholders are a leak only in data artifacts. In JS bundles a `<div>` is a
@@ -155,6 +156,8 @@ function parseArgs(argv) {
 export function verifyApp(app, rootDir = process.cwd(), target = 'local') {
   const dist = join(app.dir, 'dist');
   const failures = [];
+  const expectedOrigins = resolveOrigins(target);
+  const otherOrigins = resolveOrigins(target === 'local' ? 'prod' : 'local');
   if (!existsSync(dist)) {
     failures.push(`${dist}: missing dist/ (run build-all.mjs first)`);
     return failures;
@@ -181,6 +184,45 @@ export function verifyApp(app, rootDir = process.cwd(), target = 'local') {
   if (result.status !== 0) failures.push(`${dist}: build_network --check exited ${result.status}`);
   for (const line of output.split('\n')) {
     if (line.startsWith('WARNING:') || line.startsWith('ERROR:')) failures.push(`${dist}: ${line}`);
+  }
+
+  if (app.config.role === 'desk') {
+    const manifestPath = join(dist, 'agent-manifest.json');
+    if (!existsSync(manifestPath)) {
+      failures.push(`${manifestPath}: missing manifest for ${target} origin verification`);
+    } else {
+      try {
+        const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
+        const allowedPeers = Array.isArray(manifest.allowed_peers) ? manifest.allowed_peers : [];
+        for (const role of ['nordic', 'meridian', 'cryoroute']) {
+          if (!allowedPeers.includes(expectedOrigins[role])) {
+            failures.push(`${manifestPath}: allowed_peers is missing expected ${target} origin "${expectedOrigins[role]}"`);
+          }
+        }
+        for (const origin of Object.values(otherOrigins)) {
+          if (!Object.values(expectedOrigins).includes(origin) && allowedPeers.includes(origin)) {
+            failures.push(`${manifestPath}: allowed_peers includes other-target origin "${origin}"`);
+          }
+        }
+      } catch (error) {
+        failures.push(`${manifestPath}: cannot verify ${target} origins (${error.message})`);
+      }
+    }
+  } else if (['nordic', 'meridian', 'cryoroute'].includes(app.config.role)) {
+    for (const rel of ['bridge/bridge-actions.js', 'bridge/write-window.js']) {
+      const sourcePath = join(dist, rel);
+      if (!existsSync(sourcePath)) {
+        failures.push(`${sourcePath}: missing peer origin source for ${target} verification`);
+        continue;
+      }
+      const source = readFileSync(sourcePath, 'utf8');
+      if (!source.includes(expectedOrigins.desk)) {
+        failures.push(`${sourcePath}: does not reference expected ${target} desk origin "${expectedOrigins.desk}"`);
+      }
+      if (otherOrigins.desk !== expectedOrigins.desk && source.includes(otherOrigins.desk)) {
+        failures.push(`${sourcePath}: references other-target desk origin "${otherOrigins.desk}"`);
+      }
+    }
   }
 
   if (target === 'prod' && app.config.role !== 'desk') {

@@ -23,7 +23,7 @@ symbols:
   - renderParetoChart
   - renderReceiptLedger
   - renderMandateVault
-last_verified: 2026-12-15
+last_verified: 2026-12-16
 ---
 
 **Back:** [00-overview](./00-overview.md)
@@ -84,15 +84,15 @@ flow runs in unit tests; `openPeerConfirmationWindow` takes none.
 `AssistantMount.ingestReceipts` (`apps/coldrelay-desk/public/site.js`) feeds the
 same store from the assistant's own tool runs: a succeeded `get_sealed_offers`
 calls `desk.ingestSupplierBundle`, a succeeded `quote_cold_route` calls
-`desk.ingestCarrierQuotes`, and a succeeded `get_carrier_lanes` (or any result
-with a `carrierId` and an integer `version`) calls
-`desk.ingestCarrierVersion`, so the LLM path pins the carrier version exactly
-like the Zero-Key path.
-`AssistantMount.wrapExecute` ingests Flow 2 receipts, then strips
-`floorUnitPrice` / `freightFloorUsd` and rebuilds sealed offer/route results from
-field allowlists before returning them to the LLM runner or TraceBus. Supplier
-bundles and each offer must match the Nordic/Meridian role in the action plan;
-DevTools can still inspect floor-bearing values in the desk JS heap.
+`desk.ingestCarrierQuotes` only when the action plan names the CryoRoute origin,
+and a succeeded `get_carrier_lanes` from that origin feeds
+`desk.ingestCarrierVersion`, so supplier hubs cannot inject carrier quotes or
+overwrite its version. `AssistantMount.wrapExecute` ingests Flow 2 receipts, then
+strips `floorUnitPrice` / `freightFloorUsd` and rebuilds sealed offer/route and
+public catalog/lane results from field allowlists before returning them to the
+LLM runner or TraceBus. Supplier bundles and each offer must match the
+Nordic/Meridian role in the action plan; DevTools can still inspect floor-bearing
+values in the desk JS heap.
 
 ## Interaction
 
@@ -133,6 +133,7 @@ DevTools can still inspect floor-bearing values in the desk JS heap.
   calls `scrollIntoView({ behavior: 'smooth', block: 'nearest' })` while its
   Allow/Decline actions are still present. The watcher is scoped to the peer being
   asked, disconnects after that card scrolls, and is a no-op outside the browser.
+  After consent, `runArbiter` scrolls `#pareto` into view at viewport widths ≤1100px.
   `runZeroKeyFederation` uses the pre-consent mandate snapshot for both the request
   card and peer arguments, preventing post-consent edits from changing execution.
 
@@ -176,12 +177,14 @@ DevTools can still inspect floor-bearing values in the desk JS heap.
   peer countersignatures or proof of acceptance. `renderReceiptLedger` verifies
   asynchronously and shows `✓ Local ECDSA P-256 verified (self-signed)`,
   `Receipt expired (30m TTL)`, `✕ Receipt tampered: …` for digest/signature
-  mismatches, or `✕ Receipt invalid: …` for other failures. Pending receipt
-  badges and peer-write outcomes use polite `status` live regions.
+  mismatches, or `✕ Receipt invalid: …` for other failures. Peer-write buttons
+  remain locked until verification succeeds and stay disabled for invalid or
+  expired receipts.
 - **Persistent peer writes.** `coldrelay.desk.v1` stores mandate/version,
   receipts, `peerWrites`, and `knownPeerVersions`. `recordPeerWriteResult` persists
-  each peer-window outcome without erasing captured references, so reloads keep
-  confirmation buttons and hold/dispatch references.
+  unconfirmed peer-window outcomes without erasing captured references; confirmed
+  writes are immutable and their buttons remain disabled, so reloads keep the
+  hold/dispatch references without exposing a duplicate submission.
 - **Cross-origin reset boundary.** Desk Reset Demo clears only desk-origin
   state. Its status/run-log note tells the visitor that confirmed holds and
   dispatches live in each peer origin's own `localStorage`, and that depleted
@@ -189,10 +192,11 @@ DevTools can still inspect floor-bearing values in the desk JS heap.
 - **Preview-only reads.** The bridge shares only `get_desk_state`
   (`callerOrigins: ["*"]`); the mandate and peer floors never cross it.
 - **Live openFDA grounding & Rogue-Peer simulation.** `apps/coldrelay-desk/src/lib/fda-signal.ts`
-  fetches live U.S. FDA Drug Shortages and NDC records (`api.fda.gov`, CORS `*`,
-  offline baseline fallback) for the Mandate Vault without re-rendering `#ledger`;
-  `MRNA-RESP-20` maps to SPIKEVAX NDC `80777-0112`. Responses update the existing
-  signal in place so focus in the vault is retained.
+  fetches FDA shortage/NDC records (`api.fda.gov`, CORS `*`, offline fallback)
+  without re-rendering `#ledger`; `MCV4-CONJ-10` targets the A/C/Y/W-135 Menveo
+  generic (`58160-827`), avoiding MenB matches. Eight-digit NDC dates display as
+  `YYYY-MM-DD`; `MRNA-RESP-20` queries `COVID-19 Vaccine, mRNA` (offline NDC
+  `0069-2631`). Updates preserve the existing signal and vault focus.
   `apps/coldrelay-desk/src/lib/rogue-peer.ts` powers the optional topbar red-team
   toggle as a local Zero-Key simulation — not a live malicious remote server or an
   LLM red-team. It injects a `$1.50` bait lot (`4d`, `6.5h` excursion) plus inert
@@ -203,14 +207,13 @@ DevTools can still inspect floor-bearing values in the desk JS heap.
 
 ## Tests
 
-`apps/coldrelay-desk/tests/desk.test.mjs` covers tool privacy, zero-JSON solving,
-per-allocation writes, version/commit guards and recovery, reset, carrier ingest,
-openFDA, Rogue Peer, Flow 2 sanitization, and confirmation behavior. The fifteen
-headless Chromium tests in `tests/e2e/cross-origin.test.mjs` cover the four-origin
-federation, keyboard Pareto dots, consent, desktop/mobile overflow, peer windows,
-receipt tampering, vault focus/locking, reset messaging/reconfirmation, presets,
-cohort privacy, and stale versions. They assert zero page/CORS/CSP errors and no
-unexpected console errors; only local sealed-endpoint 404s are allowed.
+`apps/coldrelay-desk/tests/desk.test.mjs` covers privacy, federation, FDA, receipt
+and confirmation behavior (`npm test`: 163 total, including 31 arbiter tests). The
+sixteen Chromium E2Es in
+`tests/e2e/cross-origin.test.mjs` cover four-origin flow, exact Pareto coordinates,
+legend/tooltips, consent/mobile scroll, layout, receipts, peer writes, resets,
+presets, privacy and stale versions; they assert zero page/CORS/CSP errors and no
+unexpected console errors (local sealed-endpoint 404s are allowed).
 
 ## Change Impact
 

@@ -9,7 +9,7 @@ covers:
   - tests/*.test.mjs
   - apps/*/tests/*.test.mjs
   - tests/e2e/cross-origin.test.mjs
-last_verified: 2026-12-15
+last_verified: 2026-12-16
 ---
 
 **Back:** [00-overview](./00-overview.md)
@@ -74,7 +74,7 @@ Flow 2 sends chat history, tool definitions, calls, and results to the selected
 LLM provider, including any mandate values supplied to `set_mandate`; peer-read
 results are sanitized before they return to the provider.
 
-**Verified counts.** 152/152 unit tests (29 `@open-agentic/multi-arbiter` + 123 workspace tests), 15/15 local 4-origin Chromium E2E tests, and `verify-spec: 4 app(s) OK`. All three live `check_partner.mjs` checks printed `OK` from `https://coldrelay-desk.pages.dev`. Flow 2 Token Harbor remains Unverified and was not rerun for this update because it spends a provider key.
+**Verified counts.** 163/163 unit tests (31 `@open-agentic/multi-arbiter` + 132 workspace tests), 16/16 local 4-origin Chromium E2E tests, and `verify-spec: 4 app(s) OK`. All three live `check_partner.mjs` checks printed `OK` from `https://coldrelay-desk.pages.dev`. Flow 2 Token Harbor remains Unverified and was not rerun for this update because it spends a provider key.
 
 **Demo video:** [YOUTUBE_DEMO_URL]
 **Open source (MIT):** https://github.com/armageden/coldrelay
@@ -99,8 +99,8 @@ and the live `57aecb4` origins:
 
 | Claim | Evidence |
 |---|---|
-| 152/152 unit tests | `npm test`: multi-arbiter `tests 29 / pass 29`, then workspace `tests 123 / pass 123` |
-| 15/15 E2E tests | `npm run test:e2e`: `tests 15 / pass 15 / fail 0` |
+| 163/163 unit tests | `npm test`: multi-arbiter `tests 31 / pass 31`, then workspace `tests 132 / pass 132` |
+| 16/16 E2E tests | `npm run test:e2e`: `tests 16 / pass 16 / fail 0` |
 | `verify-spec: 4 app(s) OK` | `npm run verify:spec` for the local target and `node scripts/verify-spec.mjs --target prod` for the deploy build |
 | Partner check | `node vendor/agentic-web/scripts/check_partner.mjs <network> --origin https://coldrelay-desk.pages.dev` printed `OK` for Nordic, Meridian, and CryoRoute on the live origins |
 | Peer Worker security headers | `curl -sI https://nordic-biovault.pages.dev/api/sealed-offers` returned `405` (`Allow: GET`) and `POST /mcp` with `initialize` returned `200`; both responses included `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, and `Content-Security-Policy: default-src 'none'; frame-ancestors 'none'` |
@@ -173,8 +173,10 @@ gh pr create --repo cognizant-ai-labs/agentic-web --base main --head armageden:u
 - **Hits:** nothing runs from this page. The copy quotes the demo numbers
   (`$4,199.06`, `$4,099.06`, `−$1,388.92`, `+20 d`), the gate names and UI labels of `apps/coldrelay-desk`,
   the counts from `npm test` and `npm run test:e2e`, and the screenshots under
-  `assets/screenshots`, so a change there dates the copy. The Flow 2 result it
-  cites is produced by `scripts/smoke-flow2.mjs`.
+  `assets/screenshots`, so a change there dates the copy. The desk and peer tests
+  also pin carrier-origin validation, public-read allowlists, immutable confirmed
+  writes, peer list-price ceilings, and receipt-button lockout. The Flow 2 result
+  it cites is produced by `scripts/smoke-flow2.mjs`.
 - **Does not hit:** `vendor/agentic-web/**`, copied verbatim and never edited.
 - **External consumers:** the Devpost submission, the YouTube demo, and the
   Agentic Websites table in `cognizant-ai-labs/agentic-web`.
