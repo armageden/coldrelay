@@ -74,7 +74,7 @@ Flow 2 sends chat history, tool definitions, calls, and results to the selected
 LLM provider, including any mandate values supplied to `set_mandate`; peer-read
 results are sanitized before they return to the provider.
 
-**Verified counts.** 151/151 unit tests (29 `@open-agentic/multi-arbiter` + 122 workspace tests), 15/15 local 4-origin Chromium E2E tests, and `verify-spec: 4 app(s) OK`. The live `check_partner.mjs` and Flow 2 Token Harbor checks were not rerun for this update and are not claimed as current verified results.
+**Verified counts.** 152/152 unit tests (29 `@open-agentic/multi-arbiter` + 123 workspace tests), 15/15 local 4-origin Chromium E2E tests, and `verify-spec: 4 app(s) OK`. All three live `check_partner.mjs` checks printed `OK` from `https://coldrelay-desk.pages.dev`. Flow 2 Token Harbor remains Unverified and was not rerun for this update because it spends a provider key.
 
 **Demo video:** [YOUTUBE_DEMO_URL]
 **Open source (MIT):** https://github.com/armageden/coldrelay
@@ -87,24 +87,27 @@ Screenshots for the gallery, all under `assets/screenshots`:
 - `assets/screenshots/03-peer-write-window.png`: the Receipt Ledger with a browser-local verified ECDSA P-256 receipt and the three peer buttons.
 - `assets/screenshots/04-mobile-390.png`: the stacked phone layout after a full Zero-Key run.
 
-All four files were recaptured against the live `5f2a14c` deployment on
+All four files were recaptured against the live `57aecb4` deployment on
 `https://coldrelay-desk.pages.dev`, so every figure, label, and collapsed
-settings state matches what a judge sees live. `03` is captioned as the desk's
+settings state matches what a judge sees live. `01` and `04` show the live
+collapsed `Show 33 dominated options` summary (36 candidates total: three
+top-level chips and 33 dominated options), not the anticipated 36-dominated
+count. `01` and `02` show `● openFDA Live`. `03` is captioned as the desk's
 Receipt Ledger with its three peer confirmation buttons; it is not a screenshot
 of the peer popup itself. How each claim in the copy was checked against HEAD
-and the live `5f2a14c` origins:
+and the live `57aecb4` origins:
 
 | Claim | Evidence |
 |---|---|
-| 151/151 unit tests | `npm test`: multi-arbiter `tests 29 / pass 29`, then workspace `tests 122 / pass 122` |
+| 152/152 unit tests | `npm test`: multi-arbiter `tests 29 / pass 29`, then workspace `tests 123 / pass 123` |
 | 15/15 E2E tests | `npm run test:e2e`: `tests 15 / pass 15 / fail 0` |
 | `verify-spec: 4 app(s) OK` | `npm run verify:spec` for the local target and `node scripts/verify-spec.mjs --target prod` for the deploy build |
-| Partner check | `node vendor/agentic-web/scripts/check_partner.mjs <peer> --origin https://coldrelay-desk.pages.dev` prints `OK` for each peer |
-| Public `/mcp` | `OPTIONS /mcp` includes `MCP-Protocol-Version`; `POST /mcp` (`initialize`, `ping`, `tools/list`, `tools/call`) returns `200` with `Access-Control-Allow-Origin: *` and zero reserve floors; batch JSON-RPC arrays return `400` (`-32600`); notifications return `202`; `>32 KB` bodies return `413`; `GET /mcp` answers `405` with `Allow: POST, OPTIONS` |
+| Partner check | `node vendor/agentic-web/scripts/check_partner.mjs <network> --origin https://coldrelay-desk.pages.dev` printed `OK` for Nordic, Meridian, and CryoRoute on the live origins |
+| Peer Worker security headers | `curl -sI https://nordic-biovault.pages.dev/api/sealed-offers` returned `405` (`Allow: GET`) and `POST /mcp` with `initialize` returned `200`; both responses included `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, and `Content-Security-Policy: default-src 'none'; frame-ancestors 'none'` |
 | Sealed floors | `GET /api/sealed-offers` (hubs) and `GET /api/sealed-routes` (carrier) answer `403` to a foreign `Origin` and to a bridge header without same-origin fetch metadata; `POST` returns `405` (`Allow: GET`); served hub lot fixtures carry `floorUnitPrice: null` and carrier lane fixtures carry `freightFloorUsd: null` |
 | Desk & bridge headers | `curl -sI https://coldrelay-desk.pages.dev/` returns `X-Frame-Options: DENY` and `content-security-policy: frame-ancestors 'none'`; `/bridge/action-bridge` returns `content-security-policy: default-src 'self'; object-src 'none'; base-uri 'none'` |
 | Responsive live pages | Read-only Chromium checks of live `coldrelay-desk`, `nordic-biovault`, `meridian-pharmahub`, and `cryoroute-carrier` at `390x844` and `1440x900`: `scrollWidth <= innerWidth` everywhere, mobile scroll cues present, with zero console and zero page errors |
-| Demo labels | Headless Chromium on live `https://coldrelay-desk.pages.dev`: `h1 = 1`, `● openFDA Live` without third-party manufacturer names, `Landed cost $4199.06`, `−$1388.92`/`+20 d`, economy `1.2 h` thermal margin, `✓ Local ECDSA P-256 verified (self-signed)`, zero page errors; the four gallery screenshots were recaptured there |
+| Demo labels | Headless Chromium on live `https://coldrelay-desk.pages.dev`: `● openFDA Live`, `$4,199.06` Nash winner, collapsed Pareto details, first Nordic consent card, and a verified local ECDSA receipt with three peer confirmation buttons; the four gallery screenshots were recaptured there |
 
 ## Demo video script
 
