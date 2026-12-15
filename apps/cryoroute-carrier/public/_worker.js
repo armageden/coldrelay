@@ -222,6 +222,14 @@ async function handleMcp(request) {
     );
   }
 
+  if (body.params !== undefined && !isPlainObject(body.params)) {
+    return json(
+      { jsonrpc: '2.0', id: Object.hasOwn(body, 'id') ? body.id : null, error: { code: -32602, message: 'Invalid params' } },
+      200,
+      MCP_HEADERS,
+    );
+  }
+
   if (!Object.hasOwn(body, 'id')) {
     if (body.method !== 'notifications/initialized' && body.method !== 'notifications/cancelled') {
       return json(

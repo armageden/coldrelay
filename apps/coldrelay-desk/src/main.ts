@@ -6,7 +6,7 @@
 
 import { renderMandateVault, updateFdaSignal, type TemperatureBandCatalog } from './components/mandate-vault';
 import { renderParetoChart } from './components/pareto-chart';
-import { clearInFlightWrites, renderReceiptLedger } from './components/receipt-ledger';
+import { clearInFlightWrites, hasInFlightWrites, renderReceiptLedger } from './components/receipt-ledger';
 import './styles/workbench.css';
 import { fetchFdaSignal, getCachedFdaSignal, type FdaSignal } from './lib/fda-signal';
 import { evaluateRogueDefense, type RogueDefenseReport, type RogueGateCatalog } from './lib/rogue-peer';
@@ -107,7 +107,7 @@ function setStatus(message: string): void {
 
 function syncResetButton(): void {
   const button = document.getElementById('reset') as HTMLButtonElement | null;
-  if (button) button.disabled = arbiterRunning || commitRunning;
+  if (button) button.disabled = arbiterRunning || commitRunning || hasInFlightWrites();
 }
 
 function syncVaultInputs(): void {
@@ -219,6 +219,7 @@ function render(): void {
   renderParetoChart(el('pareto'), desk, selectCoalition, selectedCoalitionId, lastRogueReport);
   renderReceiptLedger(el('ledger'), desk, (write: PeerWrite) =>
     openPeerConfirmationWindow(peerFor(write.peerRole), write.action, write.args));
+  syncResetButton();
   syncCommitButton();
   restoreFocus(focus);
 }
@@ -412,7 +413,7 @@ async function init(): Promise<void> {
     render();
   });
   el('reset').addEventListener('click', () => {
-    if (arbiterRunning || commitRunning) return;
+    if (arbiterRunning || commitRunning || hasInFlightWrites()) return;
     desk.resetDemoState();
     clearInFlightWrites();
     document.querySelector('#ns-msgs')?.replaceChildren();
@@ -444,6 +445,7 @@ async function init(): Promise<void> {
   });
   globalThis.addEventListener('coldrelay:update', render);
   globalThis.addEventListener('coldrelay:ready', render);
+  globalThis.addEventListener('coldrelay:inflight', syncResetButton);
 }
 
 init().catch((error) => {

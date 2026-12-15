@@ -18,6 +18,15 @@ import type {
 export const NASH_ALPHA = 1;
 
 const WEIGHT_TOLERANCE = 1e-6;
+const FORBIDDEN_ENTITY_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+function validEntityId(value: unknown): value is string {
+  return typeof value === 'string' && value.length > 0 && !FORBIDDEN_ENTITY_KEYS.has(value);
+}
+
+function compareStrings(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
 
 /**
  * Deterministic djb2 correlation id for public, non-secret mandate fields.
@@ -53,25 +62,33 @@ function validNonNegativeFinite(value: unknown): value is number {
 }
 
 function validLotPrices(lot: SupplierLot): boolean {
+  const floor = ceilCents(lot.floorUnitPrice);
+  const list = floorCents(lot.listUnitPrice);
   return (
     validNonNegativeFinite(lot.floorUnitPrice) &&
     validNonNegativeFinite(lot.listUnitPrice) &&
-    floorCents(lot.listUnitPrice) >= ceilCents(lot.floorUnitPrice)
+    Number.isSafeInteger(floor) &&
+    Number.isSafeInteger(list) &&
+    list >= floor
   );
 }
 
 function validCarrierPrices(leg: CarrierQuote): boolean {
+  const floor = ceilCents(leg.freightFloorUsd);
+  const list = floorCents(leg.freightListUsd);
   return (
     validNonNegativeFinite(leg.freightFloorUsd) &&
     validNonNegativeFinite(leg.freightListUsd) &&
-    floorCents(leg.freightListUsd) >= ceilCents(leg.freightFloorUsd)
+    Number.isSafeInteger(floor) &&
+    Number.isSafeInteger(list) &&
+    list >= floor
   );
 }
 
 function validCarrierHubs(leg: CarrierQuote): boolean {
   if (!Array.isArray(leg.hubsCovered)) return false;
   if (leg.hubsCovered.length !== 1 && leg.hubsCovered.length !== 2) return false;
-  if (leg.hubsCovered.some((hub) => typeof hub !== 'string' || hub.length === 0)) return false;
+  if (leg.hubsCovered.some((hub) => !validEntityId(hub))) return false;
   return new Set(leg.hubsCovered).size === leg.hubsCovered.length;
 }
 
@@ -148,9 +165,8 @@ function compareLotIds(a: SupplierLot, b: SupplierLot): number {
 
 function allocationKey(allocations: { lot: SupplierLot; units: number }[]): string {
   return allocations
-    .map((a) => [a.lot.pickupHub, a.lot.lotId, a.units])
-    .sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)))
-    .map((allocation) => JSON.stringify(allocation))
+    .map((a) => `${encodeURIComponent(a.lot.pickupHub)}/${encodeURIComponent(a.lot.lotId)}:${a.units}`)
+    .sort(compareStrings)
     .join(',');
 }
 
@@ -353,21 +369,30 @@ function buildRawCoalitions(
   const byHub = new Map<string, SupplierOfferBundle>();
   const offerVersionsByHub = new Map<string, Map<string, number>>();
   for (const supplier of suppliers) {
+    if (!supplier || !validEntityId(supplier.hubId) || !validEntityId(supplier.pickupHub) || !Array.isArray(supplier.offers)) continue;
     const supplierVersion = Number.isInteger(supplier.version) && supplier.version! >= 0 ? supplier.version! : 0;
+    const offersById = new Map<string, SupplierLot>();
+    for (const offer of supplier.offers) {
+      if (!offer || !validEntityId(offer.lotId) || !validEntityId(offer.pickupHub)) continue;
+      const identity = `${offer.pickupHub}\u0000${offer.lotId}`;
+      if (!offersById.has(identity)) offersById.set(identity, offer);
+    }
+    const offers = [...offersById.values()];
+    const identityOf = (offer: SupplierLot): string => `${offer.pickupHub}\u0000${offer.lotId}`;
     const existing = byHub.get(supplier.pickupHub);
     if (!existing) {
-      byHub.set(supplier.pickupHub, { ...supplier, offers: [...supplier.offers] });
-      offerVersionsByHub.set(supplier.pickupHub, new Map(supplier.offers.map((offer) => [offer.lotId, supplierVersion])));
+      byHub.set(supplier.pickupHub, { ...supplier, offers });
+      offerVersionsByHub.set(supplier.pickupHub, new Map(offers.map((offer) => [identityOf(offer), supplierVersion])));
       continue;
     }
     const existingVersion = Number.isInteger(existing.version) && existing.version! >= 0 ? existing.version! : 0;
-    const mergedOffers = new Map(existing.offers.map((offer) => [offer.lotId, offer]));
+    const mergedOffers = new Map(existing.offers.map((offer) => [identityOf(offer), offer]));
     const offerVersions = offerVersionsByHub.get(supplier.pickupHub)!;
-    for (const offer of supplier.offers) {
-      const previousVersion = offerVersions.get(offer.lotId);
+    for (const offer of offers) {
+      const previousVersion = offerVersions.get(identityOf(offer));
       if (previousVersion === undefined || supplierVersion > previousVersion) {
-        mergedOffers.set(offer.lotId, offer);
-        offerVersions.set(offer.lotId, supplierVersion);
+        mergedOffers.set(identityOf(offer), offer);
+        offerVersions.set(identityOf(offer), supplierVersion);
       }
     }
     byHub.set(supplier.pickupHub, {
@@ -384,7 +409,7 @@ function buildRawCoalitions(
   const seenCoalitions = new Set<string>();
 
   for (const leg of carriers) {
-    if (!validCarrierHubs(leg)) {
+    if (!validEntityId(leg.legId) || !validCarrierHubs(leg)) {
       continue;
     }
     if (!Array.isArray(leg.tempBandSupported) || !leg.tempBandSupported.includes(mandate.requiredTempBand)) {
@@ -488,20 +513,22 @@ interface Core {
 
 function coalitionId(raw: RawCoalition): string {
   const lots = raw.allocations
-    .map((a) => [a.lot.pickupHub, a.lot.lotId, a.units])
-    .sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)))
-    .map((allocation) => JSON.stringify(allocation))
+    .map((a) => `${encodeURIComponent(a.lot.pickupHub)}/${encodeURIComponent(a.lot.lotId)}:${a.units}`)
+    .sort(compareStrings)
     .join(',');
-  return `${raw.leg.legId}|${raw.hubs.slice().sort((a, b) => a.localeCompare(b)).join('+')}|${lots}`;
+  return `${raw.leg.legId}|${raw.hubs.slice().sort(compareStrings).join('+')}|${lots}`;
 }
 
 /** The cent-representable reserve total below which no settled price may go. */
 function centFloorTotal(raw: RawCoalition): number {
-  const cents = raw.allocations.reduce(
-    (sum, allocation) => sum + ceilCents(allocation.lot.floorUnitPrice) * allocation.units,
-    ceilCents(raw.leg.freightFloorUsd),
-  );
-  return cents / 100;
+  let totalCents = ceilCents(raw.leg.freightFloorUsd);
+  if (!Number.isSafeInteger(totalCents)) return Infinity;
+  for (const allocation of raw.allocations) {
+    const lineCents = ceilCents(allocation.lot.floorUnitPrice) * allocation.units;
+    if (!Number.isSafeInteger(lineCents) || !Number.isSafeInteger(totalCents + lineCents)) return Infinity;
+    totalCents += lineCents;
+  }
+  return totalCents / 100;
 }
 
 /**
@@ -620,9 +647,17 @@ export function solveCoalitions(
   const maxShelf = Math.max(...cores.map((c) => c.effectiveShelfLifeDays));
   const denom = Math.max(mandate.maxBudgetUsd, 1e-9);
 
-  const candidates = cores
-    .map((core) => settle(mandate, sku, core, maxShelf, denom))
-    .sort((a, b) => a.coalitionId.localeCompare(b.coalitionId));
+  const candidates: CoalitionCandidate[] = [];
+  for (const core of cores) {
+    const candidate = settle(mandate, sku, core, maxShelf, denom);
+    if (candidate) candidates.push(candidate);
+    else addRejection('BUDGET_INSUFFICIENT');
+  }
+  candidates.sort((a, b) => compareStrings(a.coalitionId, b.coalitionId));
+
+  if (candidates.length === 0) {
+    return infeasibleResult(mandateHash, rejections);
+  }
 
   const paretoFrontier = candidates.filter(
     (candidate) =>
@@ -662,8 +697,18 @@ interface PriceLines {
 }
 
 /** Round each price line independently with ceiling-rounded reserve floors, then sum exact integer cents. */
-function centPriceLines(core: Core, surplus: number): PriceLines {
-  const allocationLines = core.allocations.map((allocation) => {
+function centPriceLines(core: Core, surplus: number): PriceLines | null {
+  const allocationLines = [];
+  const minFreightCents = ceilCents(core.leg.freightFloorUsd);
+  const rawFreightCents = Math.round(
+    (core.leg.freightFloorUsd + (core.leg.freightListUsd - core.leg.freightFloorUsd) * surplus) * 100,
+  );
+  const maxFreightCents = floorCents(core.leg.freightListUsd);
+  const freightCents = Math.min(maxFreightCents, Math.max(minFreightCents, rawFreightCents));
+  if (![minFreightCents, rawFreightCents, maxFreightCents, freightCents].every(Number.isSafeInteger)) return null;
+  let totalCents = freightCents;
+
+  for (const allocation of core.allocations) {
     const minUnitCents = ceilCents(allocation.lot.floorUnitPrice);
     const rawUnitCents = Math.round(
       (allocation.lot.floorUnitPrice
@@ -671,7 +716,10 @@ function centPriceLines(core: Core, surplus: number): PriceLines {
     );
     const maxUnitCents = floorCents(allocation.lot.listUnitPrice);
     const unitPriceCents = Math.min(maxUnitCents, Math.max(minUnitCents, rawUnitCents));
-    return {
+    const lineCents = unitPriceCents * allocation.units;
+    if (![minUnitCents, rawUnitCents, maxUnitCents, unitPriceCents, lineCents, totalCents + lineCents].every(Number.isSafeInteger)) return null;
+    totalCents += lineCents;
+    allocationLines.push({
       units: allocation.units,
       unitPriceCents,
       allocation: {
@@ -682,18 +730,8 @@ function centPriceLines(core: Core, surplus: number): PriceLines {
         floorUnitPrice: allocation.lot.floorUnitPrice,
         agreedUnitPrice: unitPriceCents / 100,
       },
-    };
-  });
-  const minFreightCents = ceilCents(core.leg.freightFloorUsd);
-  const rawFreightCents = Math.round(
-    (core.leg.freightFloorUsd + (core.leg.freightListUsd - core.leg.freightFloorUsd) * surplus) * 100,
-  );
-  const maxFreightCents = floorCents(core.leg.freightListUsd);
-  const freightCents = Math.min(maxFreightCents, Math.max(minFreightCents, rawFreightCents));
-  const totalCents = allocationLines.reduce(
-    (sum, line) => sum + line.unitPriceCents * line.units,
-    freightCents,
-  );
+    });
+  }
   return {
     allocations: allocationLines.map((line) => line.allocation),
     agreedFreightUsd: freightCents / 100,
@@ -706,17 +744,19 @@ function centPriceLines(core: Core, surplus: number): PriceLines {
  * cents over budget. In that case lower the common surplus fraction instead of
  * clamping only the displayed total, so line items and `totalCostUsd` agree.
  */
-function pricesWithinBudget(core: Core, surplus: number, maxBudgetUsd: number): { lines: PriceLines } {
+function pricesWithinBudget(core: Core, surplus: number, maxBudgetUsd: number): { lines: PriceLines | null } {
   const initial = centPriceLines(core, surplus);
-  if (initial.totalCostUsd <= maxBudgetUsd) return { lines: initial };
+  if (initial && initial.totalCostUsd <= maxBudgetUsd) return { lines: initial };
 
   let low = 0;
   let high = surplus;
-  let best = centPriceLines(core, 0);
+  const bestAtFloor = centPriceLines(core, 0);
+  if (!bestAtFloor || bestAtFloor.totalCostUsd > maxBudgetUsd) return { lines: null };
+  let best = bestAtFloor;
   for (let iteration = 0; iteration < 60; iteration += 1) {
     const mid = (low + high) / 2;
     const lines = centPriceLines(core, mid);
-    if (lines.totalCostUsd <= maxBudgetUsd) {
+    if (lines && lines.totalCostUsd <= maxBudgetUsd) {
       low = mid;
       best = lines;
     } else {
@@ -732,7 +772,7 @@ function settle(
   core: Core,
   maxShelf: number,
   denom: number,
-): CoalitionCandidate {
+): CoalitionCandidate | null {
   const spread = core.listTotal - core.floorTotal;
   const uFresh =
     maxShelf > mandate.minRemainingShelfLifeDays
@@ -764,6 +804,7 @@ function settle(
   }
 
   const pricing = pricesWithinBudget(core, targetSurplus, mandate.maxBudgetUsd);
+  if (!pricing.lines) return null;
   const { allocations, agreedFreightUsd, totalCostUsd } = pricing.lines;
 
   const activeCoalitionParties = core.hubs.length + 1;
@@ -821,7 +862,8 @@ function summarize(
   const unitsByHub: Record<string, number> = {};
   if (winner) {
     for (const allocation of winner.allocations) {
-      unitsByHub[allocation.hubId] = (unitsByHub[allocation.hubId] ?? 0) + allocation.units;
+      const currentUnits = Object.hasOwn(unitsByHub, allocation.hubId) ? unitsByHub[allocation.hubId] : 0;
+      unitsByHub[allocation.hubId] = currentUnits + allocation.units;
     }
   }
   const totalUnits = Object.values(unitsByHub).reduce((sum, units) => sum + units, 0);

@@ -51,8 +51,9 @@ four hostnames stay distinct, so cookie/localStorage isolation is preserved.
   explicitly detaches `X-Frame-Options` and `Content-Security-Policy`, re-emits
   `Content-Security-Policy: default-src 'self'; object-src 'none'; base-uri 'none'`
   (no `frame-ancestors`), and sets `Access-Control-Allow-Origin: *`. The result has
-  **no** `X-Frame-Options` and **no** `frame-ancestors`, so read-only bridges
-  (`callerOrigins: ["*"]`) stay framable by external callers. The splat covers
+  **no** `X-Frame-Options` and **no** `frame-ancestors`, so public read-only peer
+  bridges (`callerOrigins: ["*"]` on the hub catalogs, never on the desk) stay
+  framable by external callers. The splat covers
   both `/bridge/action-bridge.html` and Cloudflare's pretty-URL target
   `/bridge/action-bridge`.
 - `/runtime/sandbox-worker.js` first detaches the global anti-framing CSP and

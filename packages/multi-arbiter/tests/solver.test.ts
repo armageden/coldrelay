@@ -1126,6 +1126,102 @@ test('duplicate pickupHub bundles preserve offers from both bundles', () => {
   assert.ok(revisedOffers.every((offer) => offer.listUnitPrice === 10), 'the highest bundle version supplies the duplicate lot');
 });
 
+test('intra-bundle duplicate lot ids are allocated once and produce sealable receipts', async () => {
+  const result = solveCoalitions(
+    baseMandate({ requiredUnits: 150, maxBudgetUsd: 2000, wCost: 1, wFreshness: 0, wSpeed: 0, wThermal: 0 }),
+    [{
+      hubId: 'nordic',
+      pickupHub: 'nordic',
+      offers: [
+        { lotId: 'DUPLICATE', sku: 'INS-GLAR-100', unitsAvailable: 100, listUnitPrice: 10, floorUnitPrice: 5, remainingShelfLifeDays: 70, tempBand: '2-8C', pickupHub: 'nordic' },
+        { lotId: 'DUPLICATE', sku: 'INS-GLAR-100', unitsAvailable: 100, listUnitPrice: 11, floorUnitPrice: 6, remainingShelfLifeDays: 70, tempBand: '2-8C', pickupHub: 'nordic' },
+        { lotId: 'UNIQUE', sku: 'INS-GLAR-100', unitsAvailable: 100, listUnitPrice: 12, floorUnitPrice: 7, remainingShelfLifeDays: 70, tempBand: '2-8C', pickupHub: 'nordic' },
+      ],
+    }],
+    [{ legId: 'leg-nordic', hubsCovered: ['nordic'], kind: 'single', freightListUsd: 0, freightFloorUsd: 0, transitHours: 10, tempBandSupported: ['2-8C'], predictedExcursionHours: 1 }],
+  );
+
+  assert.ok(result.nashWinner);
+  for (const candidate of result.candidates) {
+    const identities = candidate.allocations.map((allocation) => `${allocation.hubId}/${allocation.lotId}`);
+    assert.equal(new Set(identities).size, identities.length, 'a hub/lot pair is never allocated twice');
+    await assert.doesNotReject(sealCoalitionReceipt(receiptPayloadFor(result, candidate)));
+  }
+});
+
+test('prototype-key hub, lot, and leg names are rejected without corrupting public totals', () => {
+  const forbidden = ['constructor', '__proto__', 'prototype'];
+  for (const name of forbidden) {
+    const validLot: SupplierOfferBundle['offers'][number] = { lotId: 'LOT', sku: 'INS-GLAR-100', unitsAvailable: 2, listUnitPrice: 10, floorUnitPrice: 5, remainingShelfLifeDays: 70, tempBand: '2-8C', pickupHub: 'nordic' };
+    const validSupplier: SupplierOfferBundle = { hubId: 'nordic', pickupHub: 'nordic', offers: [validLot] };
+    const validCarrier: CarrierQuote = { legId: 'leg-nordic', hubsCovered: ['nordic'], kind: 'single', freightListUsd: 0, freightFloorUsd: 0, transitHours: 10, tempBandSupported: ['2-8C'], predictedExcursionHours: 1 };
+    const cases: Array<[SupplierOfferBundle[], CarrierQuote[]]> = [
+      [[{ ...validSupplier, hubId: name }], [validCarrier]],
+      [[{ ...validSupplier, pickupHub: name, offers: [{ ...validLot, pickupHub: name }] }], [{ ...validCarrier, hubsCovered: [name] }]],
+      [[{ ...validSupplier, offers: [{ ...validLot, lotId: name }] }], [validCarrier]],
+      [[validSupplier], [{ ...validCarrier, legId: name }]],
+      [[validSupplier], [{ ...validCarrier, hubsCovered: [name] }]],
+    ];
+    for (const [suppliers, carriers] of cases) {
+      const result = solveCoalitions(baseMandate({ requiredUnits: 1, maxBudgetUsd: 100 }), suppliers, carriers);
+      assert.equal(result.feasible, false, `${name} must not create a candidate`);
+      assert.equal(typeof result.publicSummary.totalUnits, 'number');
+      assert.ok(Number.isFinite(result.publicSummary.totalUnits));
+      assert.deepEqual(Object.keys(result.publicSummary.unitsByHub), []);
+    }
+  }
+});
+
+test('solver coalition ids are quote-free and distinguish cross-hub lot splits', () => {
+  const result = solveCoalitions(baseMandate(), SPLIT_SUPPLIERS, SPLIT_CARRIERS);
+  assert.ok(result.candidates.length > 0);
+  assert.ok(result.candidates.every((candidate) => !candidate.coalitionId.includes('"')));
+
+  const sharedSuppliers: SupplierOfferBundle[] = [
+    { hubId: 'nordic', pickupHub: 'nordic', offers: [{ lotId: 'SHARED', sku: 'INS-GLAR-100', unitsAvailable: 350, listUnitPrice: 2, floorUnitPrice: 1, remainingShelfLifeDays: 70, tempBand: '2-8C', pickupHub: 'nordic' }] },
+    { hubId: 'meridian', pickupHub: 'meridian', offers: [{ lotId: 'SHARED', sku: 'INS-GLAR-100', unitsAvailable: 350, listUnitPrice: 2, floorUnitPrice: 1, remainingShelfLifeDays: 70, tempBand: '2-8C', pickupHub: 'meridian' }] },
+  ];
+  const splitResult = solveCoalitions(
+    baseMandate({ requiredUnits: 400, maxBudgetUsd: 1000 }),
+    sharedSuppliers,
+    [{ legId: 'LEG-SHARED', hubsCovered: ['nordic', 'meridian'], kind: 'consolidated', freightListUsd: 0, freightFloorUsd: 0, transitHours: 10, tempBandSupported: ['2-8C'], predictedExcursionHours: 1 }],
+  );
+  const splits = splitResult.candidates.filter((candidate) => candidate.hubs.length === 2 && candidate.allocations.length === 2);
+  const first = splits.find((candidate) => candidate.allocations.find((allocation) => allocation.hubId === 'nordic')?.units === 50);
+  const second = splits.find((candidate) => candidate.allocations.find((allocation) => allocation.hubId === 'nordic')?.units === 350);
+  assert.ok(first && second);
+  assert.notEqual(first.coalitionId, second.coalitionId);
+});
+
+test('overflowing cent line totals fail closed instead of producing an unsafe winner', () => {
+  const result = solveCoalitions(
+    baseMandate({ requiredUnits: 2_000_000_000_000_000, maxBudgetUsd: 100_000_000_000_000, wCost: 1, wFreshness: 0, wSpeed: 0, wThermal: 0 }),
+    [{ hubId: 'nordic', pickupHub: 'nordic', offers: [{ lotId: 'HUGE', sku: 'INS-GLAR-100', unitsAvailable: 2_000_000_000_000_000, listUnitPrice: 0.05, floorUnitPrice: 0.05, remainingShelfLifeDays: 70, tempBand: '2-8C', pickupHub: 'nordic' }] }],
+    [{ legId: 'leg-nordic', hubsCovered: ['nordic'], kind: 'single', freightListUsd: 0, freightFloorUsd: 0, transitHours: 10, tempBandSupported: ['2-8C'], predictedExcursionHours: 1 }],
+  );
+
+  assert.equal(result.feasible, false);
+  assert.equal(result.nashWinner, null);
+  assert.ok(result.rejections.includes('BUDGET_INSUFFICIENT'));
+});
+
+test('receipt payload rejects unit line cents above Number.MAX_SAFE_INTEGER', async () => {
+  const payload: ReceiptPayload = {
+    mandateHash: 'unsafe-line-cents',
+    coalitionPlan: {
+      coalitionId: 'unsafe-line',
+      hubs: ['nordic'],
+      legId: 'leg-nordic',
+      allocations: [{ lotId: 'HUGE', hubId: 'nordic', units: Number.MAX_SAFE_INTEGER, agreedUnitPrice: 0.02 }],
+    },
+    exactPrices: { totalCostUsd: Number.MAX_SAFE_INTEGER * 0.02, agreedFreightUsd: 0 },
+    expectedVersion: 1,
+    totalCostUsd: Number.MAX_SAFE_INTEGER * 0.02,
+    expiresAt: futureExpiresAt(),
+  };
+  await assert.rejects(sealCoalitionReceipt(payload), /receipt payload failed consistency validation/);
+});
+
 test('zero-spread offers cannot increase Nash score by raising floor to list', () => {
   const result = solveCoalitions(
     baseMandate({

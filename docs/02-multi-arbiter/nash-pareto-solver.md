@@ -67,8 +67,21 @@ non-dominated frontier plus the Nash-optimal winner.
 - **Duplicate pickup hubs.** Bundles sharing a `pickupHub` merge their offers;
   duplicate lot IDs use the offer associated with the highest bundle `version`,
   independently per lot within that hub, and the merged hub version is the
-  maximum observed. Lot identity is scoped by `(hubId, lotId)`, so identical IDs
-  at different hubs stay distinct in allocation and coalition keys.
+  maximum observed. Offers are first deduplicated inside every bundle by
+  `(pickupHub, lotId)` (first entry wins, deterministically), so a single bundle
+  can never allocate the same lot twice. Lot identity is scoped by
+  `(hubId, lotId)`, so identical IDs at different hubs stay distinct in
+  allocation and coalition keys.
+- **Forbidden prototype identifiers.** `hubId`, `pickupHub`, `lotId`, and `legId`
+  values of `__proto__`, `constructor`, or `prototype` are rejected (the entity
+  is skipped) before any map or record insert. `publicSummary.unitsByHub` is
+  built with `Object.hasOwn` guards, so `totalUnits` is always a finite number.
+- **Readable, injective coalition ids.** `allocationKey` and the coalition id use
+  `encodeURIComponent(hub)/encodeURIComponent(lotId):units` entries sorted
+  lexically and joined by `,`, giving IDs such as
+  `CR-MILKRUN-28|meridian+nordic|meridian/MP-INS-01:150,nordic/NB-INS-01:250`.
+  The format is injective across hubs, human-readable in the Receipt Ledger, and
+  contains no embedded JSON quotes.
 - **Cost-aware lot plans.** The solver explores reserve, midpoint, settled-price,
   list-price, and freshness orderings; the settled-price ordering uses
   `wCost`, and lexical lot-id tie-breaking makes equivalent plans deterministic.
@@ -78,6 +91,11 @@ non-dominated frontier plus the Nash-optimal winner.
   rounding would cross budget, the solver lowers the common surplus fraction to
   the prior feasible cent step instead of clamping only the displayed total, so
   allocations, freight, total, and `maxBudgetUsd` always agree.
+- **Safe-integer cents.** Lot, leg, candidate, and line cent totals must stay at
+  or below `Number.MAX_SAFE_INTEGER`; `centFloorTotal`, `centPriceLines`,
+  `validLotPrices`, and `validCarrierPrices` reject overflow and the candidate
+  fails closed (`BUDGET_INSUFFICIENT` or `INVALID_RESERVE_FLOOR`) instead of
+  returning `feasible: true` with unsafe integer cents.
 - **Freshness normalization.** `maxShelf` is invariant to dominated candidates,
   because a strictly highest-shelf candidate cannot be dominated. Adding a
   non-winning Pareto candidate can still change this scale; this is not full Nash
@@ -99,7 +117,9 @@ non-dominated frontier plus the Nash-optimal winner.
   allocations (while allowing the same lot ID at distinct hubs), duplicate
   or mismatched plan/allocation hubs, sub-cent unit prices, freight, or total cost,
   an invalid `expiresAt`, or a `totalCostUsd` that differs from allocation lines
-  plus freight in integer cents.
+  plus freight in integer cents. Every unit, freight, line, computed, and total
+  cent value must also be a `Number.isSafeInteger`, so a payload whose
+  `unitCents * units` overflows cannot seal or verify.
   The payload, `exactPrices`, `coalitionPlan`, and each allocation record have
   strict exact-key allowlists, so reserve-floor fields and other extra payload
   keys are rejected. Canonical JSON also rejects sparse arrays and unsafe record

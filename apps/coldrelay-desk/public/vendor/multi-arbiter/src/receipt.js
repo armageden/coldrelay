@@ -104,7 +104,8 @@ function hasValidPayloadShape(payload) {
     if (typeof payload.totalCostUsd !== 'number' ||
         !Number.isFinite(payload.totalCostUsd) ||
         payload.totalCostUsd < 0 ||
-        !(Math.abs(payload.totalCostUsd * 100 - Math.round(payload.totalCostUsd * 100)) <= 1e-9)) {
+        !(Math.abs(payload.totalCostUsd * 100 - Math.round(payload.totalCostUsd * 100)) <= 1e-9) ||
+        !Number.isSafeInteger(Math.round(payload.totalCostUsd * 100))) {
         return false;
     }
     const exactPrices = payload.exactPrices;
@@ -120,7 +121,8 @@ function hasValidPayloadShape(payload) {
     if (typeof exactPrices.agreedFreightUsd !== 'number' ||
         !Number.isFinite(exactPrices.agreedFreightUsd) ||
         exactPrices.agreedFreightUsd < 0 ||
-        !(Math.abs(exactPrices.agreedFreightUsd * 100 - Math.round(exactPrices.agreedFreightUsd * 100)) <= 1e-9)) {
+        !(Math.abs(exactPrices.agreedFreightUsd * 100 - Math.round(exactPrices.agreedFreightUsd * 100)) <= 1e-9) ||
+        !Number.isSafeInteger(Math.round(exactPrices.agreedFreightUsd * 100))) {
         return false;
     }
     if (payload.totalCostUsd !== exactPrices.totalCostUsd)
@@ -159,7 +161,9 @@ function hasValidPayloadShape(payload) {
         if (typeof allocation.agreedUnitPrice !== 'number' ||
             !Number.isFinite(allocation.agreedUnitPrice) ||
             allocation.agreedUnitPrice < 0 ||
-            !(Math.abs(allocation.agreedUnitPrice * 100 - Math.round(allocation.agreedUnitPrice * 100)) <= 1e-9)) {
+            !(Math.abs(allocation.agreedUnitPrice * 100 - Math.round(allocation.agreedUnitPrice * 100)) <= 1e-9) ||
+            !Number.isSafeInteger(Math.round(allocation.agreedUnitPrice * 100)) ||
+            !Number.isSafeInteger(Math.round(allocation.agreedUnitPrice * 100) * allocation.units)) {
             return false;
         }
         const allocationId = JSON.stringify([allocation.hubId, allocation.lotId]);
@@ -170,8 +174,16 @@ function hasValidPayloadShape(payload) {
     }
     if (planHubs.size !== allocationHubs.size || [...planHubs].some((hub) => !allocationHubs.has(hub)))
         return false;
-    const computedCents = plan.allocations.reduce((sum, allocation) => sum + Math.round(allocation.agreedUnitPrice * 100) * allocation.units, Math.round(exactPrices.agreedFreightUsd * 100));
-    if (Math.round(payload.totalCostUsd * 100) !== computedCents)
+    let computedCents = Math.round(exactPrices.agreedFreightUsd * 100);
+    if (!Number.isSafeInteger(computedCents))
+        return false;
+    for (const allocation of plan.allocations) {
+        computedCents += Math.round(allocation.agreedUnitPrice * 100) * allocation.units;
+        if (!Number.isSafeInteger(computedCents))
+            return false;
+    }
+    const totalCents = Math.round(payload.totalCostUsd * 100);
+    if (!Number.isSafeInteger(totalCents) || totalCents !== computedCents)
         return false;
     return true;
 }

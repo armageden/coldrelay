@@ -7,6 +7,7 @@
 
 import { verifyCoalitionReceipt } from '/vendor/multi-arbiter/index.js';
 import type { DeskLike, PeerWrite } from '../lib/types';
+import { writeMatchesReceipt, writesMatchReceipt } from '../lib/receipt-write-binding';
 import { PEERS } from '../lib/zero-key-runner';
 
 interface ReceiptLike {
@@ -15,10 +16,13 @@ interface ReceiptLike {
   signatureBase64?: unknown;
   payload?: {
     expiresAt?: unknown;
+    mandateHash?: unknown;
+    exactPrices?: { agreedFreightUsd?: unknown } | null;
     coalitionPlan?: {
       coalitionId?: unknown;
       hubs?: unknown;
       legId?: unknown;
+      allocations?: unknown;
     } | null;
   } | null;
 }
@@ -30,8 +34,21 @@ interface ReceiptVerificationLike {
 
 const inFlightWrites = new Set<string>();
 
+export function hasInFlightWrites(): boolean {
+  return inFlightWrites.size > 0;
+}
+
+function dispatchInFlightChange(previous: boolean): void {
+  if (previous === hasInFlightWrites()) return;
+  if (typeof globalThis.dispatchEvent === 'function' && typeof globalThis.Event === 'function') {
+    globalThis.dispatchEvent(new Event('coldrelay:inflight'));
+  }
+}
+
 export function clearInFlightWrites(): void {
+  const previous = hasInFlightWrites();
   inFlightWrites.clear();
+  dispatchInFlightChange(previous);
 }
 
 function writeKey(write: PeerWrite): string {
@@ -92,7 +109,12 @@ function paintVerificationBadge(
   badge: HTMLElement,
   verification: ReceiptVerificationLike,
   card?: HTMLElement,
+  writeMismatch = false,
 ): void {
+  if (writeMismatch) {
+    paintWriteMismatch(badge, card);
+    return;
+  }
   badge.classList.remove('pending', 'verified', 'invalid', 'expired');
   if (verification.valid) {
     badge.classList.add('verified');
@@ -130,6 +152,18 @@ function paintVerificationBadge(
   }
 }
 
+function paintWriteMismatch(badge: HTMLElement | null | undefined, card?: HTMLElement | null): void {
+  if (badge) {
+    badge.classList.remove('pending', 'verified', 'expired');
+    badge.classList.add('invalid');
+    badge.textContent = '✕ Receipt tampered: peer write does not match signed receipt';
+  }
+  card?.querySelectorAll<HTMLButtonElement>('.peer-button').forEach((button) => {
+    button.disabled = true;
+    button.title = 'Receipt/write mismatch — confirmation disabled';
+  });
+}
+
 function paintWriteStatus(
   status: HTMLElement,
   write: PeerWrite,
@@ -157,6 +191,8 @@ function renderPeerWritesBlock(
   expired = false,
   blocked = false,
   blockReason = '',
+  receipt?: ReceiptLike,
+  receiptWrites: PeerWrite[] = writes,
 ): HTMLElement {
   const actions = document.createElement('div');
   actions.className = 'peer-writes';
@@ -189,9 +225,16 @@ function renderPeerWritesBlock(
     else if (blockReason) status.textContent = blockReason;
     button.addEventListener('click', async () => {
       if (inFlightWrites.has(key) || button.disabled || write.status === 'confirmed') return;
+      const card = button.closest('.receipt');
+      if (!receipt || !writeMatchesReceipt(write, receipt) || !writesMatchReceipt(receiptWrites, receipt)) {
+        paintWriteMismatch(card?.querySelector<HTMLElement>('.badge'), card);
+        return;
+      }
+      const wasInFlight = hasInFlightWrites();
       inFlightWrites.add(key);
       button.disabled = true;
       status.textContent = 'Waiting for confirmation…';
+      dispatchInFlightChange(wasInFlight);
       const stopScrollWatch = scrollActionWindowIntoView();
       let result: { ok: boolean; reference?: string; reason?: string } | undefined;
       try {
@@ -204,7 +247,9 @@ function renderPeerWritesBlock(
       } finally {
         stopScrollWatch();
         desk.recordPeerWriteResult?.(write, result ?? { ok: false, reason: 'No confirmation' });
+        const hadInFlightWrites = hasInFlightWrites();
         inFlightWrites.delete(key);
+        dispatchInFlightChange(hadInFlightWrites);
         const cardBlocked = Boolean(button.closest('.receipt')?.querySelector('.badge.expired, .badge.invalid'));
         if (write.status !== 'confirmed' && !cardBlocked) {
           button.disabled = false;
@@ -269,24 +314,37 @@ export function renderReceiptLedger(
 
     const receiptDigest = typeof receipt?.digestHex === 'string' && receipt.digestHex ? receipt.digestHex : null;
     const expired = isReceiptExpired(receipt);
+    const receiptWrites = receiptDigest ? writes.filter((w) => w.receiptDigest === receiptDigest) : [];
+    // Only a receipt with a bindable signed plan can accuse its writes of tampering;
+    // a malformed receipt keeps its own "missing receipt payload" verdict.
+    const bindablePlan = Array.isArray(receipt?.payload?.coalitionPlan?.allocations);
+    const writeMismatch = bindablePlan && !writesMatchReceipt(receiptWrites, receipt);
     if (receiptDigest) {
-      const receiptWrites = writes.filter((w) => w.receiptDigest === receiptDigest);
       if (receiptWrites.length > 0) {
         for (const w of receiptWrites) matchedWrites.add(w);
-        card.append(renderPeerWritesBlock(receiptWrites, desk, openWindow, expired, true));
+        card.append(renderPeerWritesBlock(
+          receiptWrites,
+          desk,
+          openWindow,
+          expired,
+          true,
+          writeMismatch ? 'Receipt/write mismatch — confirmation disabled' : '',
+          receipt,
+          receiptWrites,
+        ));
       }
     }
 
     root.append(card);
 
     void verifyCoalitionReceipt(receipt).then((verification: ReceiptVerificationLike) => {
-      if (badge.isConnected) paintVerificationBadge(badge, verification, card);
+      if (badge.isConnected) paintVerificationBadge(badge, verification, card, writeMismatch);
     }).catch((error: unknown) => {
       if (!badge.isConnected) return;
       paintVerificationBadge(badge, {
         valid: false,
         reason: error instanceof Error ? error.message : 'verification failed',
-      }, card);
+      }, card, writeMismatch);
     });
   }
 

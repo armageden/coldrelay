@@ -150,9 +150,10 @@ Registered by `BridgeActions.registerActions` in each hub's
   `id: null`, empty-string IDs and unknown id-less methods are rejected; only
   `notifications/initialized` and `notifications/cancelled` are allowed id-less.
   `GET /mcp` returns `405` (`Allow: POST, OPTIONS`); `/mcp/` subpaths return
-  secured JSON `404`, not the SPA fallback. `tools/call` accepts omitted args or
-  a plain object containing only optional string `sku`/`tempBand` fields; other
-  shapes return `-32602` (`validToolArguments`).
+  secured JSON `404`, not the SPA fallback. Any present `params` must be a plain
+  object (`undefined` or `{...}`); a string, `null`, or array returns
+  `-32602 Invalid params` before dispatch. `tools/call` accepts omitted args or a
+  plain object of optional string `sku`/`tempBand` fields; anything else is `-32602`.
 - **Deterministic mandate ids.** The write-window schemas describe `mandateHash`
   as a deterministic mandate hash, not SHA-256: the solver's synchronous djb2
   stable id is only an anti-stale correlation value, while the receipt payload's
@@ -216,10 +217,10 @@ decrements `slotsAvailable`, bumps `version`, and records a `dispatchCode`.
 
 The three peer suites cover non-finite, negative and above-list price/total
 refusals; the strict sealed-floor gate; edge-first floors and 404-only fallback;
-persisted-state validation and shared-store identity; and MCP headers/body caps,
-JSON-RPC errors, unsupported media type/version, empty IDs, secured `/mcp/` 404,
-baseline descriptions and malformed tool arguments. The browser suite checks the
-390px Pareto disclosure and confirmation popup wrapping.
+persisted-state validation and shared-store identity; MCP headers/body caps,
+non-object `params` rejection (`-32602`), JSON-RPC errors, unsupported media
+type/version, empty IDs, secured `/mcp/` 404, baseline descriptions and malformed
+tool arguments. The browser suite checks the 390px Pareto disclosure and popup wrapping.
 
 ## Change Impact
 

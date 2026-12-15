@@ -100,11 +100,13 @@ the live public origins. It is the post-deploy smoke test for the four-origin de
 
 `npm run test:e2e` runs `tests/e2e/cross-origin.test.mjs` (real headless
 Chromium) against the four local origins: it spawns `scripts/dev-cluster.mjs`
-when nothing answers yet, then runs 18 E2E tests in one suite — consent decline, the full
+when nothing answers yet, then runs 19 E2E tests in one suite — consent decline, the full
 split-lot coalition through the two-point insulin Pareto breakdown (`$4,199.06`,
 surplus `0.5553460490463218`, economy point `$4,099.06`, best-solo savings
 `−$1,388.92`/`+20 d`), commit dialog, live
-plus persisted receipt-tamper invalidation with peer buttons disabled, confirmed-write
+plus persisted receipt-tamper invalidation with peer buttons disabled, tampered
+persisted peer writes that fail receipt-to-write binding, in-flight reset lock,
+confirmed-write
 lockout and stale hub-version refusal, the ledger re-render/cancel recovery, all three peer write windows (`HOLD-NB-*`,
 `HOLD-MP-*`, `DISPATCH-CR-*`) with reload-persisted references and reset-boundary
 messaging, the `Rabies IG` (`$7,966.31`) and `Ultra-Cold` (`$7,930.00`) presets,

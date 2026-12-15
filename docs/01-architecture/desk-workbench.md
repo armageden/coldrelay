@@ -10,6 +10,7 @@ covers:
   - apps/coldrelay-desk/public/agent-manifest.json
   - apps/coldrelay-desk/src/**/*.ts
   - apps/coldrelay-desk/src/**/*.css
+  - apps/coldrelay-desk/src/lib/receipt-write-binding.ts
 symbols:
   - ColdRelayDesk
   - MandateStore
@@ -23,6 +24,9 @@ symbols:
   - renderParetoChart
   - renderReceiptLedger
   - renderMandateVault
+  - hasInFlightWrites
+  - writeMatchesReceipt
+  - writesMatchReceipt
 last_verified: 2026-12-16
 ---
 
@@ -131,7 +135,10 @@ values in the desk JS heap.
 - `runArbiter()` disables `#run-arbiter`, `#reset`, all `#vault` controls,
   `#presets button.chip`, and `#rogue-toggle` until federation settles; preset and
   rogue-toggle handlers are also guarded while running. Reset is guarded during
-  commit. Commit-confirmation rejections go to `#status` rather than becoming
+  commit and while a peer confirmation popup is in flight: `hasInFlightWrites()`
+  drives `#reset` through a `coldrelay:inflight` event, and both
+  `syncResetButton()` and the click handler refuse while a write is pending.
+  Commit-confirmation rejections go to `#status` rather than becoming
   unhandled promises.
 - The Zero-Key runner watches for each newly rendered `.ns-consent` card and
   calls `scrollIntoView({ behavior: 'smooth', block: 'nearest' })` while its
@@ -144,63 +151,57 @@ values in the desk JS heap.
 ## Invariants & Behavior
 
 - **Privacy Lock.** `get_desk_state` and `buildSanitizedPeerRequest` never emit
-  `requiredUnits`, `maxBudgetUsd`, `minRemainingShelfLifeDays`, the weights,
-  `patientCohortNote`, `floorUnitPrice`, or `freightFloorUsd`. Each peer query
-  is `< 140` characters. In Flow 2, mandate values passed to `set_mandate` and
-  other chat/tool traffic are visible to the selected LLM provider; this is a
-  peer-request privacy boundary, not confidentiality from that provider.
+  `requiredUnits`, budget, shelf-life, weights, `patientCohortNote`, or peer
+  floors; each peer query is `< 140` characters. In Flow 2, mandate values passed
+  to `set_mandate` are visible to the selected LLM provider: this is a
+  peer-request boundary, not confidentiality from that provider.
 - **Zero-JSON echoing.** `solve_coalition` takes no arguments; the peer offers
   live in `CoalitionStore`. With no peer offers it fails closed with a reason.
-- **One write per allocation.** `peerWritesFor` emits exactly one
-  `place_lot_hold` per allocation row — the peer schema takes a single lot —
-  with only the schema keys (`lotId`, `units`, `agreedUnitPrice`,
-  `mandateHash`, `expectedVersion`, `expectedTotalUsd`), never an `allocations`
-  array, plus one `book_cold_dispatch` for the carrier. `expectedTotalUsd` is
-  `round2(units × agreedUnitPrice)` per row.
+- **One write per allocation.** `peerWritesFor` emits one `place_lot_hold` per
+  allocation row — with only `lotId`, `units`, `agreedUnitPrice`, `mandateHash`,
+  `expectedVersion`, `expectedTotalUsd` — plus one `book_cold_dispatch`; each
+  `expectedTotalUsd` is `round2(units × agreedUnitPrice)`.
 - **Carrier version.** `CoalitionStore` tracks the carrier's own version
-  (`ingestCarrierVersion` / `carrierVersion`, `1` before any carrier read) so
-  the `book_cold_dispatch` write fails closed on a stale carrier instead of a
-  hardcoded `1`. Both paths feed it: the runner's `get_carrier_lanes` read and
-  `AssistantMount.ingestReceipts`; CryoRoute's partner guide calls the lane read
-  alongside `quote_cold_route` before a sealed quote.
+  (`ingestCarrierVersion` / `carrierVersion`, `1` before any carrier read), fed by
+  the runner's `get_carrier_lanes` read and `AssistantMount.ingestReceipts`, so
+  `book_cold_dispatch` fails closed on a stale carrier instead of a hardcoded `1`.
 - **Cleared coalition.** `clearCoalition()` empties `CoalitionStore`, drops
   `lastResult`, and resets `solvedVersion` while keeping the mandate, receipts,
   and peer writes. `resetDemoState()` clears writes, receipts, and
-  `knownPeerVersions`, so a desk reset cannot pin a stale version when a peer is
-  independently reset to version 1. A valid integer `currentVersion` on a peer
-  refusal updates the target and its unconfirmed same-receipt sibling writes,
-  allowing confirmation retries without a full re-solve.
+  `knownPeerVersions`, so a desk reset cannot pin a stale peer version. A valid
+  integer `currentVersion` on a refusal updates the target and its unconfirmed
+  same-receipt siblings, allowing retries without a full re-solve.
 - **Fail-closed commit.** `commit_coalition_hold` runs `checkCommit` first: a
   missing or stale `solvedVersion`, a stale `expectedVersion`, a non-finite or
-  negative `expectedTotalUsd`, or a `totalCostUsd` gap over `$0.01` returns
-  `{ ok: false, reason }` without mutating the store or bumping the version; a
-  dominated candidate is also refused. Receipt-sealing errors are returned as
-  `{ ok: false, reason }` rather than escaping; a valid commit seals a
-  `SignedReceipt`, verifies it, persists it, and bumps the version. The workbench's
-  Commit button first asks `engine.onActionConfirm` (the `dialog.assistant-review`
-  card) and seals nothing unless it returns `true`.
+  negative `expectedTotalUsd`, a `totalCostUsd` gap over `$0.01`, or a dominated
+  candidate returns `{ ok: false, reason }` without mutating or bumping. Sealing
+  errors stay returned, and a valid commit seals, verifies, persists, and bumps.
+  The Commit button asks `engine.onActionConfirm` and seals nothing unless it
+  returns `true`.
 - **Verified receipt ledger.** Browser-local SHA-256/ECDSA P-256 seals are not
-  peer countersignatures or proof of acceptance. `renderReceiptLedger` verifies
-  asynchronously and shows `✓ Local ECDSA P-256 verified (self-signed)`,
-  `Receipt expired (30m TTL)`, `✕ Receipt tampered: …` for digest/signature
-  mismatches, or `✕ Receipt invalid: …` for other failures. Peer-write buttons
-  remain locked until verification succeeds and stay disabled for invalid or
-  expired receipts. In-flight confirmations retain their waiting state across
-  rerenders and dispatch a desk update when they settle, so the live button and
-  failure/success status recover even if the original nodes were detached.
-  Unverified orphaned writes remain disabled with an explicit reason.
+  peer countersignatures or proof of acceptance. `renderReceiptLedger` shows
+  `✓ Local ECDSA P-256 verified (self-signed)`, `Receipt expired (30m TTL)`, or
+  `✕ Receipt tampered/invalid: …`. Peer-write buttons stay locked until
+  verification succeeds and stay disabled for invalid or expired receipts.
+  In-flight confirmations survive rerenders and dispatch a desk update when they
+  settle. Unverified orphaned writes remain disabled with an explicit reason.
+- **Receipt-to-write binding.** `writeMatchesReceipt` / `writesMatchReceipt`
+  (`apps/coldrelay-desk/src/lib/receipt-write-binding.ts`) rebind every write to
+  the signed payload (hub/lot/units/cent price/mandateHash/request per hold,
+  leg/freight for the dispatch, exactly one hold per allocation plus one
+  dispatch). Any mismatch paints the tampered badge and disables every
+  `.peer-button`; the click handler re-checks before `openWindow(write)`.
 - **Persistent peer writes.** `coldrelay.desk.v1` stores mandate/version,
-  receipts, `peerWrites`, and `knownPeerVersions`. `recordPeerWriteResult` persists
-  unconfirmed peer-window outcomes without erasing captured references; confirmed
-  writes are immutable and their buttons remain disabled, so reloads keep the
-  hold/dispatch references without exposing a duplicate submission. Persisted
-  versions must be non-negative integers; invalid versions reset to `1`.
+  receipts, `peerWrites`, and `knownPeerVersions`. `recordPeerWriteResult` keeps
+  unconfirmed outcomes and captured references, confirmed writes stay immutable
+  and disabled, and detached results still advance `knownPeerVersions`.
+  Persisted versions must be non-negative integers; invalid versions reset to `1`.
 - **Cross-origin reset boundary.** Desk Reset Demo clears only desk-origin
-  state. Its status/run-log note tells the visitor that confirmed holds and
-  dispatches live in each peer origin's own `localStorage`, and that depleted
-  peer inventory can be restored with that peer site's Reset Demo State button.
-- **Preview-only reads.** The bridge shares only `get_desk_state`
-  (`callerOrigins: ["*"]`); the mandate and peer floors never cross it.
+  state; its status note says confirmed holds and dispatches live in each peer
+  origin's own `localStorage`, restorable via that peer's Reset Demo State button.
+- **Desk state is local-only.** `get_desk_state` uses `availability: 'local-only'`
+  and `callerOrigins: []`; the desk never exposes mandate state cross-origin and
+  has no `*` caller wildcard.
 - **Live openFDA grounding & Rogue-Peer simulation.** `apps/coldrelay-desk/src/lib/fda-signal.ts`
   fetches FDA shortage/NDC records (`api.fda.gov`, CORS `*`, offline fallback)
   without re-rendering `#ledger`; `MCV4-CONJ-10` targets the A/C/Y/W-135 Menveo
@@ -218,11 +219,11 @@ values in the desk JS heap.
 ## Tests
 
 `apps/coldrelay-desk/tests/desk.test.mjs` covers privacy, federation, FDA, receipt
-and confirmation (`npm test`: 172 total — 34 arbiter and 138 workspace tests).
-The 18 Chromium E2Es in `tests/e2e/cross-origin.test.mjs` cover four-origin
-Pareto/consent/mobile/layout, receipts, peer writes, stale versions, rerender
-cancel and run lockout; they assert zero page/CORS/CSP errors (local sealed-endpoint
-404s are allowed).
+binding and confirmation (`npm test`: 179 total — 39 arbiter and 140 workspace tests).
+The 19 Chromium E2Es in `tests/e2e/cross-origin.test.mjs` cover four-origin
+Pareto/consent/mobile/layout, receipts, tampered write binding, peer writes, stale
+versions, rerender cancel, the in-flight reset lock, and run lockout; they assert
+zero page/CORS/CSP errors (local sealed-endpoint 404s are allowed).
 
 ## Change Impact
 

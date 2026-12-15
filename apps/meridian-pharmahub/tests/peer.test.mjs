@@ -569,6 +569,15 @@ test('MCP 2025-06-18 hardening, /mcp/ routing, 413 limit, and /api/sealed-offers
     assert.equal(json.error?.code, -32600);
   }
 
+  for (const method of ['ping', 'notifications/cancelled']) {
+    const invalidParams = await handleRequest(new Request('https://meridian-pharmahub.pages.dev/mcp', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 700, method, params: 'not-an-object' }),
+    }));
+    assert.equal((await invalidParams.json()).error?.code, -32602, `${method} rejects non-object params`);
+  }
+
   const ping = await handleRequest(new Request('https://meridian-pharmahub.pages.dev/mcp', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },

@@ -1258,25 +1258,26 @@ describe('ColdRelay 4-origin E2E (local cluster)', () => {
         'a confirmed Nordic write cannot be submitted again',
       );
 
-      // Add a distinct unconfirmed stale write to prove the hub independently rejects
-      // version 1 after the confirmed hold advanced Nordic to version 2.
+      // Re-arm that same signed write with a stale expectedVersion (the receipt does not
+      // sign versions, so it still binds) to prove the hub independently rejects version 1
+      // after the confirmed hold advanced Nordic to version 2.
       await page.evaluate(() => {
         const desk = globalThis.coldrelayDesk;
         const confirmed = desk.peerWrites.find((write) => write.peerRole === 'nordic' && write.status === 'confirmed');
         if (!confirmed) throw new Error('the confirmed Nordic write was not recorded');
-        const staleWrite = {
-          ...confirmed,
-          request: `${confirmed.request} (stale retry test)`,
-          args: { ...confirmed.args, expectedVersion: 1 },
-          status: undefined,
-          reference: undefined,
-          error: undefined,
-        };
-        desk.peerWrites.push(staleWrite);
+        confirmed.args = { ...confirmed.args, expectedVersion: 1 };
+        confirmed.status = undefined;
+        confirmed.reference = undefined;
+        confirmed.error = undefined;
         globalThis.dispatchEvent(new Event('coldrelay:update'));
       });
-      const staleRow = page.locator('#ledger .peer-row:has-text("Nordic")').nth(1);
+      const staleRow = page.locator('#ledger .peer-row:has-text("Nordic")').first();
       await staleRow.waitFor({ timeout: 30000 });
+      assert.equal(
+        await page.locator('#ledger .receipt .badge.verified').count(),
+        1,
+        'a stale-but-otherwise-matching write keeps the receipt verified',
+      );
       const staleRequest = (await staleRow.locator('.peer-request').textContent()) ?? '';
       const popupPromise = page.waitForEvent('popup', { timeout: 30000 });
       await staleRow.locator('button').click();
@@ -1295,13 +1296,8 @@ describe('ColdRelay 4-origin E2E (local cluster)', () => {
       );
       const second = (await staleRow.locator('.peer-status').textContent()) ?? '';
       await popup.close().catch(() => {});
-      assert.match(second, /^✕/, 'the second hold is refused');
+      assert.match(second, /^✕/, 'the retry is refused');
       assert.match(second, /version/i, 'the refusal names the stale version');
-      assert.equal(
-        await page.locator('#ledger .peer-row:has-text("Nordic")').first().locator('.peer-status').textContent(),
-        firstHold,
-        'the original confirmed hold reference remains visible',
-      );
     } finally {
       assert.deepEqual(signals.pageErrors, [], 'no page errors');
       assert.deepEqual(signals.corsCspErrors, [], 'no CORS/CSP console errors');
@@ -1366,6 +1362,41 @@ describe('ColdRelay 4-origin E2E (local cluster)', () => {
       assert.deepEqual(signals.pageErrors, [], 'no page errors');
       assert.deepEqual(signals.corsCspErrors, [], 'no CORS/CSP console errors');
       await context.close();
+    }
+  });
+
+  test('tampered persisted peer writes invalidate the signed receipt and disable every confirmation', async () => {
+    for (const field of ['units', 'request']) {
+      const { context, page, signals } = await openDesk();
+      try {
+        await runFederation(page, () => 'allow');
+        await commitWinner(page);
+        await page.evaluate((tamperedField) => {
+          const stored = JSON.parse(localStorage.getItem('coldrelay.desk.v1'));
+          const write = stored.peerWrites[0];
+          if (tamperedField === 'units') write.args.units += 1;
+          else write.request += ' altered';
+          localStorage.setItem('coldrelay.desk.v1', JSON.stringify(stored));
+        }, field);
+
+        await page.reload({ waitUntil: 'load' });
+        await page.waitForFunction(() => Boolean(globalThis.__coldrelayEngine), null, { timeout: 30000 });
+        await page.waitForFunction(
+          () => document.querySelector('#ledger .receipt .badge.invalid')?.textContent?.includes('peer write does not match signed receipt'),
+          null,
+          { timeout: 30000 },
+        );
+        const card = page.locator('#ledger .receipt').first();
+        assert.equal(await card.locator('.badge').textContent(), '✕ Receipt tampered: peer write does not match signed receipt');
+        const buttons = card.locator('.peer-button');
+        assert.ok(await buttons.count() > 0);
+        assert.ok(await buttons.evaluateAll((items) => items.every((button) =>
+          button.disabled && button.title === 'Receipt/write mismatch — confirmation disabled')));
+      } finally {
+        assert.deepEqual(signals.pageErrors, [], 'no page errors');
+        assert.deepEqual(signals.corsCspErrors, [], 'no CORS/CSP console errors');
+        await context.close();
+      }
     }
   });
 
@@ -1440,9 +1471,11 @@ describe('ColdRelay 4-origin E2E (local cluster)', () => {
       assert.ok(await page.locator('#ns-msgs').evaluate((messages) => messages.childElementCount > 0));
 
       const cancelledPopup = await openPeerWindow(page, 'Nordic');
+      assert.ok(await page.locator('#reset').isDisabled(), 'desk reset is disabled while a peer confirmation popup is open');
       await cancelledPopup.waitForSelector('button:has-text("Place this hold")', { timeout: 30000 });
       await cancelledPopup.close();
       await waitForNordicStatus(page, /cancelled/i);
+      await page.waitForFunction(() => !document.querySelector('#reset').disabled, null, { timeout: 30000 });
 
       assert.match(await placeNordicHold(page), /^✓ HOLD-NB-/);
 

@@ -63,7 +63,12 @@ the workbench. No provider key is needed.
 
 All four run from four distinct origins — locally `127.0.0.2:8080`,
 `localhost:8081`, `[::1]:8082`, `127.0.0.1:8083` — because same-host deployment
-would share cookies and break the cross-origin demonstration.
+would share cookies and break the cross-origin demonstration. The desk publishes
+no bridge actions at all (`callerOrigins: []`, `availability: 'local-only'`), so
+no foreign site can read visitor mandate state; it is only a caller to the three
+peer origins. On commit, the Receipt Ledger rebinds every persisted peer write to
+the signed receipt payload, so tampering with `peerWrites[i].args` or `request`
+marks the receipt tampered and disables every confirmation button.
 
 ## Screenshots
 
@@ -143,8 +148,8 @@ npm run test:e2e           # 4-origin Playwright Chromium E2E; starts dev-cluste
 npm run docs:check         # self-maintaining docs gate
 ```
 
-Latest local verification: `npm test` passed 172/172 tests (34 multi-arbiter,
-138 workspace); `npm run test:e2e` passed 18/18 four-origin Chromium tests.
+Latest local verification: `npm test` passed 179/179 tests (39 multi-arbiter,
+140 workspace); `npm run test:e2e` passed 19/19 four-origin Chromium tests.
 
 To keep a local cluster running in its own foreground terminal, run:
 

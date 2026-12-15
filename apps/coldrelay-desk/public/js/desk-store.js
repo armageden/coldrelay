@@ -435,10 +435,22 @@ export class ColdRelayDesk {
    */
   recordPeerWriteResult(write, result) {
     const target = this.peerWrites.find((candidate) => candidate === write);
-    if (!target) return false;
-    if (target.status === 'confirmed') return false;
     const hasNewVersion = Number.isInteger(result?.newVersion) && result.newVersion >= 0;
     const hasCurrentVersion = Number.isInteger(result?.currentVersion) && result.currentVersion >= 0;
+    if (!target) {
+      const version = hasNewVersion ? result.newVersion : hasCurrentVersion ? result.currentVersion : undefined;
+      if (typeof write?.peerRole === 'string' && version !== undefined) {
+        Object.defineProperty(this.knownPeerVersions, write.peerRole, {
+          value: version,
+          configurable: true,
+          enumerable: true,
+          writable: true,
+        });
+        this._persist();
+      }
+      return false;
+    }
+    if (target.status === 'confirmed') return false;
     if (result && result.ok && typeof result.reference === 'string' && result.reference) {
       target.status = 'confirmed';
       target.reference = result.reference;

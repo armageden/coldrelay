@@ -88,10 +88,18 @@ confidentiality from the provider. See `README.md` for the full boundary.
 - The desk persists `peerWrites` beside receipts and captures each peer
   window's status/reference with `recordPeerWriteResult`. A confirmed write is
   immutable and cannot adopt later peer versions; unconfirmed failures can still
-  advance same-receipt siblings. The ledger enables writes only after receipt
+  advance same-receipt siblings, and a detached result still updates
+  `knownPeerVersions`. The ledger enables writes only after receipt
   verification and keeps confirmed, invalid, and expired controls disabled.
+  Receipt verification also rebinds every attached write to the signed payload
+  (`writeMatchesReceipt` / `writesMatchReceipt`): altered `args` or `request`
+  values, missing/extra/duplicate rows, or a wrong hub/lot/price/freight fail
+  closed with a tampered badge and disabled buttons.
   Persisted desk versions must be non-negative integers; invalid versions reset
   to `1`.
+- Receipt sealing and verification require every unit, freight, line, computed,
+  and total cent value to be a `Number.isSafeInteger`, so an overflowing
+  `unitCents * units` can never seal.
 - Reset clears `knownPeerVersions` because resetting a peer can restore its
   version to 1. When a peer refusal supplies a valid integer `currentVersion`,
   the target and unconfirmed same-receipt sibling writes adopt it so the visitor

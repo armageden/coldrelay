@@ -62,6 +62,8 @@ function memoryStorage() {
   };
 }
 
+const receiptWriteBinding = await import('../src/lib/receipt-write-binding.ts').catch(() => null);
+
 test('site actions register the four agentTools with the right effects', () => {
   const defs = register(new ColdRelayDesk());
   assert.deepEqual(
@@ -378,6 +380,60 @@ test('peer writes and captured confirmation status persist across desk reloads',
   const restoredDispatch = reloadedFinal.peerWrites.find((write) => write.action === 'book_cold_dispatch');
   assert.equal(restoredDispatch.status, 'failed');
   assert.match(restoredDispatch.error, /cancelled/);
+});
+
+test('detached peer write results still persist the peer version', async () => {
+  const storage = memoryStorage();
+  const d = solveInsulin(storage);
+  const winner = d.solve().nashWinner;
+  const committed = await d.commitCoalitionHold({
+    coalitionId: winner.coalitionId,
+    expectedVersion: d.getDeskState().version,
+    expectedTotalUsd: winner.totalCostUsd,
+  });
+  const [detachedHold, detachedDispatch] = committed.peerWrites;
+  d.peerWrites = d.peerWrites.filter((write) => write !== detachedHold && write !== detachedDispatch);
+
+  d.recordPeerWriteResult(detachedHold, { ok: true, reference: 'HOLD-NB-DETACHED', newVersion: 9 });
+  d.recordPeerWriteResult(detachedDispatch, { ok: false, currentVersion: 6, reason: 'stale version' });
+
+  assert.equal(d.knownPeerVersions[detachedHold.peerRole], 9);
+  assert.equal(d.knownPeerVersions[detachedDispatch.peerRole], 6);
+  const persisted = JSON.parse(storage.getItem('coldrelay.desk.v1'));
+  assert.equal(persisted.knownPeerVersions[detachedHold.peerRole], 9);
+  assert.equal(persisted.knownPeerVersions[detachedDispatch.peerRole], 6);
+});
+
+test('receipt-write binding rejects mutated fields and incomplete or duplicate write sets', async () => {
+  assert.ok(receiptWriteBinding, 'receipt write binding helper is exported for tests');
+  const { writeMatchesReceipt, writesMatchReceipt } = receiptWriteBinding;
+  assert.equal(typeof writeMatchesReceipt, 'function');
+  assert.equal(typeof writesMatchReceipt, 'function');
+
+  const d = solveInsulin();
+  const winner = d.solve().nashWinner;
+  const committed = await d.commitCoalitionHold({
+    coalitionId: winner.coalitionId,
+    expectedVersion: d.getDeskState().version,
+    expectedTotalUsd: winner.totalCostUsd,
+  });
+  const receipt = committed.receipt;
+  const writes = committed.peerWrites;
+  assert.equal(writesMatchReceipt(writes, receipt), true);
+
+  const unitsTampered = writes.map((write, index) => index === 0
+    ? { ...write, args: { ...write.args, units: write.args.units + 1 } }
+    : write);
+  assert.equal(writeMatchesReceipt(unitsTampered[0], receipt), false);
+  assert.equal(writesMatchReceipt(unitsTampered, receipt), false);
+
+  const requestTampered = writes.map((write, index) => index === 0
+    ? { ...write, request: `${write.request} altered` }
+    : write);
+  assert.equal(writeMatchesReceipt(requestTampered[0], receipt), false);
+  assert.equal(writesMatchReceipt(requestTampered, receipt), false);
+  assert.equal(writesMatchReceipt(writes.slice(1), receipt), false, 'a missing write fails');
+  assert.equal(writesMatchReceipt([...writes, writes[0]], receipt), false, 'an extra duplicate write fails');
 });
 
 test('commit_coalition_hold fails closed on a non-finite total without mutating', async () => {
@@ -980,6 +1036,10 @@ test('get_desk_state bridge action omits lastSummary and nashProduct', () => {
   BridgeActions.registerActions({ register: (definition) => bridgeDefs.set(definition.name, definition) }, d);
   const getDeskState = bridgeDefs.get('get_desk_state');
   assert.ok(getDeskState);
+  assert.deepEqual(BridgeActions.CALLERS, [], 'the buyer desk is not a cross-origin data source');
+  assert.deepEqual(getDeskState.callerOrigins, []);
+  assert.equal(getDeskState.availability, 'local-only');
+  assert.ok(!getDeskState.callerOrigins.includes('*'));
 
   const beforeSolve = getDeskState.execute({});
   assert.deepEqual(

@@ -1,14 +1,12 @@
-// The action ColdRelay Desk shares with other agent sites, through its action bridge.
+// The desk state is available only to the same-origin agent, never through the action bridge.
 //
-// It shares only get_desk_state: the sanitized, floor-free capability summary of the
-// desk. The mandate secrets and the peer floors stay on this origin and never cross the
-// bridge. Any site may read it, because it exposes only what the public page shows.
+// The desk is a caller to peer sites, not a cross-origin source of visitor mandate state.
 
 import { desk } from '../js/desk-store.js';
 
 export class BridgeActions {
-  /** The desk-state read exposes only public, secret-free summary data: open to every site. */
-  static CALLERS = ['*'];
+  /** No foreign origin may read visitor mandate state from the desk. */
+  static CALLERS = [];
 
   /**
    * Register the shared desk-state read.
@@ -26,7 +24,7 @@ export class BridgeActions {
       name: 'get_desk_state',
       description: 'Read the ColdRelay desk\'s public capability summary: the SKU, temperature band, transit ceiling, version, how many peer hubs have answered, and whether a coalition is solved. Never returns unit counts, the budget, shelf-life floor, weights, clinic, or any sealed peer floor. Changes nothing.',
       effect: 'read',
-      availability: 'bridge',
+      availability: 'local-only',
       callerOrigins: BridgeActions.CALLERS,
       inputSchema: { type: 'object', properties: {}, additionalProperties: false },
       execute: () => {

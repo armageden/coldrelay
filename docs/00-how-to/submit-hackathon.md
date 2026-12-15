@@ -76,7 +76,7 @@ Flow 2 sends chat history, tool definitions, calls, and results to the selected
 LLM provider, including any mandate values supplied to `set_mandate`; peer-read
 results are sanitized before they return to the provider.
 
-**Verified counts.** `npm test` passed 172/172 tests (34 `@open-agentic/multi-arbiter` + 138 workspace tests), `npm run test:e2e` passed 18/18 local four-origin Chromium tests, and `verify-spec: 4 app(s) OK`. All three live `check_partner.mjs` checks printed `OK` from `https://coldrelay-desk.pages.dev` against the `d7814a7` deployment. Flow 2 Token Harbor remains Unverified because it requires a provider key.
+**Verified counts.** `npm test` passed 179/179 tests (39 `@open-agentic/multi-arbiter` + 140 workspace tests), `npm run test:e2e` passed 19/19 local four-origin Chromium tests, and `verify-spec: 4 app(s) OK`. All three live `check_partner.mjs` checks printed `OK` from `https://coldrelay-desk.pages.dev` against the `d7814a7` deployment. Flow 2 Token Harbor remains Unverified because it requires a provider key.
 
 **Demo video:** [YOUTUBE_DEMO_URL]
 **Open source (MIT):** https://github.com/armageden/coldrelay
@@ -100,8 +100,8 @@ checked against HEAD and the live `d7814a7` origins:
 
 | Claim | Evidence |
 |---|---|
-| 172/172 unit tests | `npm test`: package `tests 34 / pass 34`, then workspace `tests 138 / pass 138` |
-| 18/18 E2E tests | `npm run test:e2e`: `tests 18 / pass 18 / fail 0` (local four-origin Chromium rehearsal; includes ledger rerender/cancel recovery and run-control lockout) |
+| 179/179 unit tests | `npm test`: package `tests 39 / pass 39`, then workspace `tests 140 / pass 140` |
+| 19/19 E2E tests | `npm run test:e2e`: `tests 19 / pass 19 / fail 0` (local four-origin Chromium rehearsal; includes receipt-to-write tamper detection, in-flight reset lock, ledger rerender/cancel recovery and run-control lockout) |
 | `verify-spec: 4 app(s) OK` | `npm run verify:spec` for the local target and `node scripts/verify-spec.mjs --target prod` for the production artifact build |
 | Partner check | `node vendor/agentic-web/scripts/check_partner.mjs <network> --origin https://coldrelay-desk.pages.dev` printed `OK` for Nordic, Meridian, and CryoRoute on live `d7814a7` |
 | Peer Worker security headers | Live `curl` on `nordic-biovault.pages.dev`: `HEAD /api/sealed-offers` returned `405` (`Allow: GET`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Content-Security-Policy: default-src 'none'; frame-ancestors 'none'`); `POST /mcp` `initialize` returned `200`, non-JSON `text/plain` `POST /mcp` returned `415`, unsupported `MCP-Protocol-Version: 2099-99-99` and empty `id` returned `400`, and `GET /mcp/subpath` returned `404 application/json` across all three peers |
