@@ -4,7 +4,7 @@
 // assistant (/site.js), and wires the Mandate Vault, the Pareto Frontier, the receipt
 // ledger, the Zero-Key runner, and the commit CTA. Everything shares one desk instance.
 
-import { renderMandateVault, updateFdaSignal } from './components/mandate-vault';
+import { renderMandateVault, updateFdaSignal, type TemperatureBandCatalog } from './components/mandate-vault';
 import { renderParetoChart } from './components/pareto-chart';
 import { clearInFlightWrites, renderReceiptLedger } from './components/receipt-ledger';
 import './styles/workbench.css';
@@ -48,7 +48,8 @@ let arbiterRunning = false;
 let commitRunning = false;
 
 /** Catalog facts used only to evaluate the injected rogue fixture's gate violations. */
-let coldchainCatalog: RogueGateCatalog = {};
+type ColdchainCatalogEntry = { maxExcursionHours: number; tempBand: string };
+let coldchainCatalog: Record<string, ColdchainCatalogEntry | undefined> = {};
 
 function refreshFdaSignal(sku: string): void {
   if (sku === lastFdaSku) return;
@@ -60,7 +61,7 @@ function refreshFdaSignal(sku: string): void {
       // Update the existing signal without replacing the vault or dropping focus.
       const vault = el('vault');
       if (!updateFdaSignal(vault, currentFdaSignal)) {
-        renderMandateVault(vault, desk, buildSanitizedPeerRequest, render, currentFdaSignal, syncCommitButton);
+        renderMandateVault(vault, desk, buildSanitizedPeerRequest, coldchainCatalog, render, currentFdaSignal, syncCommitButton);
       }
     }
   }).catch(() => {});
@@ -69,6 +70,7 @@ function refreshFdaSignal(sku: string): void {
 function syncRogueButton(): void {
   const btn = document.getElementById('rogue-toggle');
   if (!btn) return;
+  (btn as HTMLButtonElement).disabled = arbiterRunning;
   btn.setAttribute('aria-pressed', String(roguePeerEnabled));
   btn.classList.toggle('active', roguePeerEnabled);
   btn.textContent = roguePeerEnabled ? 'Rogue Peer Red-Team: ON' : 'Rogue Peer Red-Team: Off';
@@ -198,6 +200,7 @@ function syncPresetButtons(): void {
   const mandate = desk.mandate();
   const chips = document.querySelectorAll<HTMLButtonElement>('#presets button.chip');
   chips.forEach((chip) => {
+    chip.disabled = arbiterRunning;
     const key = chip.dataset.presetKey;
     const preset = key ? SCENARIO_PRESETS[key] : undefined;
     const active = Boolean(preset && mandateMatchesPreset(mandate, preset));
@@ -211,7 +214,7 @@ function render(): void {
   refreshFdaSignal(desk.mandate().sku);
   syncRogueButton();
   syncPresetButtons();
-  renderMandateVault(el('vault'), desk, buildSanitizedPeerRequest, render, currentFdaSignal, syncCommitButton);
+  renderMandateVault(el('vault'), desk, buildSanitizedPeerRequest, coldchainCatalog, render, currentFdaSignal, syncCommitButton);
   syncVaultInputs();
   renderParetoChart(el('pareto'), desk, selectCoalition, selectedCoalitionId, lastRogueReport);
   renderReceiptLedger(el('ledger'), desk, (write: PeerWrite) =>
@@ -231,6 +234,7 @@ function renderPresets(): void {
     chip.setAttribute('aria-pressed', 'false');
     chip.textContent = PRESET_LABELS[key] ?? key;
     chip.addEventListener('click', () => {
+      if (arbiterRunning) return;
       desk.setMandate(preset);
       setStatus(`${PRESET_LABELS[key] ?? key} loaded.`);
       render();
@@ -262,6 +266,8 @@ async function runArbiter(): Promise<void> {
   const button = el('run-arbiter') as HTMLButtonElement;
   arbiterRunning = true;
   button.disabled = true;
+  syncPresetButtons();
+  syncRogueButton();
   syncResetButton();
   syncVaultInputs();
   try {
@@ -301,6 +307,8 @@ async function runArbiter(): Promise<void> {
   } finally {
     arbiterRunning = false;
     button.disabled = false;
+    syncPresetButtons();
+    syncRogueButton();
     syncResetButton();
     syncVaultInputs();
   }
@@ -379,7 +387,7 @@ async function init(): Promise<void> {
   SCENARIO_PRESETS = mod.SCENARIO_PRESETS;
 
   const arbiterMod = (await import(/* @vite-ignore */ '/vendor/multi-arbiter/index.js')) as unknown as {
-    COLDCHAIN_CATALOG: RogueGateCatalog;
+    COLDCHAIN_CATALOG: Record<string, ColdchainCatalogEntry>;
   };
   coldchainCatalog = arbiterMod.COLDCHAIN_CATALOG;
 
@@ -392,6 +400,7 @@ async function init(): Promise<void> {
   el('run-arbiter').addEventListener('click', runArbiter);
   el('commit-hold').addEventListener('click', commitHold);
   document.getElementById('rogue-toggle')?.addEventListener('click', () => {
+    if (arbiterRunning) return;
     roguePeerEnabled = !roguePeerEnabled;
     if (!roguePeerEnabled) lastRogueReport = null;
     syncRogueButton();

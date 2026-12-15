@@ -49,8 +49,8 @@ the workbench. No provider key is needed.
    (surplus `0.625`).
 5. **Per-peer popups & public `/mcp`.** Commit the hold, then confirm each write
    on its own peer origin (`HOLD-NB-*`, `HOLD-MP-*`, `DISPATCH-CR-*`). All three
-   peers also expose a public, CORS-enabled, read-only Streamable HTTP `/mcp`
-   endpoint serving catalogs/lanes with zero reserve floors.
+   peers expose a public, CORS-enabled, stateless POST JSON-RPC `/mcp` endpoint
+   for read-only catalogs/lanes with zero reserve floors; it does not use SSE.
 
 ## The four origins
 
@@ -142,6 +142,9 @@ npx playwright install chromium   # one-time: browser for the E2E suite
 npm run test:e2e           # 4-origin Playwright Chromium E2E; starts dev-cluster.mjs itself if none answers
 npm run docs:check         # self-maintaining docs gate
 ```
+
+Latest local verification: `npm test` passed 172/172 tests (34 multi-arbiter,
+138 workspace); `npm run test:e2e` passed 18/18 four-origin Chromium tests.
 
 To keep a local cluster running in its own foreground terminal, run:
 

@@ -569,7 +569,7 @@ test('MCP 2025-06-18 hardening, /mcp/ routing, 413 limit, and /api/sealed-offers
     assert.equal(json.error?.code, -32600);
   }
 
-  const ping = await handleRequest(new Request('https://meridian-pharmahub.pages.dev/mcp/', {
+  const ping = await handleRequest(new Request('https://meridian-pharmahub.pages.dev/mcp', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ jsonrpc: '2.0', id: 7, method: 'ping' }),
@@ -578,6 +578,46 @@ test('MCP 2025-06-18 hardening, /mcp/ routing, 413 limit, and /api/sealed-offers
   assert.equal(ping.headers.get('Cache-Control'), 'no-store');
   assert.deepEqual(await ping.json(), { jsonrpc: '2.0', id: 7, result: {} });
   assertSecurityHeaders(ping);
+
+  const legacyVersionPing = await handleRequest(new Request('https://meridian-pharmahub.pages.dev/mcp', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json; charset=utf-8', 'MCP-Protocol-Version': '2025-03-26' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 70, method: 'ping' }),
+  }));
+  assert.equal(legacyVersionPing.status, 200, 'the supported 2025-03-26 version remains accepted');
+
+  const plainText = await handleRequest(new Request('https://meridian-pharmahub.pages.dev/mcp', {
+    method: 'POST',
+    headers: { 'Content-Type': 'text/plain' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 71, method: 'ping' }),
+  }));
+  assert.equal(plainText.status, 415);
+  assert.equal((await plainText.json()).error?.code, -32600);
+  assertSecurityHeaders(plainText);
+
+  const unsupportedVersion = await handleRequest(new Request('https://meridian-pharmahub.pages.dev/mcp', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'MCP-Protocol-Version': '2099-99-99' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 72, method: 'ping' }),
+  }));
+  assert.equal(unsupportedVersion.status, 400);
+  assert.equal((await unsupportedVersion.json()).error?.code, -32600);
+
+  const emptyId = await handleRequest(new Request('https://meridian-pharmahub.pages.dev/mcp', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: '', method: 'ping' }),
+  }));
+  assert.equal(emptyId.status, 400);
+  assert.equal((await emptyId.json()).error?.code, -32600);
+
+  const subpath = await handleRequest(
+    new Request('https://meridian-pharmahub.pages.dev/mcp/subpath'),
+    { ASSETS: { fetch: async () => new Response('<html>SPA</html>', { headers: { 'Content-Type': 'text/html' } }) } },
+  );
+  assert.equal(subpath.status, 404);
+  assert.deepEqual(await subpath.json(), { ok: false, reason: 'Not found.' });
+  assertSecurityHeaders(subpath);
 
   const toolsList = await handleRequest(new Request('https://meridian-pharmahub.pages.dev/mcp', {
     method: 'POST',

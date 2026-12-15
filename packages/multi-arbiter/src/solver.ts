@@ -56,7 +56,7 @@ function validLotPrices(lot: SupplierLot): boolean {
   return (
     validNonNegativeFinite(lot.floorUnitPrice) &&
     validNonNegativeFinite(lot.listUnitPrice) &&
-    lot.listUnitPrice >= ceilCents(lot.floorUnitPrice) / 100
+    floorCents(lot.listUnitPrice) >= ceilCents(lot.floorUnitPrice)
   );
 }
 
@@ -64,7 +64,7 @@ function validCarrierPrices(leg: CarrierQuote): boolean {
   return (
     validNonNegativeFinite(leg.freightFloorUsd) &&
     validNonNegativeFinite(leg.freightListUsd) &&
-    leg.freightListUsd >= ceilCents(leg.freightFloorUsd) / 100
+    floorCents(leg.freightListUsd) >= ceilCents(leg.freightFloorUsd)
   );
 }
 
@@ -84,6 +84,17 @@ function ceilCents(usd: number): number {
   }
   const ceiled = Math.ceil(scaled - 1e-9);
   return ceiled / 100 >= usd ? ceiled : ceiled + 1;
+}
+
+/** Floor-round a USD amount to integer cents without deflating exact cent literals. */
+function floorCents(usd: number): number {
+  const scaled = usd * 100;
+  const rounded = Math.round(scaled);
+  if (Math.abs(scaled - rounded) <= 1e-9 && rounded / 100 <= usd) {
+    return rounded;
+  }
+  const floored = Math.floor(scaled + 1e-9);
+  return floored / 100 <= usd ? floored : floored - 1;
 }
 
 /** Weights must be finite, non-negative, and sum to 1 within tolerance. */
@@ -137,8 +148,9 @@ function compareLotIds(a: SupplierLot, b: SupplierLot): number {
 
 function allocationKey(allocations: { lot: SupplierLot; units: number }[]): string {
   return allocations
-    .map((a) => `${a.lot.lotId}:${a.units}`)
-    .sort((a, b) => a < b ? -1 : a > b ? 1 : 0)
+    .map((a) => [a.lot.pickupHub, a.lot.lotId, a.units])
+    .sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)))
+    .map((allocation) => JSON.stringify(allocation))
     .join(',');
 }
 
@@ -476,8 +488,9 @@ interface Core {
 
 function coalitionId(raw: RawCoalition): string {
   const lots = raw.allocations
-    .map((a) => `${a.lot.lotId}:${a.units}`)
-    .sort((a, b) => a < b ? -1 : a > b ? 1 : 0)
+    .map((a) => [a.lot.pickupHub, a.lot.lotId, a.units])
+    .sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)))
+    .map((allocation) => JSON.stringify(allocation))
     .join(',');
   return `${raw.leg.legId}|${raw.hubs.slice().sort((a, b) => a.localeCompare(b)).join('+')}|${lots}`;
 }
@@ -602,9 +615,8 @@ export function solveCoalitions(
     return infeasibleResult(mandateHash, rejections);
   }
 
-  // Normalize cost and freshness scales without dependence on dominated candidates (Nash IIA):
-  // cost scales against the mandate budget bound, and maxShelf over all cores equals
-  // maxShelf on the 4D Pareto frontier (a strictly highest-shelf candidate cannot be dominated).
+  // maxShelf is unchanged by dominated candidates, but can change when non-winning
+  // Pareto candidates are added; this is not full Nash IIA.
   const maxShelf = Math.max(...cores.map((c) => c.effectiveShelfLifeDays));
   const denom = Math.max(mandate.maxBudgetUsd, 1e-9);
 
@@ -657,7 +669,8 @@ function centPriceLines(core: Core, surplus: number): PriceLines {
       (allocation.lot.floorUnitPrice
         + (allocation.lot.listUnitPrice - allocation.lot.floorUnitPrice) * surplus) * 100,
     );
-    const unitPriceCents = Math.max(minUnitCents, rawUnitCents);
+    const maxUnitCents = floorCents(allocation.lot.listUnitPrice);
+    const unitPriceCents = Math.min(maxUnitCents, Math.max(minUnitCents, rawUnitCents));
     return {
       units: allocation.units,
       unitPriceCents,
@@ -675,7 +688,8 @@ function centPriceLines(core: Core, surplus: number): PriceLines {
   const rawFreightCents = Math.round(
     (core.leg.freightFloorUsd + (core.leg.freightListUsd - core.leg.freightFloorUsd) * surplus) * 100,
   );
-  const freightCents = Math.max(minFreightCents, rawFreightCents);
+  const maxFreightCents = floorCents(core.leg.freightListUsd);
+  const freightCents = Math.min(maxFreightCents, Math.max(minFreightCents, rawFreightCents));
   const totalCents = allocationLines.reduce(
     (sum, line) => sum + line.unitPriceCents * line.units,
     freightCents,

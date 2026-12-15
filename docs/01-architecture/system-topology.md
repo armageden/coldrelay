@@ -45,7 +45,7 @@ four hostnames stay distinct, so cookie/localStorage isolation is preserved.
   `/agent-mcp.json`, `/.well-known/<protocol>.json`, `/.well-known/<protocol>-agent.json`,
   plus an optional network JSON path) as cross-origin readable. Its global `/*`
   rule also anti-frames ordinary pages with `X-Frame-Options: DENY` and
-  `Content-Security-Policy: frame-ancestors 'none'`.
+  `Content-Security-Policy: object-src 'none'; base-uri 'self'; frame-ancestors 'none'`.
 - Cloudflare Pages combines every matching `_headers` rule in file order rather
   than letting a narrower block replace a broader one. `/bridge/*` therefore
   explicitly detaches `X-Frame-Options` and `Content-Security-Policy`, re-emits

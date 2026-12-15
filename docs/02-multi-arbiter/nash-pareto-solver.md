@@ -36,12 +36,13 @@ non-dominated frontier plus the Nash-optimal winner.
   a positive finite number, else the result fails closed (`CAPACITY_INSUFFICIENT`
   for units, `BUDGET_INSUFFICIENT` for budget).
 - **Reserve-floor validation.** Supplier lots with invalid `floorUnitPrice` or
-  a cent-ceiled floor above `listUnitPrice` are excluded from allocation plans;
-  carrier legs with invalid `freightFloorUsd` or a cent-ceiled floor above
-  `freightListUsd` are rejected. This ensures settlement cents cannot exceed the
-  peer's list ceiling. When invalid prices make a candidate infeasible, the result
-  records `INVALID_RESERVE_FLOOR`; it is never coerced to zero. The solve fails
-  closed with its rejection reasons when no valid coalition remains.
+  no cent-representable price in the closed interval `[floorUnitPrice, listUnitPrice]`
+  are excluded from allocation plans; carrier legs apply the same check to
+  `[freightFloorUsd, freightListUsd]`. Settlement also caps every rounded unit and
+  freight price at `floorCents(list)`, so cents cannot exceed the peer's list
+  ceiling. When invalid prices make a candidate infeasible, the result records
+  `INVALID_RESERVE_FLOOR`; it is never coerced to zero. The solve fails closed
+  with its rejection reasons when no valid coalition remains.
 - **Weight validation.** `wCost + wFreshness + wSpeed + wThermal` must equal
   `1` within tolerance, else the result fails closed with `INVALID_WEIGHTS`.
 - **Transit-limit rejection.** A leg with `transitHours > mandate.maxTransitHours`
@@ -65,15 +66,22 @@ non-dominated frontier plus the Nash-optimal winner.
   budget headroom after settlement.
 - **Duplicate pickup hubs.** Bundles sharing a `pickupHub` merge their offers;
   duplicate lot IDs use the offer associated with the highest bundle `version`,
-  independently per lot, and the merged hub version is the maximum observed.
+  independently per lot within that hub, and the merged hub version is the
+  maximum observed. Lot identity is scoped by `(hubId, lotId)`, so identical IDs
+  at different hubs stay distinct in allocation and coalition keys.
 - **Cost-aware lot plans.** The solver explores reserve, midpoint, settled-price,
   list-price, and freshness orderings; the settled-price ordering uses
   `wCost`, and lexical lot-id tie-breaking makes equivalent plans deterministic.
 - **Cent-consistent settlement.** Unit and freight prices round independently to
-  cents, and `totalCostUsd` is their exact integer-cent line sum. If that rounding
-  would cross budget, the solver lowers the common surplus fraction to the prior
-  feasible cent step instead of clamping only the displayed total, so allocations,
-  freight, total, and `maxBudgetUsd` always agree.
+  cents and are clamped between the cent-ceiled reserve floor and the cent-floored
+  list ceiling; `totalCostUsd` is their exact integer-cent line sum. If that
+  rounding would cross budget, the solver lowers the common surplus fraction to
+  the prior feasible cent step instead of clamping only the displayed total, so
+  allocations, freight, total, and `maxBudgetUsd` always agree.
+- **Freshness normalization.** `maxShelf` is invariant to dominated candidates,
+  because a strictly highest-shelf candidate cannot be dominated. Adding a
+  non-winning Pareto candidate can still change this scale; this is not full Nash
+  IIA across non-winning frontier candidates.
 - **Four fail-closed catalog gates:** `THERMAL_BAND_MISMATCH`, `EXCURSION_EXCEEDED`
   (`carrier.predictedExcursionHours > sku.maxExcursionHours`),
   `SHELF_LIFE_EXPIRED`, and `BUDGET_INSUFFICIENT` (`minCoalitionFloorCost > maxBudgetUsd`);
@@ -87,7 +95,8 @@ non-dominated frontier plus the Nash-optimal winner.
   `AssistantMount.wrapExecute` strips these fields from Flow 2 receipts before
   returning them to the LLM runner or TraceBus.
 - **Receipt arithmetic and verification.** Before signing,
-  `sealCoalitionReceipt` rejects an invalid payload, duplicate lot IDs, duplicate
+  `sealCoalitionReceipt` rejects an invalid payload, duplicate `(hubId, lotId)`
+  allocations (while allowing the same lot ID at distinct hubs), duplicate
   or mismatched plan/allocation hubs, sub-cent unit prices, freight, or total cost,
   an invalid `expiresAt`, or a `totalCostUsd` that differs from allocation lines
   plus freight in integer cents.
@@ -105,8 +114,10 @@ non-dominated frontier plus the Nash-optimal winner.
   failures, and WebCrypto import/verify failures are caught and returned as
   `{ valid: false, reason }`; they never escape as uncaught exceptions.
 - **Mandate ids vs receipt digests.** `hashMandate` is a synchronous deterministic
-  djb2 stable id for the private solver mandate, not a cryptographic SHA-256 hash;
-  peer write schemas therefore describe it as a deterministic mandate hash. The
+  djb2 stable id over only the four public, non-secret fields `sku`,
+  `requiredUnits`, `requiredTempBand`, and `maxTransitHours`. It excludes private
+  budget, shelf-life, and preference weights; it is not a cryptographic SHA-256
+  hash, so peer write schemas describe it as a deterministic mandate hash. The
   receipt's `digestHex` is a real SHA-256 digest of the canonical receipt payload.
   The ephemeral ECDSA seal is local tamper evidence, not a peer countersignature
   or proof of peer acceptance.
@@ -133,7 +144,8 @@ both points are non-dominated.
 - **Hits:** the ColdRelay buyer workbench (`apps/coldrelay-desk`) consumes `SolverResult` and
   `SignedReceipt`; `packages/multi-arbiter/tests/solver.test.ts` asserts the fixture
   outcomes plus receipt tamper, algorithm, expiry, malformed-base64, and malformed-JWK
-  verification failures.
+  verification failures, sub-cent list ceilings, cross-hub duplicate lot IDs, and
+  250 seeded randomized settlement and receipt cases.
 - **Does not hit:** `scripts/origins.mjs`, which is unrelated to coalition math.
 - **External consumers:** none.
 

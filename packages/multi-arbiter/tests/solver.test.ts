@@ -1285,3 +1285,200 @@ test('invalid negative, non-finite, and non-unit weights are rejected', () => {
   }
 });
 
+function receiptPayloadFor(
+  result: ReturnType<typeof solveCoalitions>,
+  candidate: CoalitionCandidate,
+): ReceiptPayload {
+  return {
+    mandateHash: result.mandateHash,
+    coalitionPlan: {
+      coalitionId: candidate.coalitionId,
+      hubs: candidate.hubs,
+      legId: candidate.legId,
+      allocations: candidate.allocations.map(({ lotId, hubId, units, agreedUnitPrice }) => ({
+        lotId,
+        hubId,
+        units,
+        agreedUnitPrice,
+      })),
+    },
+    exactPrices: { totalCostUsd: candidate.totalCostUsd, agreedFreightUsd: candidate.agreedFreightUsd },
+    expectedVersion: 1,
+    totalCostUsd: candidate.totalCostUsd,
+    expiresAt: futureExpiresAt(),
+  };
+}
+
+test('sub-cent list ceilings never settle above the listed unit or freight price', () => {
+  const result = solveCoalitions(
+    baseMandate({
+      requiredUnits: 1,
+      maxBudgetUsd: 50,
+      wCost: 0,
+      wFreshness: 1,
+      wSpeed: 0,
+      wThermal: 0,
+    }),
+    [{
+      hubId: 'nordic',
+      pickupHub: 'nordic',
+      offers: [{
+        lotId: 'LOT-SUBCENT', sku: 'INS-GLAR-100', unitsAvailable: 1,
+        listUnitPrice: 10.006, floorUnitPrice: 10, remainingShelfLifeDays: 70,
+        tempBand: '2-8C', pickupHub: 'nordic',
+      }],
+    }],
+    [{
+      legId: 'LEG-SUBCENT', hubsCovered: ['nordic'], kind: 'single',
+      freightListUsd: 0.006, freightFloorUsd: 0, transitHours: 1,
+      tempBandSupported: ['2-8C'], predictedExcursionHours: 1,
+    }],
+  );
+
+  assert.ok(result.nashWinner, 'the cent-representable price is feasible');
+  assert.equal(result.nashWinner.allocations[0].agreedUnitPrice, 10);
+  assert.ok(result.nashWinner.allocations[0].agreedUnitPrice <= 10.006);
+  assert.ok(result.nashWinner.agreedFreightUsd <= 0.006);
+  assert.equal(result.nashWinner.totalCostUsd, 10);
+});
+
+test('cross-hub duplicate lot ids preserve asymmetric splits and seal valid receipts', async () => {
+  const result = solveCoalitions(
+    baseMandate({ requiredUnits: 400, maxBudgetUsd: 1000 }),
+    [
+      {
+        hubId: 'nordic',
+        pickupHub: 'nordic',
+        offers: [{ lotId: 'LOT-SHARED', sku: 'INS-GLAR-100', unitsAvailable: 350, listUnitPrice: 2, floorUnitPrice: 1, remainingShelfLifeDays: 70, tempBand: '2-8C', pickupHub: 'nordic' }],
+      },
+      {
+        hubId: 'meridian',
+        pickupHub: 'meridian',
+        offers: [{ lotId: 'LOT-SHARED', sku: 'INS-GLAR-100', unitsAvailable: 350, listUnitPrice: 2, floorUnitPrice: 1, remainingShelfLifeDays: 70, tempBand: '2-8C', pickupHub: 'meridian' }],
+      },
+    ],
+    [{ legId: 'LEG-SHARED', hubsCovered: ['nordic', 'meridian'], kind: 'consolidated', freightListUsd: 0, freightFloorUsd: 0, transitHours: 10, tempBandSupported: ['2-8C'], predictedExcursionHours: 1 }],
+  );
+  const splitFor = (candidate: CoalitionCandidate) => {
+    const units = Object.fromEntries(candidate.allocations.map((allocation) => [allocation.hubId, allocation.units]));
+    return `${units.nordic}:${units.meridian}`;
+  };
+  const splitCandidates = result.candidates.filter((candidate) =>
+    candidate.hubs.length === 2 && candidate.allocations.length === 2
+      && candidate.allocations.every((allocation) => allocation.lotId === 'LOT-SHARED'));
+  const asymmetricSplits = new Set(splitCandidates.map(splitFor));
+
+  assert.ok(result.feasible);
+  assert.ok(asymmetricSplits.has('50:350'), 'the nordic 50 / meridian 350 split is retained');
+  assert.ok(asymmetricSplits.has('350:50'), 'the nordic 350 / meridian 50 split is retained');
+  for (const candidate of splitCandidates.filter((candidate) => ['50:350', '350:50'].includes(splitFor(candidate)))) {
+    const receipt = await sealCoalitionReceipt(receiptPayloadFor(result, candidate));
+    assert.equal((await verifyCoalitionReceipt(receipt)).valid, true);
+  }
+
+  const sameHubPayload: ReceiptPayload = {
+    mandateHash: 'duplicate-within-hub',
+    coalitionPlan: {
+      coalitionId: 'same-hub-duplicate',
+      hubs: ['nordic'],
+      legId: 'leg',
+      allocations: [
+        { lotId: 'LOT-SHARED', hubId: 'nordic', units: 1, agreedUnitPrice: 1 },
+        { lotId: 'LOT-SHARED', hubId: 'nordic', units: 1, agreedUnitPrice: 1 },
+      ],
+    },
+    exactPrices: { totalCostUsd: 2, agreedFreightUsd: 0 },
+    expectedVersion: 1,
+    totalCostUsd: 2,
+    expiresAt: futureExpiresAt(),
+  };
+  await assert.rejects(() => sealCoalitionReceipt(sameHubPayload), /payload.*consistency/i);
+});
+
+test('seeded randomized winners stay within price bounds and seal exact-cent receipts', async () => {
+  let state = 0xC01D5EED;
+  const random = () => {
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+    return state / 0x100000000;
+  };
+  const randomInt = (maximum: number) => Math.floor(random() * maximum);
+  const priceRange = (maximumFloorMilli: number) => {
+    const floorMilli = randomInt(maximumFloorMilli + 1);
+    const listMilli = Math.ceil(floorMilli / 10) * 10 + randomInt(1501);
+    return { floor: floorMilli / 1000, list: listMilli / 1000 };
+  };
+  const skuIds = Object.keys(COLDCHAIN_CATALOG) as SkuId[];
+
+  for (let iteration = 0; iteration < 250; iteration += 1) {
+    const skuId = skuIds[randomInt(skuIds.length)];
+    const sku = COLDCHAIN_CATALOG[skuId];
+    const requiredUnits = randomInt(40) + 1;
+    const minRemainingShelfLifeDays = randomInt(25) + 10;
+    const maxTransitHours = randomInt(30) + 6;
+    const transitHours = randomInt(maxTransitHours) + 1;
+    const lotPrices = [priceRange(20_000), priceRange(20_000)];
+    const freightPrices = priceRange(250_000);
+    const suppliers: SupplierOfferBundle[] = [{
+      hubId: 'nordic',
+      pickupHub: 'nordic',
+      offers: lotPrices.map((prices, index) => ({
+        lotId: `LOT-${iteration}-${index}`,
+        sku: skuId,
+        unitsAvailable: requiredUnits + randomInt(requiredUnits + 1),
+        listUnitPrice: prices.list,
+        floorUnitPrice: prices.floor,
+        remainingShelfLifeDays: minRemainingShelfLifeDays + 3 + randomInt(80),
+        tempBand: sku.tempBand,
+        pickupHub: 'nordic',
+      })),
+    }];
+    const carriers: CarrierQuote[] = [{
+      legId: `LEG-${iteration}`,
+      hubsCovered: ['nordic'],
+      kind: 'single',
+      freightListUsd: freightPrices.list,
+      freightFloorUsd: freightPrices.floor,
+      transitHours,
+      tempBandSupported: [sku.tempBand],
+      predictedExcursionHours: random() * sku.maxExcursionHours,
+    }];
+    const maxBudgetUsd = lotPrices.reduce((sum, prices) => sum + prices.list * requiredUnits, freightPrices.list) + 1;
+    const wCost = iteration % 2;
+    const result = solveCoalitions(
+      baseMandate({
+        sku: skuId,
+        requiredUnits,
+        requiredTempBand: sku.tempBand,
+        maxBudgetUsd,
+        minRemainingShelfLifeDays,
+        maxTransitHours,
+        wCost,
+        wFreshness: 1 - wCost,
+        wSpeed: 0,
+        wThermal: 0,
+      }),
+      suppliers,
+      carriers,
+    );
+    const winner = result.nashWinner;
+    assert.ok(winner, `iteration ${iteration} produces a winner`);
+    assert.equal(winner.allocations.reduce((sum, allocation) => sum + allocation.units, 0), requiredUnits);
+    for (const allocation of winner.allocations) {
+      assert.ok(allocation.agreedUnitPrice >= allocation.floorUnitPrice, `iteration ${iteration}: unit price clears floor`);
+      assert.ok(allocation.agreedUnitPrice <= allocation.listUnitPrice, `iteration ${iteration}: unit price stays within list`);
+    }
+    assert.ok(winner.agreedFreightUsd >= freightPrices.floor, `iteration ${iteration}: freight clears floor`);
+    assert.ok(winner.agreedFreightUsd <= freightPrices.list, `iteration ${iteration}: freight stays within list`);
+    assert.ok(winner.totalCostUsd <= maxBudgetUsd, `iteration ${iteration}: total clears budget`);
+    const cents = winner.allocations.reduce(
+      (sum, allocation) => sum + Math.round(allocation.agreedUnitPrice * 100) * allocation.units,
+      Math.round(winner.agreedFreightUsd * 100),
+    );
+    assert.equal(Math.round(winner.totalCostUsd * 100), cents, `iteration ${iteration}: total is the exact integer-cent sum`);
+    assert.ok(Math.abs(winner.totalCostUsd * 100 - cents) <= 1e-9, `iteration ${iteration}: total has no fractional cents`);
+
+    const receipt = await sealCoalitionReceipt(receiptPayloadFor(result, winner));
+    assert.equal((await verifyCoalitionReceipt(receipt)).valid, true, `iteration ${iteration}: receipt seals and verifies`);
+  }
+});
+

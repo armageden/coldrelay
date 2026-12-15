@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 
 import { BridgeActions } from '../public/bridge/bridge-actions.js';
 import { SCENARIO_PRESETS, ColdRelayDesk, buildSanitizedPeerRequest, round2, desk } from '../public/js/desk-store.js';
+import { skuMandatePatch } from '../src/components/mandate-vault.ts';
 import { SiteActions } from '../public/site-actions.js';
 import { AssistantMount } from '../public/site.js';
 import { verifyCoalitionReceipt, COLDCHAIN_CATALOG } from '../public/vendor/multi-arbiter/index.js';
@@ -76,6 +77,28 @@ test('site actions register the four agentTools with the right effects', () => {
     properties: {},
     additionalProperties: false,
   });
+  assert.match(defs.get('commit_coalition_hold').description, /browser-local SHA-256 \+ ephemeral P-256 receipt/);
+});
+
+test('SKU mandate patches synchronize catalog temperature bands', () => {
+  assert.deepEqual(skuMandatePatch('MRNA-RESP-20', COLDCHAIN_CATALOG), { sku: 'MRNA-RESP-20', requiredTempBand: '-20C' });
+  for (const sku of ['INS-GLAR-100', 'MCV4-CONJ-10', 'RAB-IG-150']) {
+    assert.deepEqual(skuMandatePatch(sku, COLDCHAIN_CATALOG), { sku, requiredTempBand: '2-8C' });
+  }
+});
+
+test('desk loading resets a negative persisted version to one', () => {
+  const storage = memoryStorage();
+  storage.setItem('coldrelay.desk.v1', JSON.stringify({ version: -4, mandate: new ColdRelayDesk().mandate() }));
+
+  assert.equal(new ColdRelayDesk(storage).getDeskState().version, 1);
+});
+
+test('desk loading preserves a valid persisted version zero', () => {
+  const storage = memoryStorage();
+  storage.setItem('coldrelay.desk.v1', JSON.stringify({ version: 0, mandate: new ColdRelayDesk().mandate() }));
+
+  assert.equal(new ColdRelayDesk(storage).getDeskState().version, 0);
 });
 
 test('the Privacy Lock keeps sly_data and sealed floors off every public surface', () => {
@@ -374,6 +397,42 @@ test('commit_coalition_hold fails closed on a non-finite total without mutating'
     assert.equal(d.getDeskState().version, version, `${label} must not bump the version`);
     assert.equal(d.receipts.length, 0, `${label} must not seal a receipt`);
   }
+});
+
+test('checkCommit rejects dominated coalitions', () => {
+  const d = solveInsulin();
+  const result = d.solve();
+  const dominated = result.candidates.find((candidate) => candidate.dominated);
+  assert.ok(dominated, 'the fixture has a dominated candidate');
+
+  const check = d.checkCommit({
+    coalitionId: dominated.coalitionId,
+    expectedVersion: d.getDeskState().version,
+    expectedTotalUsd: dominated.totalCostUsd,
+  });
+  assert.deepEqual(check, {
+    ok: false,
+    reason: 'Dominated coalitions cannot be committed. Select a Pareto-frontier coalition.',
+  });
+});
+
+test('commitCoalitionHold returns a receipt-sealing error instead of throwing', async () => {
+  const d = solveInsulin();
+  const winner = d.solve().nashWinner;
+  assert.ok(winner);
+  winner.allocations[0].agreedUnitPrice += 0.001;
+  const version = d.getDeskState().version;
+
+  const outcome = await d.commitCoalitionHold({
+    coalitionId: winner.coalitionId,
+    expectedVersion: version,
+    expectedTotalUsd: winner.totalCostUsd,
+  });
+
+  assert.equal(outcome.ok, false);
+  assert.match(outcome.reason ?? '', /receipt payload failed consistency validation/i);
+  assert.equal(d.getDeskState().version, version);
+  assert.equal(d.receipts.length, 0);
 });
 
 test('getDeskState().solvedVersion exempts display-only context and fails closed on stale solves', async () => {

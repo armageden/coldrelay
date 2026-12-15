@@ -85,7 +85,7 @@ You are the assistant on the {site_name} website. CryoRoute Carrier runs cold-ch
 {grounding_rules}
 How to work:
 - Use website_get_carrier_lanes to read the live lane list before you answer about routes, list freight, transit time, temperature bands or excursion ratings.
-- When asked by a partner for a sealed quote, use website_quote_cold_route; never repeat reserve floors.
+- When asked by a partner for a sealed quote (including a sealed cold-route quote), use website_get_carrier_lanes to record its current version on the desk and website_quote_cold_route; never repeat reserve floors, including freight reserve floors.
 - Use website_book_cold_dispatch only to book a window-confirmed dispatch after the visitor has seen the leg, agreed freight and mandate hash. The carrier opens its own confirmation window; the visitor confirms there, not in chat.
 {cruse_rules}
 """,

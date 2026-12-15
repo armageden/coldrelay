@@ -62,8 +62,10 @@ and its peers'):
 the public agent JSONs get `Access-Control-Allow-Origin: *`, `/bridge/*` stays
 framable with CORS and no `X-Frame-Options`, `/runtime/sandbox-worker.js` keeps
 its blob-only worker CSP, `/api/sealed-offers` and `/api/sealed-routes` stay
-same-origin edge-only (403 cross-origin), and `POST /mcp` serves public read-only
-catalogs/lanes with CORS `*` and zero reserve floors. Never add an
+same-origin edge-only (403 cross-origin), and `POST /mcp` is a stateless,
+read-only JSON-RPC endpoint (no SSE) serving public catalogs/lanes with CORS `*`
+and zero reserve floors. The global HTML rule denies objects, base-URI changes,
+and framing. Never add an
 `X-Frame-Options` or `frame-ancestors` header in the dashboard: it would block
 the cross-origin action bridge.
 
@@ -98,12 +100,12 @@ the live public origins. It is the post-deploy smoke test for the four-origin de
 
 `npm run test:e2e` runs `tests/e2e/cross-origin.test.mjs` (real headless
 Chromium) against the four local origins: it spawns `scripts/dev-cluster.mjs`
-when nothing answers yet, then runs 15 E2E tests in one suite — consent decline, the full
+when nothing answers yet, then runs 18 E2E tests in one suite — consent decline, the full
 split-lot coalition through the two-point insulin Pareto breakdown (`$4,199.06`,
 surplus `0.5553460490463218`, economy point `$4,099.06`, best-solo savings
 `−$1,388.92`/`+20 d`), commit dialog, live
 plus persisted receipt-tamper invalidation with peer buttons disabled, confirmed-write
-lockout and stale hub-version refusal, all three peer write windows (`HOLD-NB-*`,
+lockout and stale hub-version refusal, the ledger re-render/cancel recovery, all three peer write windows (`HOLD-NB-*`,
 `HOLD-MP-*`, `DISPATCH-CR-*`) with reload-persisted references and reset-boundary
 messaging, the `Rabies IG` (`$7,966.31`) and `Ultra-Cold` (`$7,930.00`) presets,
 display-only cohort-note vs solver-edit staleness semantics plus review-error
@@ -114,8 +116,9 @@ consent-card scrolling, Rogue Peer simulation attribution with the openFDA signa
 off the wire, stale-version refusal at desk and hub, collapsed dominated Pareto
 chips at desktop/mobile sizes, focus-preserving openFDA refresh, and confirmation
 cancel/reset/reconfirm after both desk and peer reset. Every federation also
-asserts `#run-arbiter` and `#reset` are disabled and `#vault` controls are locked
-while in flight, then re-enabled after settlement;
+asserts `#run-arbiter`, `#reset`, preset chips and `#rogue-toggle` are disabled,
+`#vault` is locked, and fractional Units are reverted while in flight; controls
+are re-enabled after settlement;
 only expected local dev-cluster 404s for `/api/sealed-offers` and
 `/api/sealed-routes` are excluded from the zero-unexpected-console-errors check.
 Run `npm run build:all` first so the local bundles carry the local origins, and

@@ -123,7 +123,7 @@ export function buildHeadersFile(allowedPeers = [], protocolName = 'nsdeploy', n
   lines.push('  X-Content-Type-Options: nosniff');
   lines.push('  Referrer-Policy: no-referrer');
   lines.push('  X-Frame-Options: DENY');
-  lines.push("  Content-Security-Policy: frame-ancestors 'none'");
+  lines.push("  Content-Security-Policy: object-src 'none'; base-uri 'self'; frame-ancestors 'none'");
   lines.push('');
 
   const corsPaths = [

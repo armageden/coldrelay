@@ -59,7 +59,9 @@ confidentiality from the provider. See `README.md` for the full boundary.
   counts and mandate secrets. Every peer query is `< 140` characters.
 - Both `set_mandate` and `commit_coalition_hold` declare `effect: 'irreversible'`.
   The former edits the private mandate; the latter is guarded by read-only
-  `checkCommit` and seals a WebCrypto receipt.
+  `checkCommit`, rejects dominated candidates, and seals a WebCrypto receipt.
+  Receipt allocation identity is `(hubId, lotId)`: matching IDs in different
+  hubs are distinct, while duplicates within one hub are invalid.
 - `peerWritesFor` emits exactly one `place_lot_hold` per allocation row — the
   peer write schema takes a single lot — carrying only the schema keys and
   `round2(units × agreedUnitPrice)` as `expectedTotalUsd`; the carrier's
@@ -88,6 +90,8 @@ confidentiality from the provider. See `README.md` for the full boundary.
   immutable and cannot adopt later peer versions; unconfirmed failures can still
   advance same-receipt siblings. The ledger enables writes only after receipt
   verification and keeps confirmed, invalid, and expired controls disabled.
+  Persisted desk versions must be non-negative integers; invalid versions reset
+  to `1`.
 - Reset clears `knownPeerVersions` because resetting a peer can restore its
   version to 1. When a peer refusal supplies a valid integer `currentVersion`,
   the target and unconfirmed same-receipt sibling writes adopt it so the visitor

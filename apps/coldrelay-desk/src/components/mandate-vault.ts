@@ -18,6 +18,15 @@ const WEIGHTS: Array<[keyof ReturnType<DeskLike['mandate']>, string]> = [
 ];
 const PEER_ROLES = ['nordic', 'meridian', 'cryoroute'];
 
+export type TemperatureBandCatalog = Record<string, { tempBand: string } | undefined>;
+
+export function skuMandatePatch(sku: string, catalog: TemperatureBandCatalog): { sku: string; requiredTempBand: string } {
+  return {
+    sku,
+    requiredTempBand: catalog[sku]?.tempBand ?? '2-8C',
+  };
+}
+
 function field(label: string, control: HTMLElement, className = ''): HTMLElement {
   const wrap = document.createElement('label');
   wrap.className = className ? `vault-field ${className}` : 'vault-field';
@@ -41,7 +50,14 @@ function select(id: string, options: string[], value: string, onChange: (value: 
   return node;
 }
 
-function number(id: string, value: number, min: number, step: number, onChange: (value: number) => void): HTMLInputElement {
+function number(
+  id: string,
+  value: number,
+  min: number,
+  step: number,
+  onChange: (value: number) => void,
+  integer = false,
+): HTMLInputElement {
   const node = document.createElement('input');
   node.id = id;
   node.type = 'number';
@@ -54,7 +70,7 @@ function number(id: string, value: number, min: number, step: number, onChange: 
       return;
     }
     const parsed = Number(node.value);
-    if (!Number.isFinite(parsed) || parsed < min) {
+    if (!Number.isFinite(parsed) || parsed < min || (integer && !Number.isInteger(parsed))) {
       node.value = String(value);
       return;
     }
@@ -127,6 +143,7 @@ export function renderMandateVault(
   root: HTMLElement,
   desk: DeskLike,
   buildSanitizedPeerRequest: BuildSanitizedPeerRequest,
+  catalog: TemperatureBandCatalog,
   onChange?: () => void,
   fdaSignal?: FdaSignal | null,
   onEdit?: () => void,
@@ -147,8 +164,8 @@ export function renderMandateVault(
   const grid = document.createElement('div');
   grid.className = 'vault-grid';
   grid.append(
-    field('SKU', select('vault-sku', SKUS, mandate.sku, (v) => commit({ sku: v }))),
-    field('Units', number('vault-requiredUnits', mandate.requiredUnits, 1, 10, (v) => commit({ requiredUnits: v }))),
+    field('SKU', select('vault-sku', SKUS, mandate.sku, (v) => commit(skuMandatePatch(v, catalog)))),
+    field('Units', number('vault-requiredUnits', mandate.requiredUnits, 1, 10, (v) => commit({ requiredUnits: v }), true)),
     field('Temp band', select('vault-requiredTempBand', BANDS, mandate.requiredTempBand, (v) => commit({ requiredTempBand: v }))),
     field('Budget USD', number('vault-maxBudgetUsd', mandate.maxBudgetUsd, 1, 100, (v) => commit({ maxBudgetUsd: v }))),
     field('Min shelf-life (d)', number('vault-minRemainingShelfLifeDays', mandate.minRemainingShelfLifeDays, 0, 1, (v) => commit({ minRemainingShelfLifeDays: v }))),

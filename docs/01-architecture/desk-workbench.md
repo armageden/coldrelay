@@ -113,6 +113,8 @@ values in the desk JS heap.
   stays local and updates the `Kept local (sly_data)` list item on every `input`
   without replacing the control; other inputs commit on `change`, while slider
   `onEdit` immediately disables stale commit without rerendering during a drag.
+  Changing SKU commits its catalog temperature band with it, while the band remains
+  independently editable; fractional `requiredUnits` are reverted before commit.
 - `patientCohortNote` is display-only clinic context:
   `MandateStore` persists it in the vault but `toMandate()` omits it, so
   editing it does not bump the desk version or invalidate a solve. Every
@@ -126,9 +128,11 @@ values in the desk JS heap.
   by reading the new current version after an edit. Because the store owns the
   value, both the Zero-Key button and the assistant's `solve_coalition` call
   enable the button, and any solver-affecting edit or commit disables it again.
-- `runArbiter()` disables `#run-arbiter`, `#reset`, and all `#vault` controls until
-  federation settles; reset is also guarded during commit. Commit-confirmation
-  rejections go to `#status` rather than becoming unhandled promises.
+- `runArbiter()` disables `#run-arbiter`, `#reset`, all `#vault` controls,
+  `#presets button.chip`, and `#rogue-toggle` until federation settles; preset and
+  rogue-toggle handlers are also guarded while running. Reset is guarded during
+  commit. Commit-confirmation rejections go to `#status` rather than becoming
+  unhandled promises.
 - The Zero-Key runner watches for each newly rendered `.ns-consent` card and
   calls `scrollIntoView({ behavior: 'smooth', block: 'nearest' })` while its
   Allow/Decline actions are still present. The watcher is scoped to the peer being
@@ -157,7 +161,8 @@ values in the desk JS heap.
   (`ingestCarrierVersion` / `carrierVersion`, `1` before any carrier read) so
   the `book_cold_dispatch` write fails closed on a stale carrier instead of a
   hardcoded `1`. Both paths feed it: the runner's `get_carrier_lanes` read and
-  `AssistantMount.ingestReceipts`.
+  `AssistantMount.ingestReceipts`; CryoRoute's partner guide calls the lane read
+  alongside `quote_cold_route` before a sealed quote.
 - **Cleared coalition.** `clearCoalition()` empties `CoalitionStore`, drops
   `lastResult`, and resets `solvedVersion` while keeping the mandate, receipts,
   and peer writes. `resetDemoState()` clears writes, receipts, and
@@ -169,22 +174,27 @@ values in the desk JS heap.
   missing or stale `solvedVersion`, a stale `expectedVersion`, a non-finite or
   negative `expectedTotalUsd`, or a `totalCostUsd` gap over `$0.01` returns
   `{ ok: false, reason }` without mutating the store or bumping the version; a
-  valid commit seals a `SignedReceipt`, verifies it, persists it, and bumps the
-  version. The workbench's Commit button first asks `engine.onActionConfirm`
-  (the `dialog.assistant-review` card) and seals nothing unless it returns
-  `true`.
+  dominated candidate is also refused. Receipt-sealing errors are returned as
+  `{ ok: false, reason }` rather than escaping; a valid commit seals a
+  `SignedReceipt`, verifies it, persists it, and bumps the version. The workbench's
+  Commit button first asks `engine.onActionConfirm` (the `dialog.assistant-review`
+  card) and seals nothing unless it returns `true`.
 - **Verified receipt ledger.** Browser-local SHA-256/ECDSA P-256 seals are not
   peer countersignatures or proof of acceptance. `renderReceiptLedger` verifies
   asynchronously and shows `✓ Local ECDSA P-256 verified (self-signed)`,
   `Receipt expired (30m TTL)`, `✕ Receipt tampered: …` for digest/signature
   mismatches, or `✕ Receipt invalid: …` for other failures. Peer-write buttons
   remain locked until verification succeeds and stay disabled for invalid or
-  expired receipts.
+  expired receipts. In-flight confirmations retain their waiting state across
+  rerenders and dispatch a desk update when they settle, so the live button and
+  failure/success status recover even if the original nodes were detached.
+  Unverified orphaned writes remain disabled with an explicit reason.
 - **Persistent peer writes.** `coldrelay.desk.v1` stores mandate/version,
   receipts, `peerWrites`, and `knownPeerVersions`. `recordPeerWriteResult` persists
   unconfirmed peer-window outcomes without erasing captured references; confirmed
   writes are immutable and their buttons remain disabled, so reloads keep the
-  hold/dispatch references without exposing a duplicate submission.
+  hold/dispatch references without exposing a duplicate submission. Persisted
+  versions must be non-negative integers; invalid versions reset to `1`.
 - **Cross-origin reset boundary.** Desk Reset Demo clears only desk-origin
   state. Its status/run-log note tells the visitor that confirmed holds and
   dispatches live in each peer origin's own `localStorage`, and that depleted
@@ -208,42 +218,32 @@ values in the desk JS heap.
 ## Tests
 
 `apps/coldrelay-desk/tests/desk.test.mjs` covers privacy, federation, FDA, receipt
-and confirmation behavior (`npm test`: 163 total, including 31 arbiter tests). The
-sixteen Chromium E2Es in
-`tests/e2e/cross-origin.test.mjs` cover four-origin flow, exact Pareto coordinates,
-legend/tooltips, consent/mobile scroll, layout, receipts, peer writes, resets,
-presets, privacy and stale versions; they assert zero page/CORS/CSP errors and no
-unexpected console errors (local sealed-endpoint 404s are allowed).
+and confirmation (`npm test`: 172 total — 34 arbiter and 138 workspace tests).
+The 18 Chromium E2Es in `tests/e2e/cross-origin.test.mjs` cover four-origin
+Pareto/consent/mobile/layout, receipts, peer writes, stale versions, rerender
+cancel and run lockout; they assert zero page/CORS/CSP errors (local sealed-endpoint
+404s are allowed).
 
 ## Change Impact
 
-- **Hits:** `apps/coldrelay-desk/tests/desk.test.mjs` asserts the four tools, the
-  privacy lock, the zero-JSON solve, the per-allocation write schema, the
-  carrier-version fallback, the commit guard, the display-only/solver
-  `solvedVersion` rule, peer-write persistence, the per-run coalition reset,
-  the `get_carrier_lanes` receipt ingest, the review dialog, and the HOCON
-  rules; `tests/e2e/cross-origin.test.mjs` drives the live cross-origin flow,
-  including receipt verification, reload persistence, and reset messaging;
-  `scripts/build-all.mjs` runs the Vite build and the prebuild vendor copy.
-- **Hits:** `packages/multi-arbiter/**` is rebuilt and copied into
-  `apps/coldrelay-desk/public/vendor/multi-arbiter/` by the prebuild step.
+- **Hits:** desk tests cover tools, privacy, the solve, write schema, carrier
+  version, commit guard, persistence, review and HOCON; E2E drives cross-origin
+  receipt verification, reload persistence, rerender recovery and reset. The
+  build runs Vite and copies `packages/multi-arbiter/**` into
+  `apps/coldrelay-desk/public/vendor/multi-arbiter/`.
 - **Does not hit:** `vendor/agentic-web/**` (copied verbatim).
-- **External consumers:** the three peer origins answer the desk's bridge reads,
-  and each peer's write window
-  (`apps/nordic-biovault/public/bridge/write-window.js` and its peers') confirms
-  its own hold.
+- **External consumers:** the three peer bridge reads and write windows
+  (`apps/nordic-biovault/public/bridge/write-window.js` and its peers') confirm
+  their own holds.
 
 ## See
 
-- Store: `apps/coldrelay-desk/public/js/desk-store.js`
-- Actions: `apps/coldrelay-desk/public/site-actions.js`
-- Mount: `apps/coldrelay-desk/public/site.js`
-- Bridge: `apps/coldrelay-desk/public/bridge/bridge-actions.js`
-- Runner: `apps/coldrelay-desk/src/lib/zero-key-runner.ts`
-- Types: `apps/coldrelay-desk/src/lib/types.ts`
-- openFDA signal: `apps/coldrelay-desk/src/lib/fda-signal.ts`
-- Rogue peer red-team: `apps/coldrelay-desk/src/lib/rogue-peer.ts`
-- Entry: `apps/coldrelay-desk/src/main.ts`
-- Vault: `apps/coldrelay-desk/src/components/mandate-vault.ts`
-- Chart: `apps/coldrelay-desk/src/components/pareto-chart.ts`
-- Ledger: `apps/coldrelay-desk/src/components/receipt-ledger.ts`
+- Store/actions: `apps/coldrelay-desk/public/js/desk-store.js`,
+  `apps/coldrelay-desk/public/site-actions.js`
+- Mount/bridge: `apps/coldrelay-desk/public/site.js`,
+  `apps/coldrelay-desk/public/bridge/bridge-actions.js`
+- Runner/types: `apps/coldrelay-desk/src/lib/zero-key-runner.ts`,
+  `apps/coldrelay-desk/src/lib/types.ts`
+- FDA/rogue: `apps/coldrelay-desk/src/lib/fda-signal.ts`, `apps/coldrelay-desk/src/lib/rogue-peer.ts`
+- Entry/vault: `apps/coldrelay-desk/src/main.ts`, `apps/coldrelay-desk/src/components/mandate-vault.ts`
+- Chart/ledger: `apps/coldrelay-desk/src/components/pareto-chart.ts`, `apps/coldrelay-desk/src/components/receipt-ledger.ts`

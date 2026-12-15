@@ -161,6 +161,23 @@ async function handleMcp(request) {
     );
   }
 
+  const contentType = request.headers.get('Content-Type');
+  if (contentType === null || contentType.split(';', 1)[0].trim().toLowerCase() !== 'application/json') {
+    return json(
+      { jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Content-Type must be application/json.' } },
+      415,
+      MCP_HEADERS,
+    );
+  }
+  const protocolVersion = request.headers.get('MCP-Protocol-Version');
+  if (protocolVersion !== null && protocolVersion !== PROTOCOL_VERSION && protocolVersion !== '2025-03-26') {
+    return json(
+      { jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Unsupported MCP-Protocol-Version.' } },
+      400,
+      MCP_HEADERS,
+    );
+  }
+
   const contentLengthHeader = request.headers.get('Content-Length');
   if (contentLengthHeader !== null) {
     const contentLength = Number(contentLengthHeader);
@@ -214,7 +231,7 @@ async function handleMcp(request) {
   }
 
   const id = body.id;
-  if (id === null || (typeof id !== 'string' && !(typeof id === 'number' && Number.isFinite(id)))) {
+  if (id === null || id === '' || (typeof id !== 'string' && !(typeof id === 'number' && Number.isFinite(id)))) {
     return json(
       { jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Invalid Request' } },
       400,
@@ -291,7 +308,8 @@ async function handleMcp(request) {
 export async function handleRequest(request, env = null) {
   const url = new URL(request.url);
   if (url.pathname === '/api/sealed-offers') return handleSealedOffers(request, url);
-  if (url.pathname === '/mcp' || url.pathname === '/mcp/') return handleMcp(request);
+  if (url.pathname === '/mcp') return handleMcp(request);
+  if (url.pathname.startsWith('/mcp/')) return json({ ok: false, reason: 'Not found.' }, 404, MCP_HEADERS);
   if (env?.ASSETS) return env.ASSETS.fetch(request);
   return json({ ok: false, reason: 'Not found.' }, 404);
 }

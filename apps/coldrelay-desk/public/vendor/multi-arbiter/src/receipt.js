@@ -144,7 +144,7 @@ function hasValidPayloadShape(payload) {
     if (!Array.isArray(plan.allocations) || plan.allocations.length === 0)
         return false;
     const allocationHubs = new Set();
-    const lotIds = new Set();
+    const allocationIds = new Set();
     for (const allocation of plan.allocations) {
         if (!allocation || typeof allocation !== 'object' || Array.isArray(allocation))
             return false;
@@ -162,9 +162,10 @@ function hasValidPayloadShape(payload) {
             !(Math.abs(allocation.agreedUnitPrice * 100 - Math.round(allocation.agreedUnitPrice * 100)) <= 1e-9)) {
             return false;
         }
-        if (lotIds.has(allocation.lotId))
+        const allocationId = JSON.stringify([allocation.hubId, allocation.lotId]);
+        if (allocationIds.has(allocationId))
             return false;
-        lotIds.add(allocation.lotId);
+        allocationIds.add(allocationId);
         allocationHubs.add(allocation.hubId);
     }
     if (planHubs.size !== allocationHubs.size || [...planHubs].some((hub) => !allocationHubs.has(hub)))

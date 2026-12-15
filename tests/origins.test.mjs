@@ -200,8 +200,8 @@ test('buildHeadersFile anti-frames pages while preserving bridge framing and wor
     assert.deepEqual(headerValues(output, path, 'X-Frame-Options'), ['DENY'], `${path} must deny framing`);
     assert.deepEqual(
       headerValues(output, path, 'Content-Security-Policy'),
-      ["frame-ancestors 'none'"],
-      `${path} must deny framing through CSP as well`,
+      ["object-src 'none'; base-uri 'self'; frame-ancestors 'none'"],
+      `${path} must deny framing and prevent embedded objects/base-uri rewriting`,
     );
   }
 

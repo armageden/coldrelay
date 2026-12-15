@@ -366,6 +366,9 @@ export class ColdRelayDesk {
     if (!candidate) {
       return { ok: false, reason: `Coalition ${coalitionId} is not in the latest solve.` };
     }
+    if (candidate.dominated) {
+      return { ok: false, reason: 'Dominated coalitions cannot be committed. Select a Pareto-frontier coalition.' };
+    }
     if (!this.lastResult.feasible) {
       return { ok: false, reason: `The latest solve is not feasible (${this.lastResult.rejections.join(', ') || 'no feasible coalition'}).` };
     }
@@ -510,10 +513,15 @@ export class ColdRelayDesk {
       expiresAt: new Date(Date.now() + 30 * 60 * 1000).toISOString(),
     };
 
-    const receipt = await sealCoalitionReceipt(payload);
-    const verification = await verifyCoalitionReceipt(receipt);
-    if (!verification.valid) {
-      return { ok: false, reason: `Receipt failed verification: ${verification.reason ?? 'unknown'}` };
+    let receipt;
+    try {
+      receipt = await sealCoalitionReceipt(payload);
+      const verification = await verifyCoalitionReceipt(receipt);
+      if (!verification.valid) {
+        return { ok: false, reason: `Receipt failed verification: ${verification.reason ?? 'unknown'}` };
+      }
+    } catch (error) {
+      return { ok: false, reason: error instanceof Error ? error.message : String(error) };
     }
 
     this.version += 1;
@@ -555,7 +563,7 @@ export class ColdRelayDesk {
       const parsed = JSON.parse(raw);
       if (parsed && parsed.mandate) {
         this.mandateStore.set(parsed.mandate);
-        this.version = Number.isInteger(parsed.version) ? parsed.version : 1;
+        this.version = Number.isInteger(parsed.version) && parsed.version >= 0 ? parsed.version : 1;
         this.receipts = Array.isArray(parsed.receipts) ? parsed.receipts : [];
         this.peerWrites = Array.isArray(parsed.peerWrites)
           ? parsed.peerWrites.filter((write) => write && typeof write === 'object'

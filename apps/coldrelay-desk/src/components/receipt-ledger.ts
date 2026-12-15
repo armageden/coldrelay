@@ -156,6 +156,7 @@ function renderPeerWritesBlock(
   openWindow?: (write: PeerWrite) => Promise<{ ok: boolean; reference?: string; reason?: string }>,
   expired = false,
   blocked = false,
+  blockReason = '',
 ): HTMLElement {
   const actions = document.createElement('div');
   actions.className = 'peer-writes';
@@ -173,7 +174,7 @@ function renderPeerWritesBlock(
     } else if (expired) {
       button.title = 'Receipt expired (30m TTL)';
     } else if (blocked) {
-      button.title = 'Verifying receipt…';
+      button.title = blockReason || 'Verifying receipt…';
     }
     button.textContent = `${peerLabel(write.peerRole)} · ${write.action === 'place_lot_hold' ? 'Confirm Hold' : 'Book Dispatch'}`;
     const req = document.createElement('span');
@@ -184,6 +185,8 @@ function renderPeerWritesBlock(
     status.setAttribute('role', 'status');
     status.setAttribute('aria-live', 'polite');
     paintWriteStatus(status, write);
+    if (inFlightWrites.has(key)) status.textContent = 'Waiting for confirmation…';
+    else if (blockReason) status.textContent = blockReason;
     button.addEventListener('click', async () => {
       if (inFlightWrites.has(key) || button.disabled || write.status === 'confirmed') return;
       inFlightWrites.add(key);
@@ -207,8 +210,11 @@ function renderPeerWritesBlock(
           button.disabled = false;
         }
         if (write.status === 'confirmed') button.title = 'Already confirmed on peer site';
+        paintWriteStatus(status, write, result);
+        if (typeof globalThis.dispatchEvent === 'function' && typeof globalThis.Event === 'function') {
+          globalThis.dispatchEvent(new Event('coldrelay:update'));
+        }
       }
-      paintWriteStatus(status, write, result);
     });
     const row = document.createElement('div');
     row.className = 'peer-row';
@@ -286,6 +292,13 @@ export function renderReceiptLedger(
 
   const orphanedWrites = writes.filter((w) => !matchedWrites.has(w));
   if (orphanedWrites.length > 0) {
-    root.append(renderPeerWritesBlock(orphanedWrites, desk, openWindow, false, true));
+    root.append(renderPeerWritesBlock(
+      orphanedWrites,
+      desk,
+      undefined,
+      false,
+      true,
+      'Unverified / orphaned write — confirmation disabled',
+    ));
   }
 }

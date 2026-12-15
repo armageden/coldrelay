@@ -141,17 +141,18 @@ Registered by `BridgeActions.registerActions` in each hub's
   `404` in local development. Other non-2xx, malformed, missing-floor, and network
   failures fail closed, so stale `localStorage` cannot override an edge floor.
   Non-HTTP unit-test contexts use the finite local floor directly.
-- **Public read-only `/mcp`.** `POST /mcp` is a read-only JSON-RPC facade over
-  `get_hub_catalog` (hubs) or `get_carrier_lanes` (carrier), with CORS `*` and no
-  reserve floors. It serves static baseline catalog/lane data, not browser-local
-  holds. MCP and sealed API responses include `nosniff`, no-referrer, DENY framing,
-  and `default-src 'none'; frame-ancestors 'none'` headers. The MCP request reader
-  cancels bodies over 32 KB, rejects `id: null` and unknown id-less methods with
-  `400` / `-32600`, and accepts only `notifications/initialized` or
-  `notifications/cancelled` without an id. `GET /mcp` returns `405` with `Allow: POST, OPTIONS`
-  (`apps/nordic-biovault/public/_worker.js:149-155`). `tools/call` arguments must be
-  omitted or a plain object whose only key is the optional string `sku` or
-  `tempBand`; anything else returns JSON-RPC `-32602` (`validToolArguments`).
+- **Public read-only `/mcp`.** `POST /mcp` is a stateless JSON-RPC facade (no
+  SSE) over `get_hub_catalog` or `get_carrier_lanes`, with CORS `*`, no reserve
+  floors and no browser-local holds. POST requires case-insensitive
+  `application/json` (parameters allowed); a present `MCP-Protocol-Version` must
+  be `2025-06-18` or `2025-03-26`. Responses carry `nosniff`, no-referrer, DENY
+  framing and `default-src 'none'; frame-ancestors 'none'`. Bodies over 32 KB,
+  `id: null`, empty-string IDs and unknown id-less methods are rejected; only
+  `notifications/initialized` and `notifications/cancelled` are allowed id-less.
+  `GET /mcp` returns `405` (`Allow: POST, OPTIONS`); `/mcp/` subpaths return
+  secured JSON `404`, not the SPA fallback. `tools/call` accepts omitted args or
+  a plain object containing only optional string `sku`/`tempBand` fields; other
+  shapes return `-32602` (`validToolArguments`).
 - **Deterministic mandate ids.** The write-window schemas describe `mandateHash`
   as a deterministic mandate hash, not SHA-256: the solver's synchronous djb2
   stable id is only an anti-stale correlation value, while the receipt payload's
@@ -182,6 +183,9 @@ keeps the insulin Pareto frontier multi-point. Its 2.8 h excursion exceeds the
 2 h Rabies IG limit noted in `apps/cryoroute-carrier/public/js/carrier-store.js:21-22`.
 `CR-EXPRESS-UNSAFE` deliberately predicts a `5.0h` excursion so the arbiter's
 fail-closed `EXCURSION_EXCEEDED` gate is provably exercised for strict SKUs.
+The partner guide reads `website_get_carrier_lanes` to record the current carrier
+version on the desk before `website_quote_cold_route`; it never repeats reserve
+floors.
 
 Registered by `BridgeActions.registerActions` in
 `apps/cryoroute-carrier/public/bridge/bridge-actions.js`:
@@ -210,17 +214,12 @@ that rejects a non-finite or negative `agreedFreightUsd`, freight above
 leg with no free slot — mutating nothing — before a valid confirmation
 decrements `slotsAvailable`, bumps `version`, and records a `dispatchCode`.
 
-`apps/nordic-biovault/tests/peer.test.mjs`,
-`apps/meridian-pharmahub/tests/peer.test.mjs`, and
-`apps/cryoroute-carrier/tests/carrier.test.mjs` each pin the non-finite /
-negative and above-list price and total refusals: `NaN`, `undefined`, `Infinity`,
-an above-list amount, and a negative amount all fail closed with no version bump
-and no inventory or slot change. They also pin the strict sealed-floor gate (`X-ColdRelay-Bridge: 1`
-without `Sec-Fetch-Site` is `403`, and mismatched `Origin`/`Referer` hints are
-rejected), edge-first write floors and 404-only local fallback, persisted-state
-validation, shared-store identity, MCP security headers/body caps/JSON-RPC errors,
-baseline-data descriptions, and malformed `tools/call` arguments. The browser
-suite also checks the 390px Pareto disclosure and confirmation popup wrapping.
+The three peer suites cover non-finite, negative and above-list price/total
+refusals; the strict sealed-floor gate; edge-first floors and 404-only fallback;
+persisted-state validation and shared-store identity; and MCP headers/body caps,
+JSON-RPC errors, unsupported media type/version, empty IDs, secured `/mcp/` 404,
+baseline descriptions and malformed tool arguments. The browser suite checks the
+390px Pareto disclosure and confirmation popup wrapping.
 
 ## Change Impact
 

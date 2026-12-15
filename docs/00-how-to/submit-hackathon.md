@@ -20,8 +20,8 @@ What the [Open Agentic Web Challenge](https://cognizant-agenticweb.devpost.com/)
 needs from this repository, in three parts: the Devpost copy, the demo video
 script, and the row in the upstream Agentic Websites table. The deadline on the
 challenge page is January 11, 2027, 8:00am PST. Every count, URL and label here
-was checked against the code, the test suites or the live origins; what was not
-is marked `Unverified:`.
+was checked against the code or local test suites; claims that still require a
+fresh production deployment or live recheck are marked `Unverified:`.
 
 ## Contents
 
@@ -33,11 +33,13 @@ is marked `Unverified:`.
 
 ## Devpost copy
 
-Paste the block as written after completing the remaining human fill-ins:
+Paste the block as written after completing the remaining human steps:
 
-- `[YOUTUBE_DEMO_URL]`: the public YouTube link, once the video is uploaded.
-- `[DEVPOST_TEAM_NAME]`: the entrant's official DevPost team name, before
-  submitting the upstream agentic-websites row.
+After the next production redeploy:
+- Recapture the four gallery screenshots so they reflect the deployed build.
+- Upload the demo video and replace `[YOUTUBE_DEMO_URL]` with its public link.
+- Confirm the official DevPost team name and replace `[DEVPOST_TEAM_NAME]` in
+  the upstream agentic-websites row.
 
 Unverified: the live Flow 2 Token Harbor pass is only a reported earlier result,
 not one re-run for this page, because it spends a provider key. The paste-ready
@@ -59,10 +61,10 @@ COLDRELAY_LLM_MODEL=deepseek-v4.1-flash:free node scripts/smoke-flow2.mjs
 
 **How it extends the arbiter.** Babak Hodjat's `agent-commerce-demo` runs an arbiter in Python / Neuro-SAN that computes negotiated offers. ColdRelay carries that idea into the Open Agentic Web as `@open-agentic/multi-arbiter` (MIT, zero dependencies): a 4D Pareto frontier over landed cost, delivered shelf-life, transit time and thermal margin; a cost-weighted `(2·wCost):1` bilateral price split paired with a `1:1` equal-power Nash coalition ranking over 1- and 2-hub coalitions, so split deals are not penalized against solo deals; four fail-closed catalog gates (`THERMAL_BAND_MISMATCH`, `EXCURSION_EXCEEDED`, `SHELF_LIFE_EXPIRED`, `BUDGET_INSUFFICIENT`) plus `TRANSIT_EXCEEDED` reporting, `INVALID_RESERVE_FLOOR` and `INVALID_WEIGHTS` validation, and `CAPACITY_INSUFFICIENT` for an unfillable order; and browser-local WebCrypto SHA-256 digests with ephemeral ECDSA P-256 tamper-evident receipt sealing.
 
-**Live now.**
+**Current implementation.**
 
-- Four live Cloudflare Pages origins: `coldrelay-desk.pages.dev` (buyer workbench), `nordic-biovault.pages.dev` and `meridian-pharmahub.pages.dev` (hubs), `cryoroute-carrier.pages.dev` (carrier).
-- A public, CORS-enabled, read-only Streamable HTTP `/mcp` endpoint on all three peers (`get_hub_catalog` on the hubs, `get_carrier_lanes` on the carrier), serving catalogs and lanes with zero reserve floors.
+- Four configured Cloudflare Pages origins: `coldrelay-desk.pages.dev` (buyer workbench), `nordic-biovault.pages.dev` and `meridian-pharmahub.pages.dev` (hubs), `cryoroute-carrier.pages.dev` (carrier).
+- A public, CORS-enabled, read-only, stateless POST JSON-RPC `/mcp` endpoint on all three peers (`get_hub_catalog` on the hubs, `get_carrier_lanes` on the carrier), serving catalogs and lanes with zero reserve floors; it is not an SSE endpoint.
 - Live U.S. FDA grounding: the Mandate Vault queries the openFDA Drug Shortages API for the insulin SKU and the NDC Directory API for the others, and falls back to a verified baseline when offline.
 - Rogue Peer Red-Team simulation: one header toggle makes the Zero-Key runner locally inject a simulated rogue supplier/carrier bundle — a $1.50/unit bait lot (4 d shelf-life, 6.5 h excursion) carrying a prompt-injection string. Deterministic gates reject offers that violate self-declared constraints, but do not attest supplier honesty; the injection stays inert data, and the verified coalition still wins. This is not a live malicious remote server or an LLM red-team.
 - Verified preset math: Insulin's `$4,199.06` Nash winner and `$4,099.06` economy frontier point; the best solo is `$5,587.98`, so the winner saves `$1,388.92` and adds `20 d` shelf-life. Rabies IG settles at `$7,966.31` (surplus `0.48803636363636377`), and Ultra-Cold at `$7,930.00` (surplus `0.625`).
@@ -74,40 +76,37 @@ Flow 2 sends chat history, tool definitions, calls, and results to the selected
 LLM provider, including any mandate values supplied to `set_mandate`; peer-read
 results are sanitized before they return to the provider.
 
-**Verified counts.** 163/163 unit tests (31 `@open-agentic/multi-arbiter` + 132 workspace tests), 16/16 local 4-origin Chromium E2E tests, and `verify-spec: 4 app(s) OK`. All three live `check_partner.mjs` checks printed `OK` from `https://coldrelay-desk.pages.dev`. Flow 2 Token Harbor remains Unverified and was not rerun for this update because it spends a provider key.
+**Verified local counts.** `npm test` passed 172/172 tests (34 `@open-agentic/multi-arbiter` + 138 workspace tests), and `npm run test:e2e` passed 18/18 local four-origin Chromium tests. Local and production artifact verification are recorded in the evidence table below; live partner checks and Flow 2 Token Harbor were not rerun after these changes. Flow 2 remains `Unverified` because it requires a provider key.
 
 **Demo video:** [YOUTUBE_DEMO_URL]
 **Open source (MIT):** https://github.com/armageden/coldrelay
 ```
 
-Screenshots for the gallery, all under `assets/screenshots`:
+Existing gallery screenshots are under `assets/screenshots`:
 
 - `assets/screenshots/01-pareto-workbench.png`: the Pareto workbench with the Nash winner and the Privacy Lock.
 - `assets/screenshots/02-consent-card.png`: the header with the Red-Team toggle, the live openFDA box and the first consent card.
 - `assets/screenshots/03-peer-write-window.png`: the Receipt Ledger with a browser-local verified ECDSA P-256 receipt and the three peer buttons.
 - `assets/screenshots/04-mobile-390.png`: the stacked phone layout after a full Zero-Key run.
 
-All four files were recaptured against the live `57aecb4` deployment on
-`https://coldrelay-desk.pages.dev`, so every figure, label, and collapsed
-settings state matches what a judge sees live. `01` and `04` show the live
-collapsed `Show 33 dominated options` summary (36 candidates total: three
-top-level chips and 33 dominated options), not the anticipated 36-dominated
-count. `01` and `02` show `● openFDA Live`. `03` is captioned as the desk's
-Receipt Ledger with its three peer confirmation buttons; it is not a screenshot
-of the peer popup itself. How each claim in the copy was checked against HEAD
-and the live `57aecb4` origins:
+The images document the listed states but have not been recaptured against this
+revision's production deployment. After the next production redeploy, recapture
+all four files and recheck labels and layout before submission. `03` is the desk's
+Receipt Ledger with its three peer confirmation buttons, not a screenshot of the
+peer popup itself. Evidence for the current source and local builds, with live
+rechecks kept separate:
 
 | Claim | Evidence |
 |---|---|
-| 163/163 unit tests | `npm test`: multi-arbiter `tests 31 / pass 31`, then workspace `tests 132 / pass 132` |
-| 16/16 E2E tests | `npm run test:e2e`: `tests 16 / pass 16 / fail 0` |
-| `verify-spec: 4 app(s) OK` | `npm run verify:spec` for the local target and `node scripts/verify-spec.mjs --target prod` for the deploy build |
-| Partner check | `node vendor/agentic-web/scripts/check_partner.mjs <network> --origin https://coldrelay-desk.pages.dev` printed `OK` for Nordic, Meridian, and CryoRoute on the live origins |
-| Peer Worker security headers | `curl -sI https://nordic-biovault.pages.dev/api/sealed-offers` returned `405` (`Allow: GET`) and `POST /mcp` with `initialize` returned `200`; both responses included `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, and `Content-Security-Policy: default-src 'none'; frame-ancestors 'none'` |
-| Sealed floors | `GET /api/sealed-offers` (hubs) and `GET /api/sealed-routes` (carrier) answer `403` to a foreign `Origin` and to a bridge header without same-origin fetch metadata; `POST` returns `405` (`Allow: GET`); served hub lot fixtures carry `floorUnitPrice: null` and carrier lane fixtures carry `freightFloorUsd: null` |
-| Desk & bridge headers | `curl -sI https://coldrelay-desk.pages.dev/` returns `X-Frame-Options: DENY` and `content-security-policy: frame-ancestors 'none'`; `/bridge/action-bridge` returns `content-security-policy: default-src 'self'; object-src 'none'; base-uri 'none'` |
-| Responsive live pages | Read-only Chromium checks of live `coldrelay-desk`, `nordic-biovault`, `meridian-pharmahub`, and `cryoroute-carrier` at `390x844` and `1440x900`: `scrollWidth <= innerWidth` everywhere, mobile scroll cues present, with zero console and zero page errors |
-| Demo labels | Headless Chromium on live `https://coldrelay-desk.pages.dev`: `● openFDA Live`, `$4,199.06` Nash winner, collapsed Pareto details, first Nordic consent card, and a verified local ECDSA receipt with three peer confirmation buttons; the four gallery screenshots were recaptured there |
+| 172/172 unit tests | `npm test`: package `tests 34 / pass 34`, then workspace `tests 138 / pass 138` |
+| 18/18 E2E tests | `npm run test:e2e`: `tests 18 / pass 18 / fail 0`; includes ledger rerender/cancel recovery and run-control lockout |
+| `verify-spec: 4 app(s) OK` | `npm run verify:spec` for the local target and `node scripts/verify-spec.mjs --target prod` for the production artifact build |
+| Partner check | Not rerun against the deployed origins after these changes; run `vendor/agentic-web/scripts/check_partner.mjs` after production redeploy |
+| Peer Worker security headers | Local peer tests assert JSON-RPC security headers, `415` for non-JSON POSTs, `400` for unsupported protocol versions and empty IDs, and secured JSON `404` for `/mcp/` subpaths |
+| Sealed floors | Local peer tests cover same-origin edge floor gates, 404-only local fallback, and floor-free public `/mcp` catalog/lane responses; deployed behavior requires a post-redeploy live check |
+| Desk & bridge headers | `tests/origins.test.mjs` asserts the generated HTML CSP includes `object-src 'none'; base-uri 'self'; frame-ancestors 'none'`; the bridge's separate framing policy remains covered |
+| Responsive pages | Local Chromium tests cover `390x844` and `1440x900` layouts across the desk and peer sites, with no overflow or CORS/CSP console errors |
+| Demo labels | Local Chromium tests cover the Nash winner, Pareto details, consent flow and verified receipt; recapture the gallery after production redeploy |
 
 ## Demo video script
 
@@ -147,7 +146,7 @@ If you open a follow-up PR for the team cell, update the row to this accurate fo
 at the same time:
 
 ```text
-|https://coldrelay-desk.pages.dev/|ColdRelay Desk| Four-origin Open Agentic Web (MVP Profile 0.3) Multi-Party, Multi-Issue Coalition Arbiter for medical cold-chain procurement (zero-key live workbench + optional Otari/BYOK assistant): grounds SKUs against live U.S. FDA Drug Shortages & NDC records (`api.fda.gov`), keeps clinic budget caps, shelf-life floors, weights, and patient cohort notes out of peer requests in `sly_data`, calls three distinct live peer origins after `<140`-char consent cards (`https://nordic-biovault.pages.dev/`, `https://meridian-pharmahub.pages.dev/`, `https://cryoroute-carrier.pages.dev/` — each serving sealed reserves only through same-origin Cloudflare Pages edge Worker bridge fetches and exposing public read-only Streamable HTTP `/mcp`), solves 4D Pareto trade-offs with a cost-weighted `(2·wCost):1` bilateral price split and 1:1 equal-power Nash ranking across 1- and 2-hub coalitions behind fail-closed deterministic gates, includes a 1-click local Zero-Key rogue-peer simulation whose injected prompt text stays inert data, seals browser-local WebCrypto SHA-256 + ephemeral ECDSA P-256 tamper-evident receipts (not peer-countersigned), and confirms each hold/dispatch in a window on that peer's own origin. Ships `@open-agentic/multi-arbiter` (zero-dependency TypeScript/ESM). Open source (MIT): https://github.com/armageden/coldrelay | [DEVPOST_TEAM_NAME] | [Link](https://coldrelay-desk.pages.dev/coldrelay_desk.network.json) |
+|https://coldrelay-desk.pages.dev/|ColdRelay Desk| Four-origin Open Agentic Web (MVP Profile 0.3) Multi-Party, Multi-Issue Coalition Arbiter for medical cold-chain procurement (zero-key workbench + optional Otari/BYOK assistant): grounds SKUs against U.S. FDA Drug Shortages & NDC records (`api.fda.gov`), keeps clinic budget caps, shelf-life floors, weights, and patient cohort notes out of peer requests in `sly_data`, calls three peer origins after `<140`-char consent cards (`https://nordic-biovault.pages.dev/`, `https://meridian-pharmahub.pages.dev/`, `https://cryoroute-carrier.pages.dev/` — each serving sealed reserves only through same-origin Cloudflare Pages edge Worker bridge fetches and exposing public read-only stateless POST JSON-RPC `/mcp`, no SSE), solves 4D Pareto trade-offs with a cost-weighted `(2·wCost):1` bilateral price split and 1:1 equal-power Nash ranking across 1- and 2-hub coalitions behind fail-closed deterministic gates, includes a 1-click local Zero-Key rogue-peer simulation whose injected prompt text stays inert data, seals browser-local WebCrypto SHA-256 + ephemeral ECDSA P-256 tamper-evident receipts (not peer-countersigned), and confirms each hold/dispatch in a window on that peer's own origin. Ships `@open-agentic/multi-arbiter` (zero-dependency TypeScript/ESM). Open source (MIT): https://github.com/armageden/coldrelay | [DEVPOST_TEAM_NAME] | [Link](https://coldrelay-desk.pages.dev/coldrelay_desk.network.json) |
 ```
 
 Then open a one-line follow-up PR. Skip the first two lines if the fork is still

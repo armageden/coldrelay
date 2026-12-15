@@ -388,6 +388,78 @@ describe('ColdRelay 4-origin E2E (local cluster)', () => {
     }
   });
 
+  test('a Pareto rerender during peer confirmation does not deadlock the live ledger button', async () => {
+    const { context, page, signals } = await openDesk();
+    try {
+      await runFederation(page, () => 'allow');
+      await commitWinner(page);
+
+      const peerButton = page.locator('#ledger .peer-row:has-text("Nordic") .peer-button').first();
+      const writeKey = await peerButton.getAttribute('data-write-key');
+      assert.ok(writeKey, 'the Nordic peer write is keyed');
+      await peerButton.click();
+      await page.locator('.ns-action-window').last().waitFor({ timeout: 30000 });
+
+      await page.locator('#pareto .pareto-inspect .inspect-chip').first().click();
+      await page.locator('.ns-action-window').last().locator('button[data-d="cancel"]').click();
+      await page.waitForFunction((key) => {
+        const button = [...document.querySelectorAll('#ledger .peer-button')]
+          .find((candidate) => candidate.dataset.writeKey === key);
+        return button && !button.disabled && /✕/.test(button.parentElement?.querySelector('.peer-status')?.textContent ?? '');
+      }, writeKey, { timeout: 30000 });
+
+      const liveButton = await page.locator('#ledger .peer-button').evaluateAll((buttons, key) =>
+        buttons.find((button) => button.dataset.writeKey === key)?.disabled, writeKey);
+      const liveStatus = await page.locator('#ledger .peer-button').evaluateAll((buttons, key) =>
+        buttons.find((button) => button.dataset.writeKey === key)?.parentElement?.querySelector('.peer-status')?.textContent, writeKey);
+      assert.equal(liveButton, false, 'the live write button is re-enabled after cancellation');
+      assert.match(liveStatus ?? '', /✕|cancel/i, 'the live status reports the failed/cancelled confirmation');
+    } finally {
+      assert.deepEqual(signals.pageErrors, [], 'no page errors');
+      assert.deepEqual(signals.corsCspErrors, [], 'no CORS/CSP console errors');
+      await context.close();
+    }
+  });
+
+  test('preset chips and rogue toggle remain inert while arbiter consent is pending', async () => {
+    const { context, page, signals } = await openDesk();
+    try {
+      const skuBefore = await page.locator('#vault-sku').inputValue();
+      const unitsBefore = await page.locator('#vault-requiredUnits').inputValue();
+      await page.locator('#vault-requiredUnits').fill(String(Number(unitsBefore) + 0.5));
+      await page.locator('#vault-requiredUnits').dispatchEvent('change');
+      assert.equal(await page.locator('#vault-requiredUnits').inputValue(), unitsBefore, 'fractional units are reverted before commit');
+      await page.click('#run-arbiter');
+      await page.waitForSelector('.ns-consent', { timeout: 30000 });
+
+      const controls = await page.evaluate(() => ({
+        presetsDisabled: [...document.querySelectorAll('#presets button.chip')].every((button) => button.disabled),
+        rogueDisabled: document.querySelector('#rogue-toggle')?.disabled,
+      }));
+      assert.equal(controls.presetsDisabled, true);
+      assert.equal(controls.rogueDisabled, true);
+
+      await page.evaluate(() => {
+        document.querySelector('#presets button.chip')?.dispatchEvent(new Event('click', { bubbles: true }));
+        document.querySelector('#rogue-toggle')?.dispatchEvent(new Event('click', { bubbles: true }));
+      });
+      assert.equal(await page.locator('#vault-sku').inputValue(), skuBefore, 'a synthetic preset click is guarded');
+      assert.equal(await page.locator('#vault-requiredUnits').inputValue(), unitsBefore, 'the mandate is unchanged');
+      assert.equal(await page.locator('#rogue-toggle').getAttribute('aria-pressed'), 'false', 'a synthetic rogue toggle click is guarded');
+
+      for (let index = 0; index < 3; index += 1) {
+        await page.waitForFunction((count) => document.querySelectorAll('.ns-consent').length > count, index, { timeout: 30000 });
+        const card = page.locator('.ns-consent').nth(index);
+        await card.locator('button[data-d="allow"]').click();
+      }
+      await waitForSettled(page);
+    } finally {
+      assert.deepEqual(signals.pageErrors, [], 'no page errors');
+      assert.deepEqual(signals.corsCspErrors, [], 'no CORS/CSP console errors');
+      await context.close();
+    }
+  });
+
   test('full 4-origin split-lot coalition: Pareto, irreversible dialog, peer write window', async () => {
     const { context, page, signals } = await openDesk();
     try {
