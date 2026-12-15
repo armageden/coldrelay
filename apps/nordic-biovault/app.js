@@ -2,11 +2,11 @@
 // shared store to the assistant mount (site.js). The lot table is the same data the
 // assistant reads through website_get_hub_catalog.
 
-import { HUB_NAME, STORAGE_KEY, createStore } from './js/hub-store.js';
+import { HUB_NAME, STORAGE_KEY, store } from './js/hub-store.js';
 
 export class App {
   /** The page's store, shared with site-actions.js through one module URL. */
-  static store = createStore();
+  static store = store;
 
   /** Render the inventory table and holds list. */
   static render() {

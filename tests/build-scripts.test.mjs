@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { renderAppTokens, discoverApps, stripClientReserves } from '../scripts/build-all.mjs';
+import { renderAppTokens, renderTokensInTree, discoverApps, stripClientReserves } from '../scripts/build-all.mjs';
 import { verifyRuntimeIntegrity, findTokenLeaks } from '../scripts/verify-spec.mjs';
 import { buildClusterSpecs } from '../scripts/dev-cluster.mjs';
 import { resolveOrigins } from '../scripts/origins.mjs';
@@ -30,6 +30,28 @@ test('renderAppTokens replaces every __ORIGIN_*__ token for local and prod', () 
   const local = renderAppTokens(template, resolveOrigins('local'));
   assert.ok(local.includes('http://127.0.0.2:8080'));
   assert.ok(local.includes('http://[::1]:8082'));
+});
+
+test('renderTokensInTree leaves runtime untouched while rendering other assets', () => {
+  const root = mkdtempSync(join(tmpdir(), 'coldrelay-token-tree-'));
+  try {
+    const runtimeDir = join(root, 'runtime');
+    const assetsDir = join(root, 'assets');
+    mkdirSync(runtimeDir);
+    mkdirSync(assetsDir);
+    const runtimeFile = join(runtimeDir, 'upstream.hocon');
+    const assetFile = join(assetsDir, 'site.hocon');
+    writeFileSync(runtimeFile, 'origin=__ORIGIN_DESK__');
+    writeFileSync(assetFile, 'origin=__ORIGIN_DESK__');
+
+    const origins = resolveOrigins('local');
+    renderTokensInTree(root, origins);
+
+    assert.equal(readFileSync(runtimeFile, 'utf8'), 'origin=__ORIGIN_DESK__');
+    assert.equal(readFileSync(assetFile, 'utf8'), `origin=${origins.desk}`);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test('discoverApps returns configured apps sorted deterministically', () => {

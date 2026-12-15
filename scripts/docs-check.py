@@ -66,6 +66,8 @@ COVERAGE_GLOBS: list[str] = [
     "apps/*/public/bridge/bridge-actions.js",
     "apps/*/public/_worker.js",
     "apps/*/public/_routes.json",
+    "apps/*/public/*.hocon",
+    "apps/coldrelay-desk/public/agent-manifest.json",
     "apps/*/public/bridge/write-window.js",
     "apps/*/public/site.js",
     "apps/*/app.js",
@@ -89,7 +91,7 @@ ALLOWED_DOC_ROOT_FILES = {"README.md", "index.md"}
 
 # Optional repo-root Markdown files whose paths, links, anchors, and sync rules
 # are validated whenever they exist (relative to --root).
-EXTRA_LINK_DOCS = ["README.md"]
+EXTRA_LINK_DOCS = ["README.md", "packages/multi-arbiter/README.md"]
 
 # Optional repo-specific prose consistency rules:
 # list of (doc_glob, forbidden_regex, message) checked across active docs.

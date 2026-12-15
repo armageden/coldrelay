@@ -1,8 +1,6 @@
 // Mounts the assistant inside the carrier page. Load it with:
 //   <script type="module" src="site.js"></script>
 // The page needs the mount markup from the template's assistant-section.html.
-import { App } from './app.js';
-
 /**
  * Boots the browser runtime in the carrier's assistant section.
  *
@@ -15,14 +13,7 @@ export class AssistantMount {
   static GREETING = 'I can show this carrier\'s cold-chain lanes, their list freight, transit times, thermal excursion ratings and free slots, and how a partner books a dispatch.';
 
   /** The confirmation dialog's words for each irreversible action. */
-  static DIALOGS = {
-    book_cold_dispatch: {
-      title: 'Book this cold dispatch?',
-      sentence: 'We will book the cold-chain route below for the ColdRelay desk.',
-      confirm: 'Book the dispatch',
-      decline: 'Do not book',
-    },
-  };
+  static DIALOGS = {};
 
   /**
    * Boot the runtime and report the result in the status line.
@@ -123,18 +114,7 @@ export class AssistantMount {
    * :param args: The action's arguments.
    * :return: Details by label, {refusal: reason}, or {} when the action has none.
    */
-  static reviewDetails(action, args) {
-    if (action === 'book_cold_dispatch') {
-      const check = App.store.checkDispatch(args);
-      if (!check.ok) {
-        return { refusal: check.reason };
-      }
-      return {
-        'Route leg': args.legId,
-        'Agreed freight': `$${Number(args.agreedFreightUsd).toFixed(2)}`,
-        'Mandate hash': args.mandateHash,
-      };
-    }
+  static reviewDetails() {
     return {};
   }
 

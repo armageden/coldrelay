@@ -446,9 +446,8 @@ export class ColdRelayDesk {
             sibling !== target
             && sibling.peerRole === target.peerRole
             && sibling.status !== 'confirmed'
-            && (target.receiptDigest
-              ? sibling.receiptDigest === target.receiptDigest
-              : sibling.args?.mandateHash === target.args?.mandateHash)
+            && target.receiptDigest
+            && sibling.receiptDigest === target.receiptDigest
             && sibling.args
           ) {
             sibling.args.expectedVersion = result.newVersion;
@@ -462,6 +461,20 @@ export class ColdRelayDesk {
         : 'No confirmation';
       if (hasCurrentVersion && typeof target.peerRole === 'string') {
         this.knownPeerVersions[target.peerRole] = result.currentVersion;
+        if (target.args) target.args.expectedVersion = result.currentVersion;
+        for (const sibling of this.peerWrites) {
+          if (
+            sibling !== target
+            && sibling.peerRole === target.peerRole
+            && sibling.status !== 'confirmed'
+            && (target.receiptDigest
+              ? sibling.receiptDigest === target.receiptDigest
+              : sibling.args?.mandateHash === target.args?.mandateHash)
+            && sibling.args
+          ) {
+            sibling.args.expectedVersion = result.currentVersion;
+          }
+        }
       }
     }
     this._persist();
@@ -522,6 +535,7 @@ export class ColdRelayDesk {
     this.solvedVersion = null;
     this.receipts = [];
     this.peerWrites = [];
+    this.knownPeerVersions = {};
     this._persist();
     return this.getDeskState();
   }

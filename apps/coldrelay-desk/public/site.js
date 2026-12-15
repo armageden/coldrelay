@@ -7,6 +7,10 @@
 
 import { desk } from './js/desk-store.js';
 
+function normalizeOrigin(url) {
+  try { return new URL(url).origin; } catch { return String(url || '').replace(/\/$/, ''); }
+}
+
 /**
  * Boots the browser runtime in the desk's assistant section, and wraps its action runner
  * so peer reads populate the shared CoalitionStore.
@@ -72,7 +76,7 @@ export class AssistantMount {
     }
   }
 
-  /** Deep-clone any value while stripping sealed reserve fields (`floorUnitPrice`, `freightFloorUsd`). */
+  /** Deep-clone a value while stripping sealed reserve fields. */
   static stripSealedReserves(value) {
     if (Array.isArray(value)) {
       return value.map((item) => AssistantMount.stripSealedReserves(item));
@@ -88,12 +92,65 @@ export class AssistantMount {
     return value;
   }
 
-  /** Return deep-sanitized receipt copies so sealed reserve floors never reach runner/LLM/TraceBus. */
-  static sanitizeReceipts(receipts) {
+  /** Return allowlisted sealed-read results so untrusted fields never reach runner/LLM/TraceBus. */
+  static sanitizeReceipts(receipts, plan = []) {
     if (!Array.isArray(receipts)) return receipts;
     return receipts.map((receipt) => {
       if (!receipt || typeof receipt !== 'object') return receipt;
-      return AssistantMount.stripSealedReserves(receipt);
+      const sanitized = AssistantMount.stripSealedReserves(receipt);
+      const entry = (plan || []).find((item) => item?.entry?.ref === receipt.action)?.entry;
+      if (entry?.name === 'get_sealed_offers') {
+        sanitized.result = AssistantMount.sanitizeSupplierBundle(receipt.result);
+      } else if (entry?.name === 'quote_cold_route') {
+        sanitized.result = AssistantMount.sanitizeCarrierQuotes(receipt.result);
+      }
+      return sanitized;
+    });
+  }
+
+  static sanitizeSupplierBundle(result) {
+    if (!result || typeof result !== 'object' || Array.isArray(result)) return null;
+    const bundle = {};
+    for (const key of ['hubId', 'pickupHub']) {
+      if (typeof result[key] === 'string') bundle[key] = result[key];
+    }
+    if (Number.isInteger(result.version) && result.version >= 0) bundle.version = result.version;
+    if (result.requiredUnits === null || (Number.isInteger(result.requiredUnits) && result.requiredUnits >= 0)) {
+      bundle.requiredUnits = result.requiredUnits;
+    }
+    if (Array.isArray(result.offers)) {
+      bundle.offers = result.offers.map((offer) => {
+        if (!offer || typeof offer !== 'object' || Array.isArray(offer)) return null;
+        const clean = {};
+        for (const key of ['lotId', 'sku', 'tempBand', 'pickupHub']) {
+          if (typeof offer[key] === 'string') clean[key] = offer[key];
+        }
+        for (const key of ['unitsAvailable', 'listUnitPrice', 'remainingShelfLifeDays']) {
+          if (Number.isFinite(offer[key])) clean[key] = offer[key];
+        }
+        return clean;
+      });
+    }
+    return bundle;
+  }
+
+  static sanitizeCarrierQuotes(result) {
+    if (!Array.isArray(result)) return [];
+    return result.map((quote) => {
+      if (!quote || typeof quote !== 'object' || Array.isArray(quote)) return null;
+      const clean = {};
+      for (const key of ['legId', 'kind']) {
+        if (typeof quote[key] === 'string') clean[key] = quote[key];
+      }
+      for (const key of ['freightListUsd', 'transitHours', 'predictedExcursionHours', 'slotsAvailable']) {
+        if (Number.isFinite(quote[key])) clean[key] = quote[key];
+      }
+      for (const key of ['hubsCovered', 'tempBandSupported']) {
+        if (Array.isArray(quote[key]) && quote[key].every((item) => typeof item === 'string')) {
+          clean[key] = [...quote[key]];
+        }
+      }
+      return clean;
     });
   }
 
@@ -106,7 +163,7 @@ export class AssistantMount {
     engine.actions.execute = async (plan, confirm, invocationId) => {
       const receipts = await original(plan, confirm, invocationId);
       AssistantMount.ingestReceipts(plan, receipts);
-      return AssistantMount.sanitizeReceipts(receipts);
+      return AssistantMount.sanitizeReceipts(receipts, plan);
     };
   }
 
@@ -120,6 +177,29 @@ export class AssistantMount {
       const name = entry?.name;
       const result = receipt.result;
       if (name === 'get_sealed_offers' || (result && typeof result === 'object' && result.hubId && Array.isArray(result.offers))) {
+        const base = typeof entry?.base === 'string' ? entry.base : '';
+        const normalizedBase = base ? normalizeOrigin(base) : '';
+        const expectedPickupHub = normalizedBase === normalizeOrigin('__ORIGIN_NORDIC__')
+          ? 'nordic'
+          : normalizedBase === normalizeOrigin('__ORIGIN_MERIDIAN__')
+            ? 'meridian'
+            : null;
+        if (base && !expectedPickupHub) {
+          throw new Error(`Unexpected supplier bundle origin "${entry.base}".`);
+        }
+        if (expectedPickupHub && result && typeof result === 'object' && !Array.isArray(result)) {
+          if (result.pickupHub !== expectedPickupHub) {
+            throw new Error(`Supplier pickupHub mismatch: expected "${expectedPickupHub}", got "${String(result.pickupHub)}".`);
+          }
+          if (!Array.isArray(result.offers)) {
+            throw new Error(`Supplier ${expectedPickupHub} returned a bundle without an offers array.`);
+          }
+          for (const offer of result.offers) {
+            if (!offer || typeof offer !== 'object' || Array.isArray(offer) || offer.pickupHub !== expectedPickupHub) {
+              throw new Error(`Supplier offer pickupHub mismatch: expected "${expectedPickupHub}", got "${String(offer?.pickupHub)}".`);
+            }
+          }
+        }
         changed = desk.ingestSupplierBundle(result) || changed;
       } else if (name === 'quote_cold_route' || (Array.isArray(result) && result[0] && result[0].legId)) {
         changed = desk.ingestCarrierQuotes(result) || changed;

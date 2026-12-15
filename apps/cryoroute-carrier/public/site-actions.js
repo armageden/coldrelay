@@ -5,9 +5,7 @@
 // The page script and this module import the same store module URL, so the assistant and
 // the visible page share one set of rules and one mutable lane state.
 
-import { createStore } from './js/carrier-store.js';
-
-const store = createStore();
+import { store } from './js/carrier-store.js';
 
 /**
  * Describes the carrier's operations as actions the agents can call.

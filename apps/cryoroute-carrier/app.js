@@ -1,11 +1,11 @@
 // CryoRoute Carrier page script: renders the live cold-chain lanes and dispatches list,
 // and exposes the shared store to the assistant mount (site.js) and site-actions.js.
 
-import { CARRIER_NAME, STORAGE_KEY, createStore } from './js/carrier-store.js';
+import { CARRIER_NAME, STORAGE_KEY, store } from './js/carrier-store.js';
 
 export class App {
   /** The page's store, shared with site-actions.js through one module URL. */
-  static store = createStore();
+  static store = store;
 
   /** Render the lane table and dispatches list. */
   static render() {

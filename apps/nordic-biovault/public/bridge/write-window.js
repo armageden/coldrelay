@@ -54,9 +54,7 @@ export class WriteWindow {
    * in local dev, or hydrate it from same-origin `/api/sealed-offers` in production.
    */
   static async resolveFloor(lot) {
-    if (Number.isFinite(lot.floorUnitPrice)) {
-      return lot.floorUnitPrice;
-    }
+    const localFloor = Number.isFinite(lot.floorUnitPrice) && lot.floorUnitPrice >= 0 ? lot.floorUnitPrice : null;
     if (typeof fetch === 'function' && typeof location !== 'undefined' && /^https?:/.test(location.origin)) {
       try {
         const endpoint = new URL('/api/sealed-offers', location.origin);
@@ -64,16 +62,16 @@ export class WriteWindow {
         const response = await fetch(endpoint, {
           headers: { 'X-ColdRelay-Bridge': '1' },
         });
-        if (response.ok) {
-          const edge = await response.json();
-          const floor = edge?.floors?.[lot.lotId];
-          if (Number.isFinite(floor)) return floor;
-        }
+        if (response.status === 404) return localFloor;
+        if (!response.ok) return null;
+        const edge = await response.json();
+        const floor = edge?.floors?.[lot.lotId];
+        return Number.isFinite(floor) && floor >= 0 ? floor : null;
       } catch {
         return null;
       }
     }
-    return null;
+    return localFloor;
   }
 
   /**
@@ -128,10 +126,19 @@ export class WriteWindow {
   static showForm(state, resolve) {
     state.resolve = resolve;
     document.title = `${WriteWindow.SITE_NAME} — confirm hold`;
+    if (!document.head.querySelector('meta[name="viewport"]')) {
+      const viewport = document.createElement('meta');
+      viewport.name = 'viewport';
+      viewport.content = 'width=device-width, initial-scale=1';
+      document.head.append(viewport);
+    }
     WriteWindow.addStyles();
     const box = WriteWindow.element('main', '');
     box.append(WriteWindow.intro(state), WriteWindow.summaryCard(state), WriteWindow.actions(state, box));
-    document.body.append(WriteWindow.header(), box);
+    document.body.replaceChildren(WriteWindow.header(), box);
+    window.addEventListener('pagehide', () => {
+      if (!state.done) WriteWindow.cancel(state, box);
+    }, { once: true });
     box.querySelector('h1')?.focus?.();
   }
 

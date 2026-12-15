@@ -314,19 +314,41 @@ export function renderParetoChart(
   inspectBar.className = 'pareto-inspect';
   inspectBar.setAttribute('role', 'group');
   inspectBar.setAttribute('aria-label', 'Inspect coalition options');
-  for (const candidate of placementOrder) {
-    const isWinner = candidate.coalitionId === winnerId;
-    const isSelected = selectedId === candidate.coalitionId;
-    const chip = document.createElement('button');
-    chip.type = 'button';
-    chip.className = `inspect-chip${isWinner ? ' winner' : candidate.dominated ? ' dominated' : ' frontier'}${isSelected ? ' active' : ''}`;
-    chip.dataset.inspectId = candidate.coalitionId;
-    chip.setAttribute('aria-pressed', String(isSelected));
-    chip.textContent = `${isWinner ? '★ ' : ''}${candidate.hubs.join('+')} · $${Math.round(candidate.totalCostUsd)} · ${candidate.effectiveShelfLifeDays}d`;
-    chip.addEventListener('click', () => onSelect?.(candidate.coalitionId));
-    inspectBar.append(chip);
-  }
+  const primaryIds = new Set([
+    ...result.paretoFrontier.map((candidate) => candidate.coalitionId),
+    ...(solo ? [solo.coalitionId] : []),
+  ]);
+  const primaryCandidates = placementOrder.filter((candidate) => primaryIds.has(candidate.coalitionId));
+  const dominatedCandidates = placementOrder.filter((candidate) => !primaryIds.has(candidate.coalitionId));
+  const appendInspectChips = (container: HTMLElement, candidates: Candidate[]) => {
+    for (const candidate of candidates) {
+      const isWinner = candidate.coalitionId === winnerId;
+      const isSelected = selectedId === candidate.coalitionId;
+      const chip = document.createElement('button');
+      chip.type = 'button';
+      chip.className = `inspect-chip${isWinner ? ' winner' : candidate.dominated ? ' dominated' : ' frontier'}${isSelected ? ' active' : ''}`;
+      chip.dataset.inspectId = candidate.coalitionId;
+      chip.setAttribute('aria-pressed', String(isSelected));
+      chip.textContent = `${isWinner ? '★ ' : ''}${candidate.hubs.join('+')} · $${Math.round(candidate.totalCostUsd)} · ${candidate.effectiveShelfLifeDays}d`;
+      chip.addEventListener('click', () => onSelect?.(candidate.coalitionId));
+      container.append(chip);
+    }
+  };
+  appendInspectChips(inspectBar, primaryCandidates);
   root.append(inspectBar);
+  if (dominatedCandidates.length > 0) {
+    const details = document.createElement('details');
+    details.className = 'pareto-dominated-details';
+    const summary = document.createElement('summary');
+    summary.textContent = `Show ${dominatedCandidates.length} dominated options`;
+    const options = document.createElement('div');
+    options.className = 'pareto-dominated-options';
+    options.setAttribute('role', 'group');
+    options.setAttribute('aria-label', 'Inspect dominated coalition options');
+    appendInspectChips(options, dominatedCandidates);
+    details.append(summary, options);
+    root.append(details);
+  }
 
   // Split-lot breakdown for the selected coalition (the Nash winner by default),
   // with the Nash recommendation kept clearly badged when another dot is selected.

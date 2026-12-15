@@ -73,6 +73,41 @@ function text(id: string, value: string, placeholder: string, onChange: (value: 
   return node;
 }
 
+function fdaSignalElement(fdaSignal: FdaSignal): HTMLElement {
+  const fda = document.createElement('div');
+  fda.className = 'fda-signal';
+  fda.setAttribute('aria-label', 'Live U.S. FDA clinical signal');
+  const head = document.createElement('div');
+  head.className = 'fda-signal-head';
+  const pill = document.createElement('span');
+  pill.className = `badge ${fdaSignal.source === 'openFDA live' ? 'verified' : 'selected'}`;
+  pill.textContent = fdaSignal.source === 'openFDA live' ? '● openFDA Live' : 'FDA Baseline';
+  const link = document.createElement('a');
+  link.href = fdaSignal.sourceUrl;
+  link.target = '_blank';
+  link.rel = 'noopener noreferrer';
+  link.textContent = fdaSignal.endpointLabel;
+  head.append(pill, link);
+
+  const prod = document.createElement('p');
+  prod.className = 'fda-signal-product';
+  prod.textContent = fdaSignal.genericName ?? fdaSignal.productName;
+
+  const meta = document.createElement('p');
+  meta.className = 'fda-signal-meta';
+  meta.textContent = `${fdaSignal.detail} · ${fdaSignal.updated}`;
+  fda.append(head, prod, meta);
+  return fda;
+}
+
+export function updateFdaSignal(root: HTMLElement, fdaSignal: FdaSignal): boolean {
+  const current = root.querySelector<HTMLElement>('.fda-signal');
+  if (!current) return false;
+  const updated = fdaSignalElement(fdaSignal);
+  current.replaceChildren(...Array.from(updated.childNodes));
+  return true;
+}
+
 /** The raw vault snapshot, for the `sly_data` fields the solver mandate omits. */
 function vaultSnapshot(desk: DeskLike): Record<string, unknown> {
   const store = (desk as unknown as { mandateStore?: { snapshot(): Record<string, unknown> } }).mandateStore;
@@ -120,38 +155,18 @@ export function renderMandateVault(
     field('Max transit (h)', number('vault-maxTransitHours', mandate.maxTransitHours, 1, 1, (v) => commit({ maxTransitHours: v }))),
     field(
       'Patient cohort note (sly_data only)',
-      text('vault-patientCohortNote', cohortNote, 'Optional clinic note (stays local)', (v) => desk.setMandate({ patientCohortNote: v })),
+      text('vault-patientCohortNote', cohortNote, 'Optional clinic note (stays local)', (v) => {
+        desk.setMandate({ patientCohortNote: v });
+        const note = root.querySelector('#vault-cohort-note');
+        if (note) note.textContent = `Cohort note: ${v || '—'}`;
+      }),
       'vault-field-wide',
     ),
   );
   root.append(grid);
 
   if (fdaSignal) {
-    const fda = document.createElement('div');
-    fda.className = 'fda-signal';
-    fda.setAttribute('aria-label', 'Live U.S. FDA clinical signal');
-    const head = document.createElement('div');
-    head.className = 'fda-signal-head';
-    const pill = document.createElement('span');
-    pill.className = `badge ${fdaSignal.source === 'openFDA live' ? 'verified' : 'selected'}`;
-    pill.textContent = fdaSignal.source === 'openFDA live' ? '● openFDA Live' : 'FDA Baseline';
-    const link = document.createElement('a');
-    link.href = fdaSignal.sourceUrl;
-    link.target = '_blank';
-    link.rel = 'noopener noreferrer';
-    link.textContent = fdaSignal.endpointLabel;
-    head.append(pill, link);
-
-    const prod = document.createElement('p');
-    prod.className = 'fda-signal-product';
-    prod.textContent = fdaSignal.genericName ?? fdaSignal.productName;
-
-    const meta = document.createElement('p');
-    meta.className = 'fda-signal-meta';
-    meta.textContent = `${fdaSignal.detail} · ${fdaSignal.updated}`;
-
-    fda.append(head, prod, meta);
-    root.append(fda);
+    root.append(fdaSignalElement(fdaSignal));
   }
 
   const weights = document.createElement('div');
@@ -211,6 +226,7 @@ export function renderMandateVault(
   ]) {
     const li = document.createElement('li');
     li.textContent = line;
+    if (line.startsWith('Cohort note:')) li.id = 'vault-cohort-note';
     keptList.append(li);
   }
   keptLocal.append(keptTitle, keptList);

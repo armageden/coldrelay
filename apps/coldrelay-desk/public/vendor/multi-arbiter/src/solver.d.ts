@@ -15,7 +15,8 @@ export declare function weightsValid(mandate: BuyerMandate): boolean;
  * Solve the buyer mandate against supplier offers and carrier quotes.
  *
  * Enumerates solo and split coalitions, applies four fail-closed hard gates,
- * settles each feasible coalition via 1:1 Nash bargaining, extracts the 4D
+ * settles prices via a cost-weighted (2·wCost):1 bilateral split and ranks
+ * coalitions via 1:1 equal-power Nash bargaining, extracts the 4D
  * non-dominated Pareto frontier, and returns the Nash-optimal winner.
  */
 export declare function solveCoalitions(mandate: BuyerMandate, suppliers: SupplierOfferBundle[], carriers: CarrierQuote[]): SolverResult;

@@ -39,7 +39,7 @@
     "tools": [
       "get_carrier_lanes"
     ],
-    "note": "The Cloudflare Pages edge worker exposes only this public, floor-free lane-metadata read tool; SSE streaming, writes, and sealed reserves are not available."
+    "note": "The /mcp endpoint serves only the static baseline lane data, not browser-local holds; SSE streaming, writes, and sealed reserves are not available."
   },
   "theme": {
     "primary": "#1d4ed8"

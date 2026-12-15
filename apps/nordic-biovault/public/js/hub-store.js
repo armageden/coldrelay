@@ -26,6 +26,18 @@ export const INITIAL_LOTS = [
 
 const INITIAL_VERSION = 1;
 
+function validLot(lot) {
+  return Boolean(lot && typeof lot === 'object' && !Array.isArray(lot)
+    && typeof lot.lotId === 'string'
+    && typeof lot.sku === 'string'
+    && Number.isInteger(lot.unitsAvailable) && lot.unitsAvailable >= 0
+    && Number.isFinite(lot.listUnitPrice) && lot.listUnitPrice >= 0
+    && (lot.floorUnitPrice === null || (Number.isFinite(lot.floorUnitPrice) && lot.floorUnitPrice >= 0))
+    && Number.isFinite(lot.remainingShelfLifeDays) && lot.remainingShelfLifeDays >= 0
+    && typeof lot.tempBand === 'string'
+    && lot.pickupHub === PICKUP_HUB);
+}
+
 /** Round a USD amount to whole cents. */
 export function round2(value) {
   return Math.round((Number(value) + Number.EPSILON) * 100) / 100;
@@ -72,6 +84,8 @@ export class HubStore {
           && Number.isInteger(parsed.version)
           && parsed.version >= 0
           && Array.isArray(parsed.lots)
+          && parsed.lots.length === INITIAL_LOTS.length
+          && parsed.lots.every(validLot)
           && Array.isArray(parsed.holds)
         ) {
           return parsed;
@@ -128,6 +142,7 @@ export class HubStore {
   getSealedOffers({ sku, requiredUnits } = {}) {
     const state = this.getState();
     const offers = state.lots
+      .filter((lot) => lot.unitsAvailable > 0)
       .filter((lot) => (sku ? lot.sku === sku : true))
       .map((lot) => ({ ...lot }))
       .sort((left, right) => left.floorUnitPrice - right.floorUnitPrice || left.lotId.localeCompare(right.lotId));
@@ -224,3 +239,5 @@ export function createStore() {
   }
   return new HubStore(storage);
 }
+
+export const store = createStore();

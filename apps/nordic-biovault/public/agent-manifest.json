@@ -39,7 +39,7 @@
     "tools": [
       "get_hub_catalog"
     ],
-    "note": "The Cloudflare Pages edge worker exposes only this public, floor-free lot-catalog read tool; SSE streaming, writes, and sealed reserves are not available."
+    "note": "The /mcp endpoint serves only the static baseline lot catalog, not browser-local holds; SSE streaming, writes, and sealed reserves are not available."
   },
   "theme": {
     "primary": "#0f766e"

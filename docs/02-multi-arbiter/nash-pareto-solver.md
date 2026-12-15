@@ -35,10 +35,12 @@ non-dominated frontier plus the Nash-optimal winner.
 - **Input validation.** `requiredUnits` must be a positive integer and `maxBudgetUsd`
   a positive finite number, else the result fails closed (`CAPACITY_INSUFFICIENT`
   for units, `BUDGET_INSUFFICIENT` for budget).
-- **Reserve-floor validation.** Every supplier `floorUnitPrice` and carrier
-  `freightFloorUsd` must be a finite, non-negative number. A missing, `null`,
-  non-finite, or negative reserve fails the whole solve closed with
-  `INVALID_RESERVE_FLOOR`; it is never coerced to zero.
+- **Reserve-floor validation.** Supplier lots with invalid `floorUnitPrice` or
+  `listUnitPrice < floorUnitPrice` are excluded from allocation plans; carrier
+  legs with invalid `freightFloorUsd` or `freightListUsd < freightFloorUsd` are
+  rejected. When invalid prices make a candidate infeasible, the result records
+  `INVALID_RESERVE_FLOOR`; it is never coerced to zero. The solve fails closed
+  with its rejection reasons when no valid coalition remains.
 - **Weight validation.** `wCost + wFreshness + wSpeed + wThermal` must equal
   `1` within tolerance, else the result fails closed with `INVALID_WEIGHTS`.
 - **Transit-limit rejection.** A leg with `transitHours > mandate.maxTransitHours`
@@ -57,9 +59,15 @@ non-dominated frontier plus the Nash-optimal winner.
   `targetSurplus = maxSurplus / (1 + 2 * wCost)`. It is continuous at `wCost = 0`
   (`targetSurplus = maxSurplus`) and decreases as cost preference rises; other
   buyer utilities still rank the settled Pareto candidates. With zero spread,
-  settlement keeps `surplus = uCost` rather than assigning a full surplus.
+  the reported party surplus is capped at
+  `min(uCost, 1 / (1 + 2 * wCost))`, where `uCost` is the buyer's normalized
+  budget headroom after settlement.
 - **Duplicate pickup hubs.** Bundles sharing a `pickupHub` merge their offers;
-  duplicate lot IDs use the offer associated with the highest bundle `version`.
+  duplicate lot IDs use the offer associated with the highest bundle `version`,
+  independently per lot, and the merged hub version is the maximum observed.
+- **Cost-aware lot plans.** The solver explores reserve, midpoint, settled-price,
+  list-price, and freshness orderings; the settled-price ordering uses
+  `wCost`, and lexical lot-id tie-breaking makes equivalent plans deterministic.
 - **Cent-consistent settlement.** Unit and freight prices round independently to
   cents, and `totalCostUsd` is their exact integer-cent line sum. If that rounding
   would cross budget, the solver lowers the common surplus fraction to the prior
@@ -77,9 +85,14 @@ non-dominated frontier plus the Nash-optimal winner.
   heap still holds values needed for solving and can be inspected with DevTools;
   `AssistantMount.wrapExecute` strips these fields from Flow 2 receipts before
   returning them to the LLM runner or TraceBus.
-- **Receipt arithmetic and verification.** Before signing, `sealCoalitionReceipt`
-  rejects an invalid payload, an invalid `expiresAt`, or a `totalCostUsd` that
-  differs by more than `$0.01` from rounded allocation line items plus freight.
+- **Receipt arithmetic and verification.** Before signing,
+  `sealCoalitionReceipt` rejects an invalid payload, an invalid `expiresAt`, or a
+  `totalCostUsd` that differs from allocation lines plus freight in integer cents.
+  The payload, `exactPrices`, `coalitionPlan`, and each allocation record have
+  strict exact-key allowlists, so reserve-floor fields and other extra payload
+  keys are rejected. Canonical JSON also rejects sparse arrays and unsafe record
+  shapes. Verification catches malformed expiry access and crypto failures and
+  returns `{ valid: false, reason }`.
   `verifyCoalitionReceipt(receipt, options?)` accepts only
   `algorithm: 'ECDSA-P256-SHA256'`, requires a valid ISO `expiresAt`, and treats an
   expired receipt as invalid by default because expiry is part of the signed payload.

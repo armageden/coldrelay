@@ -6,6 +6,8 @@ covers:
   - apps/coldrelay-desk/public/site-actions.js
   - apps/coldrelay-desk/public/site.js
   - apps/coldrelay-desk/public/bridge/bridge-actions.js
+  - apps/coldrelay-desk/public/coldrelay_desk.hocon
+  - apps/coldrelay-desk/public/agent-manifest.json
   - apps/coldrelay-desk/src/**/*.ts
   - apps/coldrelay-desk/src/**/*.css
 symbols:
@@ -87,38 +89,30 @@ with a `carrierId` and an integer `version`) calls
 `desk.ingestCarrierVersion`, so the LLM path pins the carrier version exactly
 like the Zero-Key path.
 `AssistantMount.wrapExecute` ingests Flow 2 receipts, then strips
-`floorUnitPrice` / `freightFloorUsd` before returning them to the LLM runner or
-TraceBus; DevTools can still inspect floor-bearing values in the desk JS heap.
+`floorUnitPrice` / `freightFloorUsd` and rebuilds sealed offer/route results from
+field allowlists before returning them to the LLM runner or TraceBus. Supplier
+bundles and each offer must match the Nordic/Meridian role in the action plan;
+DevTools can still inspect floor-bearing values in the desk JS heap.
 
 ## Interaction
 
-- The Pareto plot (`apps/coldrelay-desk/src/components/pareto-chart.ts`) draws one dot per coalition:
-  dominated dots muted, frontier dots teal, the Nash winner amber. Every dot is
-  keyboard-accessible (`tabindex="0"`, `role="button"`, an `aria-label`, Enter/Space)
-  as well as clickable. Selecting one (`onSelect` → `selectedId`, 4th argument)
-  shows its split with a `Selected coalition` badge, keeps the Nash recommendation
-  badged and priced, and makes commit seal that frontier coalition; activating the
-  same dot again returns to the Nash recommendation.
-- Dots are drawn in z-order: dominated, then frontier, then the Nash winner on
-  top. Permanent `dot-label` text sits only on anchor dots (`Nash winner`,
-  `Selected`, `Best solo (…)`), never on every dot. A label flips to end at its
-  dot near the right edge, and a label that would collide with an earlier one is
-  nudged vertically, kept clear of the bottom axis. Four numeric ticks mark the
-  cost and shelf-life range, and a legend sits under the plot.
-- An infeasible solve replaces the plot with a fail-closed alert banner
-  (`role="alert"`) that names every rejection reason (for example
-  `BUDGET_INSUFFICIENT`) and why no coalition cleared; nothing can be committed
-  from it. A missing solve still shows the muted
-  `Run the coalition arbiter to plot the frontier.` line.
-- The Mandate Vault (`apps/coldrelay-desk/src/components/mandate-vault.ts`) takes an `onChange`
-  callback that the workbench re-renders on, so the Privacy Lock readout and
-  the commit button stay live after an edit. It also carries the
-  `Patient cohort note (sly_data only)` text input: the note lives only in the
-  vault, is listed under `Kept local (sly_data)`, spans the full vault grid width
-  (`vault-field-wide`, `grid-column: 1 / -1`) so its placeholder is readable, and
-  never enters a peer request. Controls update on `input` but announce on `change`, so dragging
-  a slider or typing the note never destroys the control mid-edit; solver-affecting movement also
-  calls the lightweight `onEdit` sync so `#commit-hold` disables immediately without re-rendering mid-drag.
+- The Pareto plot (`apps/coldrelay-desk/src/components/pareto-chart.ts`) draws a
+  keyboard-accessible dot per coalition (dominated muted, frontier teal, Nash amber).
+  Selecting a dot shows its split and `Selected coalition` badge; commit seals that
+  frontier candidate, and selecting it again restores the Nash recommendation.
+- The primary `.pareto-inspect` row contains frontier candidates and `bestSolo(result)`;
+  other dominated chips stay keyboard-inspectable in collapsed `.pareto-dominated-details`.
+- Dots layer dominated → frontier → Nash. Labels appear only on anchor dots
+  (`Nash winner`, `Selected`, `Best solo (…)`), flip near the right edge, and are
+  nudged clear of overlaps and the bottom axis; four ticks and a legend orient the plot.
+- An infeasible solve shows a fail-closed `role="alert"` with every rejection
+  reason (for example `BUDGET_INSUFFICIENT`); no commit is possible. Before a
+  solve, the muted prompt asks the user to run the arbiter.
+- The Mandate Vault (`apps/coldrelay-desk/src/components/mandate-vault.ts`) uses
+  `onChange` to refresh Privacy Lock and commit state. Its full-width cohort note
+  stays local and updates the `Kept local (sly_data)` list item on every `input`
+  without replacing the control; other inputs commit on `change`, while slider
+  `onEdit` immediately disables stale commit without rerendering during a drag.
 - `patientCohortNote` is display-only clinic context:
   `MandateStore` persists it in the vault but `toMandate()` omits it, so
   editing it does not bump the desk version or invalidate a solve. Every
@@ -132,10 +126,9 @@ TraceBus; DevTools can still inspect floor-bearing values in the desk JS heap.
   by reading the new current version after an edit. Because the store owns the
   value, both the Zero-Key button and the assistant's `solve_coalition` call
   enable the button, and any solver-affecting edit or commit disables it again.
-- `runArbiter()` disables `#run-arbiter` while one federation is in flight, so
-  a double-click cannot interleave concurrent consent/read/solve runs. The
-  commit handler catches an `engine.onActionConfirm` rejection and writes it to
-  `#status` instead of producing an unhandled promise rejection.
+- `runArbiter()` disables `#run-arbiter`, `#reset`, and all `#vault` controls until
+  federation settles; reset is also guarded during commit. Commit-confirmation
+  rejections go to `#status` rather than becoming unhandled promises.
 - The Zero-Key runner watches for each newly rendered `.ns-consent` card and
   calls `scrollIntoView({ behavior: 'smooth', block: 'nearest' })` while its
   Allow/Decline actions are still present. The watcher is scoped to the peer being
@@ -146,8 +139,11 @@ TraceBus; DevTools can still inspect floor-bearing values in the desk JS heap.
 ## Invariants & Behavior
 
 - **Privacy Lock.** `get_desk_state` and `buildSanitizedPeerRequest` never emit
-  `maxBudgetUsd`, `minRemainingShelfLifeDays`, the weights, `patientCohortNote`,
-  `floorUnitPrice`, or `freightFloorUsd`. Each peer query is `< 140` characters.
+  `requiredUnits`, `maxBudgetUsd`, `minRemainingShelfLifeDays`, the weights,
+  `patientCohortNote`, `floorUnitPrice`, or `freightFloorUsd`. Each peer query
+  is `< 140` characters. In Flow 2, mandate values passed to `set_mandate` and
+  other chat/tool traffic are visible to the selected LLM provider; this is a
+  peer-request privacy boundary, not confidentiality from that provider.
 - **Zero-JSON echoing.** `solve_coalition` takes no arguments; the peer offers
   live in `CoalitionStore`. With no peer offers it fails closed with a reason.
 - **One write per allocation.** `peerWritesFor` emits exactly one
@@ -163,9 +159,11 @@ TraceBus; DevTools can still inspect floor-bearing values in the desk JS heap.
   `AssistantMount.ingestReceipts`.
 - **Cleared coalition.** `clearCoalition()` empties `CoalitionStore`, drops
   `lastResult`, and resets `solvedVersion` while keeping the mandate, receipts,
-  and peer writes. `resetDemoState()` clears writes and receipts but preserves
-  `knownPeerVersions`: desk reset cannot clear peer `localStorage`, and forgetting
-  their versions would make later confirmations appear stale.
+  and peer writes. `resetDemoState()` clears writes, receipts, and
+  `knownPeerVersions`, so a desk reset cannot pin a stale version when a peer is
+  independently reset to version 1. A valid integer `currentVersion` on a peer
+  refusal updates the target and its unconfirmed same-receipt sibling writes,
+  allowing confirmation retries without a full re-solve.
 - **Fail-closed commit.** `commit_coalition_hold` runs `checkCommit` first: a
   missing or stale `solvedVersion`, a stale `expectedVersion`, a non-finite or
   negative `expectedTotalUsd`, or a `totalCostUsd` gap over `$0.01` returns
@@ -178,7 +176,8 @@ TraceBus; DevTools can still inspect floor-bearing values in the desk JS heap.
   peer countersignatures or proof of acceptance. `renderReceiptLedger` verifies
   asynchronously and shows `✓ Local ECDSA P-256 verified (self-signed)`,
   `Receipt expired (30m TTL)`, `✕ Receipt tampered: …` for digest/signature
-  mismatches, or `✕ Receipt invalid: …` for other failures.
+  mismatches, or `✕ Receipt invalid: …` for other failures. Pending receipt
+  badges and peer-write outcomes use polite `status` live regions.
 - **Persistent peer writes.** `coldrelay.desk.v1` stores mandate/version,
   receipts, `peerWrites`, and `knownPeerVersions`. `recordPeerWriteResult` persists
   each peer-window outcome without erasing captured references, so reloads keep
@@ -191,7 +190,9 @@ TraceBus; DevTools can still inspect floor-bearing values in the desk JS heap.
   (`callerOrigins: ["*"]`); the mandate and peer floors never cross it.
 - **Live openFDA grounding & Rogue-Peer simulation.** `apps/coldrelay-desk/src/lib/fda-signal.ts`
   fetches live U.S. FDA Drug Shortages and NDC records (`api.fda.gov`, CORS `*`,
-  offline baseline fallback) for the Mandate Vault without re-rendering `#ledger`.
+  offline baseline fallback) for the Mandate Vault without re-rendering `#ledger`;
+  `MRNA-RESP-20` maps to SPIKEVAX NDC `80777-0112`. Responses update the existing
+  signal in place so focus in the vault is retained.
   `apps/coldrelay-desk/src/lib/rogue-peer.ts` powers the optional topbar red-team
   toggle as a local Zero-Key simulation — not a live malicious remote server or an
   LLM red-team. It injects a `$1.50` bait lot (`4d`, `6.5h` excursion) plus inert
@@ -202,18 +203,14 @@ TraceBus; DevTools can still inspect floor-bearing values in the desk JS heap.
 
 ## Tests
 
-`apps/coldrelay-desk/tests/desk.test.mjs` covers desk tools/privacy, zero-JSON
-solving, per-allocation writes, carrier-version and commit guards, staleness and
-peer-write persistence, per-run reset, carrier ingest, openFDA and rogue-peer
-handling, review/HOCON behavior, and `knownPeerVersions` preservation on reset.
-`tests/e2e/cross-origin.test.mjs` (`npm run test:e2e`) runs thirteen headless Chromium
-suites across the four local origins: Rogue Peer and openFDA signal, keyboard Pareto
-dots, consent-card scroll, `1440x900` and `390x844` zero-overflow, peer write windows
-with reload-persisted references, receipt-tamper invalidation, cohort-note staleness,
-review-error status, the in-flight arbiter guard, reset-boundary messaging, extra
-presets, a `$100` fail-closed `sly_data` wire audit, and stale-version refusal. The
-suite asserts zero page/CORS/CSP errors and zero unexpected console errors, allowing
-only local dev-cluster 404s for `/api/sealed-offers` and `/api/sealed-routes`.
+`apps/coldrelay-desk/tests/desk.test.mjs` covers tool privacy, zero-JSON solving,
+per-allocation writes, version/commit guards and recovery, reset, carrier ingest,
+openFDA, Rogue Peer, Flow 2 sanitization, and confirmation behavior. The fifteen
+headless Chromium tests in `tests/e2e/cross-origin.test.mjs` cover the four-origin
+federation, keyboard Pareto dots, consent, desktop/mobile overflow, peer windows,
+receipt tampering, vault focus/locking, reset messaging/reconfirmation, presets,
+cohort privacy, and stale versions. They assert zero page/CORS/CSP errors and no
+unexpected console errors; only local sealed-endpoint 404s are allowed.
 
 ## Change Impact
 

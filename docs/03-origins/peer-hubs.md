@@ -18,8 +18,20 @@ covers:
   - apps/meridian-pharmahub/public/_worker.js
   - apps/cryoroute-carrier/public/_worker.js
   - apps/nordic-biovault/public/agent-manifest.json
+  - apps/nordic-biovault/public/nordic_biovault.hocon
+  - apps/nordic-biovault/public/site.js
+  - apps/nordic-biovault/app.js
+  - apps/nordic-biovault/styles.css
   - apps/meridian-pharmahub/public/agent-manifest.json
+  - apps/meridian-pharmahub/public/meridian_pharmahub.hocon
+  - apps/meridian-pharmahub/public/site.js
+  - apps/meridian-pharmahub/app.js
+  - apps/meridian-pharmahub/styles.css
   - apps/cryoroute-carrier/public/agent-manifest.json
+  - apps/cryoroute-carrier/public/cryoroute_carrier.hocon
+  - apps/cryoroute-carrier/public/site.js
+  - apps/cryoroute-carrier/app.js
+  - apps/cryoroute-carrier/styles.css
 symbols:
   - HubStore
   - CarrierStore
@@ -73,8 +85,10 @@ Registered by `BridgeActions.registerActions` in each hub's
   sealed `floorUnitPrice`.
 - `place_lot_hold(...)` — `effect: "irreversible"`, bridge, `confirmsInWindow: true`,
   `callerOrigins: ["__ORIGIN_DESK__"]` (never `"*"`). Defined by
-  `apps/nordic-biovault/public/bridge/write-window.js` (and the Meridian twin),
-  which renders the confirmation window.
+  `WriteWindow.definition` in `apps/nordic-biovault/public/bridge/write-window.js:27-34`
+  (and the Meridian twin), registered by `BridgeActions.registerActions` in
+  `apps/nordic-biovault/public/bridge/bridge-actions.js:28-32`; it renders the
+  confirmation window.
 
 ## Invariants & Behavior
 
@@ -95,7 +109,11 @@ Registered by `BridgeActions.registerActions` in each hub's
   and `apps/nordic-biovault/public/bridge/bridge-actions.js` all import the same
   `apps/nordic-biovault/public/js/hub-store.js` module URL (with the Meridian twins
   under `apps/meridian-pharmahub/public/`), so the assistant, the visible table and
-  the bridge read one mutable `HubStore`.
+  the bridge read one mutable `HubStore`. The module exports one `store` singleton
+  shared with `apps/nordic-biovault/public/site-actions.js` and the app entry.
+- **Persisted state validation.** `getState()` falls back to the tuned initial
+  inventory/lanes when persisted lot or leg records have an invalid shape;
+  `getSealedOffers()` omits depleted lots (`unitsAvailable <= 0`).
 - **Node-safe storage.** `createStore` uses `localStorage` when present and falls
   back to an in-memory store otherwise, so the peer unit tests run under Node.
 - **Contained mobile tables.** Each peer's wide inventory/lane table sits inside
@@ -106,29 +124,32 @@ Registered by `BridgeActions.registerActions` in each hub's
   `stripClientReserves`, lines 96-98) rewrite `floorUnitPrice` and `freightFloorUsd`
   to `null` in the browser-served stores (`apps/nordic-biovault/public/js/hub-store.js`,
   `apps/meridian-pharmahub/public/js/hub-store.js`, `apps/cryoroute-carrier/public/js/carrier-store.js`); the
-  desk's `stripSealedReserves` (`apps/coldrelay-desk/public/site.js:76-86`) omits
+  desk's `stripSealedReserves` (`apps/coldrelay-desk/public/site.js:76-98`) omits
   those keys entirely rather than rewriting them to `null`. Each peer's route map (for example `apps/nordic-biovault/public/_routes.json`)
-  routes only `/api/*` and `/mcp` to its edge worker
+  includes `["/api/*", "/mcp*"]` for its edge worker
   (`apps/nordic-biovault/public/_worker.js`, `apps/meridian-pharmahub/public/_worker.js`,
   `apps/cryoroute-carrier/public/_worker.js`). `GET /api/sealed-offers` (hubs) and
   `GET /api/sealed-routes` (carrier) answer only when `X-ColdRelay-Bridge: 1` and
   `Sec-Fetch-Site: same-origin` are both present (`isSameOriginBridgeRequest`, for
-  example `apps/cryoroute-carrier/public/_worker.js:60-74`). A present `Origin` or
+  example `apps/nordic-biovault/public/_worker.js:65-79`). A present `Origin` or
   `Referer` must match the worker's origin; a missing one is accepted. Cross-site
   requests and missing fetch metadata get `403`, and sealed responses set no
-  `Access-Control-Allow-Origin`. Public `/mcp` stays floor-free.
-- **Fail-closed floor hydration.** Each peer's bridge module
-  (`apps/nordic-biovault/public/bridge/bridge-actions.js` and its peers') overlays
-  the edge floors before answering the desk. In a browser, if any floor remains
-  `null` or otherwise non-finite after that attempt — whether the edge endpoint
-  fails, returns non-200, or returns malformed/missing floor data — the action
-  throws instead of letting JavaScript treat the missing reserve as a `$0.00`
-  floor. Local static runs keep their finite dev numbers, so the absent local
-  edge endpoint leaves `scripts/dev-cluster.mjs` and unit-test behavior unchanged.
+  `Access-Control-Allow-Origin`.
+- **Fail-closed floor hydration.** Each peer's `WriteWindow.resolveFloor()` first
+  queries its same-origin `/api/sealed-offers` or `/api/sealed-routes` endpoint in
+  HTTP(S) contexts; a finite local floor is used only when that endpoint returns
+  `404` in local development. Other non-2xx, malformed, missing-floor, and network
+  failures fail closed, so stale `localStorage` cannot override an edge floor.
+  Non-HTTP unit-test contexts use the finite local floor directly.
 - **Public read-only `/mcp`.** `POST /mcp` is a read-only JSON-RPC facade over
   `get_hub_catalog` (hubs) or `get_carrier_lanes` (carrier), with CORS `*` and no
-  reserve floors. `GET /mcp` returns `405` with `Allow: POST, OPTIONS`
-  (`apps/nordic-biovault/public/_worker.js:112-118`). `tools/call` arguments must be
+  reserve floors. It serves static baseline catalog/lane data, not browser-local
+  holds. MCP and sealed API responses include `nosniff`, no-referrer, DENY framing,
+  and `default-src 'none'; frame-ancestors 'none'` headers. The MCP request reader
+  cancels bodies over 32 KB, rejects `id: null` and unknown id-less methods with
+  `400` / `-32600`, and accepts only `notifications/initialized` or
+  `notifications/cancelled` without an id. `GET /mcp` returns `405` with `Allow: POST, OPTIONS`
+  (`apps/nordic-biovault/public/_worker.js:149-155`). `tools/call` arguments must be
   omitted or a plain object whose only key is the optional string `sku` or
   `tempBand`; anything else returns JSON-RPC `-32602` (`validToolArguments`).
 - **Deterministic mandate ids.** The write-window schemas describe `mandateHash`
@@ -145,6 +166,9 @@ Registered by `BridgeActions.registerActions` in each hub's
   the lot, bumps `version`, and records a `holdCode`.
 - **Reset.** `resetDemoState()` restores `INITIAL_LOTS`, clears holds, and resets
   the version; the page exposes it through the Reset Demo State button.
+- **Confirmation popup.** `WriteWindow.showForm()` adds a viewport meta tag when
+  absent, replaces the body with only its header and form, and cancels an unfinished
+  write on `pagehide`. `.panel p` wraps long mandate hashes.
 
 ## Carrier
 
@@ -169,11 +193,11 @@ Registered by `BridgeActions.registerActions` in
   the sealed `freightFloorUsd` and `predictedExcursionHours`.
 - `book_cold_dispatch(...)` — irreversible, bridge, `confirmsInWindow: true`,
   `callerOrigins: ["__ORIGIN_DESK__"]` (never `"*"`). Defined by
-  `apps/cryoroute-carrier/public/bridge/write-window.js`. Before the window opens it
-  resolves the reserve floor: the local store floor in dev, otherwise a same-origin
-  `/api/sealed-routes` read with `X-ColdRelay-Bridge: 1`
-  (`apps/cryoroute-carrier/public/bridge/write-window.js:51-63`). That value is passed
-  to `checkDispatch` as `resolvedFloor` (`apps/cryoroute-carrier/public/bridge/write-window.js:102-103`).
+  `apps/cryoroute-carrier/public/bridge/write-window.js`. In HTTP(S) contexts it
+  queries same-origin `/api/sealed-routes` first and uses the finite local floor
+  only after `404`; other failures fail closed. The edge request carries
+  `X-ColdRelay-Bridge: 1`, and the resolved value is passed to `checkDispatch` as
+  `resolvedFloor`.
 
 `CarrierStore` (`apps/cryoroute-carrier/public/js/carrier-store.js`) mirrors the
 hub shape: one shared store across the page, `SiteActions` and the bridge; a
@@ -191,8 +215,10 @@ negative price and total refusals: `NaN`, `undefined`, `Infinity`, and a
 negative amount all fail closed with no version bump and no inventory or slot
 change. They also pin the strict sealed-floor gate (`X-ColdRelay-Bridge: 1`
 without `Sec-Fetch-Site` is `403`, and mismatched `Origin`/`Referer` hints are
-rejected), failed edge hydration with `null` production floors, local finite-floor
-fallback, `GET /mcp` `405`, and malformed `tools/call` arguments.
+rejected), edge-first write floors and 404-only local fallback, persisted-state
+validation, shared-store identity, MCP security headers/body caps/JSON-RPC errors,
+baseline-data descriptions, and malformed `tools/call` arguments. The browser
+suite also checks the 390px Pareto disclosure and confirmation popup wrapping.
 
 ## Change Impact
 

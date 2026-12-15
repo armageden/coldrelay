@@ -70,10 +70,11 @@ function copyRootStatics(appDir, dist) {
   }
 }
 
-function renderTokensInTree(dir, origins) {
+export function renderTokensInTree(dir, origins) {
   for (const name of readdirSync(dir)) {
     const path = join(dir, name);
     if (statSync(path).isDirectory()) {
+      if (name === 'runtime') continue;
       renderTokensInTree(path, origins);
       continue;
     }

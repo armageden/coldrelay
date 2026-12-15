@@ -11,7 +11,7 @@
 
 **Tech Stack:** Node.js `>= 22` (verified `v26.13.1`), npm workspaces (`12.2.3`), TypeScript, Vite, `node:test`, Playwright (Chromium E2E), Python 3 (`3.14.10` for `scripts/docs-check.py`), Cloudflare Pages (`public/_headers`), `cognizant-ai-labs/agentic-web` @ commit `973af218c654c3da30b013b7361a5f002bad2f94`.
 
-**Spec:** [2026-12-06-coldrelay-design.md](file:///home/backlog/open-agentic%20web%20hackathon/docs/superpowers/specs/2026-12-06-coldrelay-design.md)
+**Spec:** `docs/superpowers/specs/2026-12-06-coldrelay-design.md`
 
 ## Global Constraints
 
@@ -66,7 +66,7 @@
 - [ ] **Step 3: Implement workspace config, vendor pin, and `scripts/origins.mjs`**
   Create root `package.json` (`"type": "module"`, `"workspaces": ["packages/*", "apps/*"]`, scripts `build`, `test`, `verify:spec`, `docs:check`), `tsconfig.base.json` (`ES2023`, `NodeNext`, `strict: true`), vendor `skills/agentify-website/runtime` and `scripts` from commit `973af218c654c3da30b013b7361a5f002bad2f94` into `vendor/agentic-web/`, and implement `scripts/origins.mjs`.
 - [ ] **Step 4: Install `self-maintaining-docs` baseline**
-  Copy `/home/backlog/.agents/skills/self-maintaining-docs/scripts/docs-check.py` into `scripts/docs-check.py` and `/home/backlog/.agents/skills/self-maintaining-docs/assets/docs-updater-runbook.md` into `docs/00-how-to/sync-docs-runbook.md`. Configure `COVERAGE_GLOBS = ["packages/*/src/**", "apps/*/src/**", "apps/*/public/site-actions.js", "apps/*/public/bridge/bridge-actions.js", "scripts/*.mjs"]`, create `AGENTS.md` (`<= 80` lines, `<= 8` index rows, using `assets/agents-md-snippet.md`), `CLAUDE.md` (`@AGENTS.md`), `GEMINI.md` (`@./AGENTS.md`), and initial `docs/` pages referencing only verified paths/commands.
+  Use the repository-relative `scripts/docs-check.py` and `docs/00-how-to/sync-docs-runbook.md` for the self-maintaining-docs baseline. Configure `COVERAGE_GLOBS = ["packages/*/src/**", "apps/*/src/**", "apps/*/public/site-actions.js", "apps/*/public/bridge/bridge-actions.js", "scripts/*.mjs"]`, create `AGENTS.md` (`<= 80` lines, `<= 8` index rows, using `assets/agents-md-snippet.md`), `CLAUDE.md` (`@AGENTS.md`), `GEMINI.md` (`@./AGENTS.md`), and initial `docs/` pages referencing only verified paths/commands.
 - [ ] **Step 5: Verify**
   Run: `node --test tests/origins.test.mjs && python3 scripts/docs-check.py --sync-overviews --strict --allow-empty-coverage` -> Expected: PASS (exit `0`).
 - [ ] **Step 6: Commit**

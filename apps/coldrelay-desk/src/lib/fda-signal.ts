@@ -59,11 +59,11 @@ const SKU_QUERIES: Record<string, SkuQuery> = {
   },
   'MRNA-RESP-20': {
     endpointLabel: 'U.S. FDA NDC Directory API',
-    url: 'https://api.fda.gov/drug/ndc.json?search=pharm_class:vaccine+AND+dosage_form:INJECTION&limit=1',
+    url: 'https://api.fda.gov/drug/ndc.json?search=generic_name:%22COVID-19+Vaccine,+mRNA%22&limit=1',
     fallback: {
-      productName: 'Varicella Virus Vaccine Live',
-      genericName: 'Varicella Virus Vaccine Live',
-      detail: 'NDC 0006-4827 · -20°C corridor',
+      productName: 'COVID-19 Vaccine, mRNA',
+      genericName: 'COVID-19 Vaccine, mRNA',
+      detail: 'NDC 0069-2631 · -20°C frozen storage',
       company: 'Manufacturer not specified',
       updated: 'Verified NDC',
     },

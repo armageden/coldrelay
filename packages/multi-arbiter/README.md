@@ -8,7 +8,7 @@ split**, then applies a **1:1 equal-power Nash coalition ranking** across 1- and
 2-hub candidates.
 It returns a **4D Pareto frontier** plus a tamper-evident **WebCrypto** receipt.
 
-Everything in `src/` is browser-safe ESM — no Node-only imports — so the same
+Everything in `packages/multi-arbiter/src/` is browser-safe ESM — no Node-only imports — so the same
 code runs in a Web Worker, a Cloudflare Pages origin, or `node --test`.
 
 ## Install & build
@@ -42,9 +42,11 @@ if (result.feasible) {
 
 ## Solver contract
 
-- Reserve floors are validated before bargaining: a missing, `null`, non-finite,
-  or negative `floorUnitPrice`/`freightFloorUsd` fails closed with
-  `INVALID_RESERVE_FLOOR` and is never coerced to zero.
+- Invalid reserve prices remove the affected supplier lot or carrier leg from
+  candidate construction: floors must be finite and non-negative, and list
+  prices must not be below their floors. When invalid prices make a candidate
+  infeasible, the result records `INVALID_RESERVE_FLOOR`; no invalid floor is
+  coerced to zero, and the solve is infeasible if no valid coalition remains.
 - A leg slower than `mandate.maxTransitHours` is never a candidate and is reported
   as `TRANSIT_EXCEEDED` instead of disappearing silently.
 - The price split is bilateral and cost-weighted `(2·wCost):1`: for positive
@@ -53,6 +55,10 @@ if (result.feasible) {
   buyer and coalition across 1- and 2-hub candidates.
 - Supplier bundles sharing a `pickupHub` contribute merged offers; duplicate
   lot IDs use the offer from the highest bundle `version`.
+- Split allocations search 10% unit steps, cumulative lot-cap boundaries across
+  reserve/midpoint/settled/list/freshness orderings, and exact budget boundaries.
+  This is a bounded heuristic candidate set, not an exhaustive search or a
+  guarantee of a global optimum.
 - `totalCostUsd` is the exact integer-cent sum of the allocation and freight
   lines; if cent rounding crosses budget, the common surplus moves down to the
   prior feasible cent step rather than only clamping the displayed total.
@@ -66,6 +72,9 @@ data. Pass `{ now }` for deterministic tests or `{ requireUnexpired: false }`
 only when auditing the cryptography of an expired artifact. Malformed base64,
 unusable public-key JWK material, canonicalization failures, and WebCrypto
 import/verify failures all return `{ valid: false, reason }` instead of throwing.
+The sealed payload, exact-price record, coalition plan, and allocation records
+use strict key allowlists that exclude reserve floors; settlement totals and
+receipt arithmetic are checked to the cent.
 
 `hashMandate` is a synchronous deterministic djb2 stable id for correlation, not
 a cryptographic hash. The cryptographic digest is `digestHex`: SHA-256 over the
@@ -79,8 +88,10 @@ the write.
 - `sealCoalitionReceipt(payload): Promise<SignedReceipt>`
 - `verifyCoalitionReceipt(receipt, options?): Promise<{ valid: boolean; reason?: string }>`
 - `COLDCHAIN_CATALOG: Record<SkuId, CatalogSku>` (4 WHO/CDC-grounded SKUs)
+- `CATALOG_SKUS: SkuId[]`
+- `isCatalogSku(id: string): id is SkuId`
 - `canonicalJson`, `sha256Hex`, `hashMandate`, `weightsValid`, `NASH_ALPHA`
-- All types from `src/types.ts`
+- All types from `packages/multi-arbiter/src/types.ts`
 
 ## Privacy boundary
 

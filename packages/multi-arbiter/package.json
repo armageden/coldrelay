@@ -14,6 +14,7 @@
   "types": "./dist/index.d.ts",
   "main": "./dist/index.js",
   "files": [
+    "LICENSE",
     "dist/index.js",
     "dist/index.d.ts",
     "dist/src"

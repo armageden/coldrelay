@@ -7,11 +7,12 @@ covers:
   - scripts/dev-cluster.mjs
 symbols:
   - renderAppTokens
+  - renderTokensInTree
   - discoverApps
   - stripClientReserves
   - verifyRuntimeIntegrity
   - buildClusterSpecs
-last_verified: 2026-12-14
+last_verified: 2026-12-15
 ---
 
 **Back:** [00-overview](./00-overview.md)
@@ -33,7 +34,8 @@ Cloudflare Pages site and check it against the Open Agentic Web profile.
 
 - `scripts/build-all.mjs` builds `@open-agentic/multi-arbiter` first, then for
   each discovered app assembles `dist`: copies the static (or Vite) output,
-  vendors `vendor/agentic-web/runtime/` verbatim, renders `__ORIGIN_*__` tokens,
+  vendors `vendor/agentic-web/runtime/` verbatim, renders `__ORIGIN_*__` tokens
+  outside runtime subtrees (`renderTokensInTree` skips those directories),
   strips numeric sealed reserve floors from peer client stores (`stripClientReserves`)
   when `--target prod` so production static bundles do not embed them; the Cloudflare
   edge supplies them at runtime only to same-origin bridge fetches. This does not hide
@@ -75,8 +77,8 @@ Cloudflare Pages site and check it against the Open Agentic Web profile.
 
 ## Change Impact
 
-- **Hits:** `tests/build-scripts.test.mjs` asserts the pure helpers and the peer
-  manifests' scoped public MCP facade metadata; every peer app must ship an
+- **Hits:** `tests/build-scripts.test.mjs` asserts the pure helpers, runtime-token
+  preservation, and the peer manifests' scoped public MCP facade metadata; every peer app must ship an
   `apps/<dir>/agentic.config.json` for discovery.
 - **Does not hit:** `vendor/agentic-web/**`, which is copied verbatim and never edited.
 - **External consumers:** the Cloudflare Pages deploy reads each `dist` at deploy time.

@@ -32,6 +32,19 @@ export const INITIAL_LEGS = [
 
 const INITIAL_VERSION = 1;
 
+function validLeg(leg) {
+  return Boolean(leg && typeof leg === 'object' && !Array.isArray(leg)
+    && typeof leg.legId === 'string'
+    && Array.isArray(leg.hubsCovered) && leg.hubsCovered.length > 0 && leg.hubsCovered.every((hub) => typeof hub === 'string')
+    && typeof leg.kind === 'string'
+    && Number.isFinite(leg.freightListUsd) && leg.freightListUsd >= 0
+    && (leg.freightFloorUsd === null || (Number.isFinite(leg.freightFloorUsd) && leg.freightFloorUsd >= 0))
+    && Number.isFinite(leg.transitHours) && leg.transitHours >= 0
+    && Array.isArray(leg.tempBandSupported) && leg.tempBandSupported.length > 0 && leg.tempBandSupported.every((band) => typeof band === 'string')
+    && Number.isFinite(leg.predictedExcursionHours) && leg.predictedExcursionHours >= 0
+    && Number.isInteger(leg.slotsAvailable) && leg.slotsAvailable >= 0);
+}
+
 /** Round a USD amount to whole cents. */
 export function round2(value) {
   return Math.round((Number(value) + Number.EPSILON) * 100) / 100;
@@ -78,6 +91,8 @@ export class CarrierStore {
           && Number.isInteger(parsed.version)
           && parsed.version >= 0
           && Array.isArray(parsed.legs)
+          && parsed.legs.length === INITIAL_LEGS.length
+          && parsed.legs.every(validLeg)
           && Array.isArray(parsed.dispatches)
         ) {
           return parsed;
@@ -231,3 +246,5 @@ export function createStore() {
   }
   return new CarrierStore(storage);
 }
+
+export const store = createStore();

@@ -43,11 +43,19 @@ const MCP_CORS = {
 const MCP_HEADERS = {
   ...MCP_CORS,
   'Cache-Control': 'no-store',
+  'X-Content-Type-Options': 'nosniff',
+  'Referrer-Policy': 'no-referrer',
+  'X-Frame-Options': 'DENY',
+  'Content-Security-Policy': "default-src 'none'; frame-ancestors 'none'",
 };
 
 const SEALED_HEADERS = {
   'Cache-Control': 'no-store',
   Vary: 'Origin, Sec-Fetch-Site, X-ColdRelay-Bridge, Referer',
+  'X-Content-Type-Options': 'nosniff',
+  'Referrer-Policy': 'no-referrer',
+  'X-Frame-Options': 'DENY',
+  'Content-Security-Policy': "default-src 'none'; frame-ancestors 'none'",
 };
 
 function json(body, status = 200, extraHeaders = {}) {
@@ -83,6 +91,35 @@ function validToolArguments(args, filterKey) {
   if (args === undefined) return true;
   if (!isPlainObject(args)) return false;
   return Object.keys(args).every((key) => key === filterKey && typeof args[key] === 'string');
+}
+
+async function readCappedBody(request) {
+  const reader = request.body?.getReader();
+  if (!reader) return new Uint8Array();
+  const chunks = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value) continue;
+      total += value.byteLength;
+      if (total > MAX_MCP_BODY_BYTES) {
+        await reader.cancel();
+        return null;
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock?.();
+  }
+  const body = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    body.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return body;
 }
 
 function handleSealedRoutes(request, url) {
@@ -141,11 +178,11 @@ async function handleMcp(request) {
 
   let rawBuffer;
   try {
-    rawBuffer = await request.arrayBuffer();
+    rawBuffer = await readCappedBody(request);
   } catch {
     return json({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Invalid JSON.' } }, 400, MCP_HEADERS);
   }
-  if (rawBuffer.byteLength > MAX_MCP_BODY_BYTES) {
+  if (rawBuffer === null) {
     return json(
       { jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Request body exceeds 32 KB limit.' } },
       413,
@@ -169,11 +206,18 @@ async function handleMcp(request) {
   }
 
   if (!Object.hasOwn(body, 'id')) {
+    if (body.method !== 'notifications/initialized' && body.method !== 'notifications/cancelled') {
+      return json(
+        { jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Invalid Request' } },
+        400,
+        MCP_HEADERS,
+      );
+    }
     return new Response(null, { status: 202, headers: MCP_HEADERS });
   }
 
   const id = body.id;
-  if (id !== null && typeof id !== 'string' && !(typeof id === 'number' && Number.isFinite(id))) {
+  if (id === null || (typeof id !== 'string' && !(typeof id === 'number' && Number.isFinite(id)))) {
     return json(
       { jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Invalid Request' } },
       400,
@@ -206,7 +250,7 @@ async function handleMcp(request) {
         tools: [
           {
             name: 'get_carrier_lanes',
-            description: 'Read CryoRoute Carrier public cold-chain route lanes (transit hours, temperature bands, excursion ratings, list freight; never sealed reserves).',
+            description: 'Read the static baseline CryoRoute Carrier lane data (transit hours, temperature bands, excursion ratings, list freight; not browser-local holds or sealed reserves).',
             inputSchema: {
               type: 'object',
               properties: { tempBand: { type: 'string', description: 'Optional temperature band filter (2-8C or -20C).' } },

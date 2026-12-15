@@ -6,6 +6,7 @@ import { HUB_ID, PICKUP_HUB, INITIAL_LOTS, STORAGE_KEY, HubStore, createStore } 
 import { BridgeActions } from '../public/bridge/bridge-actions.js';
 import { WriteWindow } from '../public/bridge/write-window.js';
 import { handleRequest } from '../public/_worker.js';
+import { SiteActions } from '../public/site-actions.js';
 
 // The exact tuned inventory. Change a number here only with the arbiter fixtures: the
 // split-lot Pareto proof depends on these complementary sizes and expiries.
@@ -16,6 +17,17 @@ const EXPECTED_LOTS = [
   { lotId: 'MP-RAB-01', sku: 'RAB-IG-150', unitsAvailable: 150, listUnitPrice: 34.5, floorUnitPrice: 23.0, remainingShelfLifeDays: 65, tempBand: '2-8C', pickupHub: PICKUP_HUB },
   { lotId: 'MP-MRNA-01', sku: 'MRNA-RESP-20', unitsAvailable: 120, listUnitPrice: 42.0, floorUnitPrice: 29.5, remainingShelfLifeDays: 92, tempBand: '-20C', pickupHub: PICKUP_HUB },
 ];
+
+const SECURITY_HEADERS = [
+  ['X-Content-Type-Options', 'nosniff'],
+  ['Referrer-Policy', 'no-referrer'],
+  ['X-Frame-Options', 'DENY'],
+  ['Content-Security-Policy', "default-src 'none'; frame-ancestors 'none'"],
+];
+
+function assertSecurityHeaders(response) {
+  for (const [name, value] of SECURITY_HEADERS) assert.equal(response.headers.get(name), value);
+}
 
 function registeredDefinitions(store) {
   const defs = new Map();
@@ -85,6 +97,35 @@ test('get_sealed_offers returns arbiter-compatible SupplierLots', () => {
     capacity += offer.unitsAvailable;
   }
   assert.ok(capacity >= 300, 'matching lots cover the requested units');
+});
+
+test('getState validates lot shape, sealed offers omit depleted lots, and app/actions share one store', async () => {
+  const storage = {
+    value: null,
+    getItem() { return this.value; },
+    setItem(_key, value) { this.value = value; },
+  };
+  const localStore = new HubStore(storage);
+  const state = localStore.getState();
+  state.lots[0].unitsAvailable = 0;
+  localStore.save(state);
+  assert.ok(!localStore.getSealedOffers({}).offers.some((offer) => offer.lotId === 'MP-INS-01'));
+
+  storage.setItem(STORAGE_KEY, JSON.stringify({ version: 1, lots: [{ lotId: 'malformed' }], holds: [] }));
+  assert.deepEqual(new HubStore(storage).getState().lots, INITIAL_LOTS);
+
+  const sharedStore = (await import('../public/js/hub-store.js')).store;
+  assert.ok(sharedStore);
+  const updatedState = sharedStore.getState();
+  updatedState.version += 1;
+  sharedStore.save(updatedState);
+  let catalog;
+  SiteActions.registerActions({ register: (definition) => { catalog = definition; } });
+  assert.equal(catalog.execute({}).version, updatedState.version);
+  const appSource = readFileSync(new URL('../app.js', import.meta.url), 'utf8');
+  assert.match(appSource, /import\s+\{[^}]*\bstore\b[^}]*\}\s+from '\.\/js\/hub-store\.js'/);
+  assert.match(appSource, /static store = store;/);
+  sharedStore.resetDemoState();
 });
 
 test('place_lot_hold fails closed and only mutates state on a valid hold', () => {
@@ -240,6 +281,40 @@ test('bridge edge floor overlay uses production edge floors', async () => {
   );
   assert.equal(result.sealedSource, 'cloudflare-edge-worker');
   assert.equal(result.offers[0].floorUnitPrice, 6.6);
+});
+
+test('WriteWindow.resolveFloor prefers the edge floor over a finite local floor', async () => {
+  let requestedUrl = '';
+  const floor = await withBrowserEnvironment(
+    'https://meridian-pharmahub.pages.dev',
+    async (url) => {
+      requestedUrl = String(url);
+      return new Response(JSON.stringify({ floors: { 'MP-INS-01': 7.4 } }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    },
+    () => WriteWindow.resolveFloor({ lotId: 'MP-INS-01', sku: 'INS-GLAR-100', floorUnitPrice: 6.6 }),
+  );
+  assert.match(requestedUrl, /\/api\/sealed-offers\?sku=INS-GLAR-100/);
+  assert.equal(floor, 7.4, 'stale local storage cannot override the authoritative edge floor');
+});
+
+test('WriteWindow.resolveFloor falls back locally only when the edge endpoint is absent', async () => {
+  const lot = { lotId: 'MP-INS-01', sku: 'INS-GLAR-100', floorUnitPrice: 6.6 };
+  const localFloor = await withBrowserEnvironment(
+    'http://[::1]:8082',
+    async () => new Response('not found', { status: 404 }),
+    () => WriteWindow.resolveFloor(lot),
+  );
+  assert.equal(localFloor, 6.6);
+
+  const unavailableFloor = await withBrowserEnvironment(
+    'https://meridian-pharmahub.pages.dev',
+    async () => new Response('unavailable', { status: 503 }),
+    () => WriteWindow.resolveFloor(lot),
+  );
+  assert.equal(unavailableFloor, null, 'non-404 edge failures fail closed despite a finite local floor');
 });
 
 test('bridge edge floor overlay fails closed when edge floors cannot be hydrated', async () => {
@@ -476,6 +551,24 @@ test('MCP 2025-06-18 hardening, /mcp/ routing, 413 limit, and /api/sealed-offers
   assert.equal(ping.status, 200);
   assert.equal(ping.headers.get('Cache-Control'), 'no-store');
   assert.deepEqual(await ping.json(), { jsonrpc: '2.0', id: 7, result: {} });
+  assertSecurityHeaders(ping);
+
+  const toolsList = await handleRequest(new Request('https://meridian-pharmahub.pages.dev/mcp', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 8, method: 'tools/list' }),
+  }));
+  assert.match((await toolsList.json()).result.tools[0].description, /static baseline.*lot catalog.*not browser-local holds/i);
+  const manifest = JSON.parse(readFileSync(new URL('../public/agent-manifest.json', import.meta.url), 'utf8'));
+  assert.match(manifest.agent_mcp.note, /static baseline lot catalog, not browser-local holds/i);
+
+  const nullId = await handleRequest(new Request('https://meridian-pharmahub.pages.dev/mcp', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: null, method: 'ping' }),
+  }));
+  assert.equal(nullId.status, 400);
+  assert.equal((await nullId.json()).error?.code, -32600);
 
   const notification = await handleRequest(new Request('https://meridian-pharmahub.pages.dev/mcp', {
     method: 'POST',
@@ -486,6 +579,21 @@ test('MCP 2025-06-18 hardening, /mcp/ routing, 413 limit, and /api/sealed-offers
   assert.equal(notification.headers.get('Cache-Control'), 'no-store');
   assert.equal(await notification.text(), '');
 
+  const initializedNotification = await handleRequest(new Request('https://meridian-pharmahub.pages.dev/mcp', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }),
+  }));
+  assert.equal(initializedNotification.status, 202);
+
+  const unknownNotification = await handleRequest(new Request('https://meridian-pharmahub.pages.dev/mcp', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ jsonrpc: '2.0', method: 'notifications/unknown' }),
+  }));
+  assert.equal(unknownNotification.status, 400);
+  assert.equal((await unknownNotification.json()).error?.code, -32600);
+
   const oversized = await handleRequest(new Request('https://meridian-pharmahub.pages.dev/mcp', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -493,6 +601,23 @@ test('MCP 2025-06-18 hardening, /mcp/ routing, 413 limit, and /api/sealed-offers
   }));
   assert.equal(oversized.status, 413);
   assert.equal(oversized.headers.get('Cache-Control'), 'no-store');
+
+  let chunkReads = 0;
+  let cancelled = false;
+  const chunked = await handleRequest({
+    url: 'https://meridian-pharmahub.pages.dev/mcp',
+    method: 'POST',
+    headers: new Headers({ 'Content-Type': 'application/json' }),
+    body: {
+      getReader: () => ({
+        read: async () => ({ done: false, value: new Uint8Array(++chunkReads <= 2 ? 20 * 1024 : 1) }),
+        cancel: async () => { cancelled = true; },
+      }),
+    },
+  });
+  assert.equal(chunked.status, 413, 'chunked bodies over 32 KB must be capped');
+  assert.equal(chunkReads, 2, 'the reader stops on the first over-limit chunk');
+  assert.equal(cancelled, true, 'the over-limit stream is cancelled immediately');
 
   const sealedPost = await handleRequest(new Request('https://meridian-pharmahub.pages.dev/api/sealed-offers', { method: 'POST' }));
   assert.equal(sealedPost.status, 405);
@@ -504,6 +629,7 @@ test('MCP 2025-06-18 hardening, /mcp/ routing, 413 limit, and /api/sealed-offers
   }));
   assert.equal(sealedOk.status, 200);
   assert.equal(sealedOk.headers.get('Vary'), 'Origin, Sec-Fetch-Site, X-ColdRelay-Bridge, Referer');
+  assertSecurityHeaders(sealedOk);
 });
 
 test('bridge edge floor overlay filters by sku and never mislabels client fallbacks', async () => {
@@ -588,8 +714,11 @@ test('localStorage SecurityError falls back cleanly to memory and version valida
 
 test('sealed offers and holds stay off the homepage but remain available to partner bridges', () => {
   const siteActions = readFileSync(new URL('../public/site-actions.js', import.meta.url), 'utf8');
+  const homepage = readFileSync(new URL('../public/site.js', import.meta.url), 'utf8');
   assert.ok(!siteActions.includes('get_sealed_offers'));
   assert.ok(!siteActions.includes('place_lot_hold'));
+  assert.ok(!homepage.includes('place_lot_hold'), 'homepage dialogs do not advertise the unregistered hold action');
+  assert.match(homepage, /static DIALOGS = \{\};/);
   assert.match(siteActions, /actions\.register\(SiteActions\.catalogAction\(\)\)/);
 
   const manifest = JSON.parse(readFileSync(new URL('../public/agent-manifest.json', import.meta.url), 'utf8'));

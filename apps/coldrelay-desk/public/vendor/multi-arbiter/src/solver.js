@@ -76,10 +76,22 @@ const LOT_COMPARATORS = [
     (a, b) => a.listUnitPrice - b.listUnitPrice,
     (a, b) => b.remainingShelfLifeDays - a.remainingShelfLifeDays,
 ];
+function lotComparators(wCost) {
+    const settlementFraction = 1 / (1 + 2 * wCost);
+    const settledPrice = (lot) => lot.floorUnitPrice + (lot.listUnitPrice - lot.floorUnitPrice) * settlementFraction;
+    return [
+        ...LOT_COMPARATORS.slice(0, 3),
+        (a, b) => settledPrice(a) - settledPrice(b),
+        ...LOT_COMPARATORS.slice(3),
+    ];
+}
+function compareLotIds(a, b) {
+    return a.lotId < b.lotId ? -1 : a.lotId > b.lotId ? 1 : 0;
+}
 function allocationKey(allocations) {
     return allocations
         .map((a) => `${a.lot.lotId}:${a.units}`)
-        .sort((a, b) => a.localeCompare(b))
+        .sort((a, b) => a < b ? -1 : a > b ? 1 : 0)
         .join(',');
 }
 /**
@@ -94,7 +106,7 @@ function planUnitsWithOrder(offers, sku, band, minLotShelfDays, units, compare) 
     const shelfEligible = validPriceLots.filter((lot) => Number.isFinite(lot.remainingShelfLifeDays) && lot.remainingShelfLifeDays >= minLotShelfDays);
     const allocatable = shelfEligible
         .filter((lot) => Number.isInteger(lot.unitsAvailable) && lot.unitsAvailable > 0)
-        .sort((a, b) => compare(a, b) || a.lotId.localeCompare(b.lotId));
+        .sort((a, b) => compare(a, b) || compareLotIds(a, b));
     const allocations = [];
     let remaining = units;
     for (const lot of allocatable) {
@@ -116,11 +128,11 @@ function planUnitsWithOrder(offers, sku, band, minLotShelfDays, units, compare) 
         eligibleLots: shelfEligible.length,
     };
 }
-/** Generate distinct lot plans across floor, midpoint, and list orderings. */
-function planUnitsVariants(offers, sku, band, minLotShelfDays, units) {
+/** Generate distinct lot plans across reserve, midpoint, settlement, list, and freshness orderings. */
+function planUnitsVariants(offers, sku, band, minLotShelfDays, units, wCost) {
     const plans = [];
     const seen = new Set();
-    for (const compare of LOT_COMPARATORS) {
+    for (const compare of lotComparators(wCost)) {
         const plan = planUnitsWithOrder(offers, sku, band, minLotShelfDays, units, compare);
         const key = `${plan.ok ? 1 : 0}|${allocationKey(plan.allocations)}`;
         if (!seen.has(key)) {
@@ -139,7 +151,7 @@ function orderedAllocatableLots(offers, sku, band, minLotShelfDays, compare) {
         lot.remainingShelfLifeDays >= minLotShelfDays &&
         Number.isInteger(lot.unitsAvailable) &&
         lot.unitsAvailable > 0)
-        .sort((a, b) => compare(a, b) || a.lotId.localeCompare(b.lotId));
+        .sort((a, b) => compare(a, b) || compareLotIds(a, b));
 }
 function cumulativeCaps(lots) {
     const sums = [];
@@ -164,16 +176,16 @@ function lotCostForUnits(lots, units, priceKey) {
 }
 /**
  * Candidate split sizes: 10% steps, cumulative lot-cap boundaries across
- * floor/midpoint/list orderings, and exact budget-boundary crossing points.
+ * reserve/midpoint/settlement/list/freshness orderings, and exact budget boundaries.
  */
-function splitSizes(offerA, offerB, leg, sku, band, minLotShelfDays, total, maxBudgetUsd) {
+function splitSizes(offerA, offerB, leg, sku, band, minLotShelfDays, total, maxBudgetUsd, wCost) {
     const sizes = new Set();
     for (let step = 1; step < 10; step += 1) {
         const n = Math.round((total * step) / 10);
         if (n > 0 && n < total)
             sizes.add(n);
     }
-    for (const compare of LOT_COMPARATORS) {
+    for (const compare of lotComparators(wCost)) {
         const lotsA = orderedAllocatableLots(offerA, sku, band, minLotShelfDays, compare);
         const lotsB = orderedAllocatableLots(offerB, sku, band, minLotShelfDays, compare);
         const capsA = cumulativeCaps(lotsA);
@@ -223,18 +235,23 @@ function splitSizes(offerA, offerB, leg, sku, band, minLotShelfDays, total, maxB
 }
 function buildRawCoalitions(mandate, suppliers, carriers) {
     const byHub = new Map();
+    const offerVersionsByHub = new Map();
     for (const supplier of suppliers) {
+        const supplierVersion = Number.isInteger(supplier.version) && supplier.version >= 0 ? supplier.version : 0;
         const existing = byHub.get(supplier.pickupHub);
         if (!existing) {
-            byHub.set(supplier.pickupHub, supplier);
+            byHub.set(supplier.pickupHub, { ...supplier, offers: [...supplier.offers] });
+            offerVersionsByHub.set(supplier.pickupHub, new Map(supplier.offers.map((offer) => [offer.lotId, supplierVersion])));
             continue;
         }
         const existingVersion = Number.isInteger(existing.version) && existing.version >= 0 ? existing.version : 0;
-        const supplierVersion = Number.isInteger(supplier.version) && supplier.version >= 0 ? supplier.version : 0;
         const mergedOffers = new Map(existing.offers.map((offer) => [offer.lotId, offer]));
+        const offerVersions = offerVersionsByHub.get(supplier.pickupHub);
         for (const offer of supplier.offers) {
-            if (!mergedOffers.has(offer.lotId) || supplierVersion > existingVersion) {
+            const previousVersion = offerVersions.get(offer.lotId);
+            if (previousVersion === undefined || supplierVersion > previousVersion) {
                 mergedOffers.set(offer.lotId, offer);
+                offerVersions.set(offer.lotId, supplierVersion);
             }
         }
         byHub.set(supplier.pickupHub, {
@@ -272,7 +289,7 @@ function buildRawCoalitions(mandate, suppliers, carriers) {
             const supplier = byHub.get(hub);
             if (!supplier)
                 continue;
-            for (const plan of planUnitsVariants(supplier.offers, mandate.sku, mandate.requiredTempBand, minLotShelfDays, mandate.requiredUnits)) {
+            for (const plan of planUnitsVariants(supplier.offers, mandate.sku, mandate.requiredTempBand, minLotShelfDays, mandate.requiredUnits, mandate.wCost)) {
                 const raw = { hubs: [hub], leg, allocations: plan.allocations, plans: [plan] };
                 const id = `${plan.ok ? 1 : 0}|${coalitionId(raw)}`;
                 if (!seenCoalitions.has(id)) {
@@ -287,10 +304,10 @@ function buildRawCoalitions(mandate, suppliers, carriers) {
             const supplierB = byHub.get(hubB);
             if (!supplierA || !supplierB)
                 continue;
-            for (const unitsA of splitSizes(supplierA.offers, supplierB.offers, leg, mandate.sku, mandate.requiredTempBand, minLotShelfDays, mandate.requiredUnits, mandate.maxBudgetUsd)) {
+            for (const unitsA of splitSizes(supplierA.offers, supplierB.offers, leg, mandate.sku, mandate.requiredTempBand, minLotShelfDays, mandate.requiredUnits, mandate.maxBudgetUsd, mandate.wCost)) {
                 const unitsB = mandate.requiredUnits - unitsA;
-                const plansA = planUnitsVariants(supplierA.offers, mandate.sku, mandate.requiredTempBand, minLotShelfDays, unitsA);
-                const plansB = planUnitsVariants(supplierB.offers, mandate.sku, mandate.requiredTempBand, minLotShelfDays, unitsB);
+                const plansA = planUnitsVariants(supplierA.offers, mandate.sku, mandate.requiredTempBand, minLotShelfDays, unitsA, mandate.wCost);
+                const plansB = planUnitsVariants(supplierB.offers, mandate.sku, mandate.requiredTempBand, minLotShelfDays, unitsB, mandate.wCost);
                 for (const planA of plansA) {
                     for (const planB of plansB) {
                         const raw = {
@@ -314,7 +331,7 @@ function buildRawCoalitions(mandate, suppliers, carriers) {
 function coalitionId(raw) {
     const lots = raw.allocations
         .map((a) => `${a.lot.lotId}:${a.units}`)
-        .sort((a, b) => a.localeCompare(b))
+        .sort((a, b) => a < b ? -1 : a > b ? 1 : 0)
         .join(',');
     return `${raw.leg.legId}|${raw.hubs.slice().sort((a, b) => a.localeCompare(b)).join('+')}|${lots}`;
 }
@@ -327,7 +344,8 @@ function centFloorTotal(raw) {
  * Solve the buyer mandate against supplier offers and carrier quotes.
  *
  * Enumerates solo and split coalitions, applies four fail-closed hard gates,
- * settles each feasible coalition via 1:1 Nash bargaining, extracts the 4D
+ * settles prices via a cost-weighted (2·wCost):1 bilateral split and ranks
+ * coalitions via 1:1 equal-power Nash bargaining, extracts the 4D
  * non-dominated Pareto frontier, and returns the Nash-optimal winner.
  */
 export function solveCoalitions(mandate, suppliers, carriers) {
@@ -541,12 +559,10 @@ function settle(mandate, sku, core, maxShelf, denom) {
     const betaK = 1 / activeCoalitionParties;
     const uCost = clamp((mandate.maxBudgetUsd - totalCostUsd) / denom, 0, 1);
     const buyerUtility = fixedUtility + mandate.wCost * uCost;
-    // Report realized surplus consistent with settled cent prices; for zero-spread
-    // offers, anchor partyProduct to buyer cost surplus so raising floor to list
-    // never inflates the Nash score.
+    // Keep the zero-spread party utility within the cost-weighted Nash split.
     const surplus = spread > 0
         ? Math.min(targetSurplus, clamp((totalCostUsd - core.floorTotal) / spread, 0, 1))
-        : uCost;
+        : Math.min(uCost, 1 / (1 + 2 * mandate.wCost));
     const partyUtilities = new Array(activeCoalitionParties).fill(surplus);
     const partyProduct = surplus;
     const nashProduct = Math.pow(buyerUtility, NASH_ALPHA) * partyProduct;

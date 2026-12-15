@@ -1,7 +1,9 @@
 ---
 description: Runbook for keeping docs/ and AGENTS.md in sync after code, config, or script changes.
 universe: live
-last_verified: 2026-12-08
+covers:
+  - scripts/docs-check.py
+last_verified: 2026-12-15
 ---
 
 **Back:** [00-overview](./00-overview.md)
@@ -71,6 +73,9 @@ For each mapped doc and companion doc (`AGENTS.md`, deploy docs):
 
 Confirm any new public entry point (route, CLI command, module, script) is
 covered by `COVERAGE_GLOBS` and documented in a reference page with `covers:`.
+In this repository, reverse coverage includes public `*.hocon` files and
+`apps/coldrelay-desk/public/agent-manifest.json`; `EXTRA_LINK_DOCS` checks both the root and
+`packages/multi-arbiter/README.md` for paths and links.
 
 ### 5. ADR logging (only for significant architectural decisions)
 

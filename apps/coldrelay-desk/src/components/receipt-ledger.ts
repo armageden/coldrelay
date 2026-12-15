@@ -30,6 +30,10 @@ interface ReceiptVerificationLike {
 
 const inFlightWrites = new Set<string>();
 
+export function clearInFlightWrites(): void {
+  inFlightWrites.clear();
+}
+
 function writeKey(write: PeerWrite): string {
   return `${write.receiptDigest ?? ''}|${write.peerRole}|${write.action}|${write.request}`;
 }
@@ -158,6 +162,8 @@ function renderPeerWritesBlock(
     req.textContent = write.request;
     const status = document.createElement('span');
     status.className = 'peer-status';
+    status.setAttribute('role', 'status');
+    status.setAttribute('aria-live', 'polite');
     paintWriteStatus(status, write);
     button.addEventListener('click', async () => {
       if (inFlightWrites.has(key) || button.disabled) return;
@@ -219,6 +225,8 @@ export function renderReceiptLedger(
     card.className = 'receipt';
     const badge = document.createElement('span');
     badge.className = 'badge pending';
+    badge.setAttribute('role', 'status');
+    badge.setAttribute('aria-live', 'polite');
     badge.textContent = '… verifying receipt';
 
     const plan = receipt?.payload?.coalitionPlan;

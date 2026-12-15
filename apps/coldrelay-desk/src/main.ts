@@ -4,9 +4,9 @@
 // assistant (/site.js), and wires the Mandate Vault, the Pareto Frontier, the receipt
 // ledger, the Zero-Key runner, and the commit CTA. Everything shares one desk instance.
 
-import { renderMandateVault } from './components/mandate-vault';
+import { renderMandateVault, updateFdaSignal } from './components/mandate-vault';
 import { renderParetoChart } from './components/pareto-chart';
-import { renderReceiptLedger } from './components/receipt-ledger';
+import { clearInFlightWrites, renderReceiptLedger } from './components/receipt-ledger';
 import './styles/workbench.css';
 import { fetchFdaSignal, getCachedFdaSignal, type FdaSignal } from './lib/fda-signal';
 import { evaluateRogueDefense, type RogueDefenseReport, type RogueGateCatalog } from './lib/rogue-peer';
@@ -57,10 +57,9 @@ function refreshFdaSignal(sku: string): void {
   fetchFdaSignal(sku).then((signal) => {
     if (signal && desk.mandate().sku === sku) {
       currentFdaSignal = signal;
-      // Update only the Mandate Vault so an async FDA response never wipes `#ledger`
-      // peer-status spans or interrupts a user typing inside the vault.
+      // Update the existing signal without replacing the vault or dropping focus.
       const vault = el('vault');
-      if (!vault.contains(document.activeElement)) {
+      if (!updateFdaSignal(vault, currentFdaSignal)) {
         renderMandateVault(vault, desk, buildSanitizedPeerRequest, render, currentFdaSignal, syncCommitButton);
       }
     }
@@ -102,6 +101,16 @@ function el(id: string): HTMLElement {
 
 function setStatus(message: string): void {
   el('status').textContent = message;
+}
+
+function syncResetButton(): void {
+  const button = document.getElementById('reset') as HTMLButtonElement | null;
+  if (button) button.disabled = arbiterRunning || commitRunning;
+}
+
+function syncVaultInputs(): void {
+  document.querySelectorAll<HTMLInputElement | HTMLSelectElement>('#vault input, #vault select')
+    .forEach((input) => { input.disabled = arbiterRunning; });
 }
 
 function log(message: string): void {
@@ -203,6 +212,7 @@ function render(): void {
   syncRogueButton();
   syncPresetButtons();
   renderMandateVault(el('vault'), desk, buildSanitizedPeerRequest, render, currentFdaSignal, syncCommitButton);
+  syncVaultInputs();
   renderParetoChart(el('pareto'), desk, selectCoalition, selectedCoalitionId, lastRogueReport);
   renderReceiptLedger(el('ledger'), desk, (write: PeerWrite) =>
     openPeerConfirmationWindow(peerFor(write.peerRole), write.action, write.args));
@@ -250,10 +260,10 @@ async function runArbiter(): Promise<void> {
     return;
   }
   const button = el('run-arbiter') as HTMLButtonElement;
-  const resetButton = el('reset') as HTMLButtonElement;
   arbiterRunning = true;
   button.disabled = true;
-  resetButton.disabled = true;
+  syncResetButton();
+  syncVaultInputs();
   try {
     setStatus('Collecting peer quotes with your consent…');
     const result = await runZeroKeyFederation(
@@ -288,7 +298,8 @@ async function runArbiter(): Promise<void> {
   } finally {
     arbiterRunning = false;
     button.disabled = false;
-    resetButton.disabled = false;
+    syncResetButton();
+    syncVaultInputs();
   }
 }
 
@@ -308,6 +319,7 @@ async function commitHold(): Promise<void> {
   const engine = engineOrNull();
   commitRunning = true;
   (el('commit-hold') as HTMLButtonElement).disabled = true;
+  syncResetButton();
   try {
     let confirmed = false;
     try {
@@ -348,6 +360,7 @@ async function commitHold(): Promise<void> {
     setStatus(`Sealed. Version ${outcome.newVersion}. Confirm each hold on its peer site below.`);
   } finally {
     commitRunning = false;
+    syncResetButton();
     syncCommitButton();
   }
 }
@@ -387,8 +400,10 @@ async function init(): Promise<void> {
     render();
   });
   el('reset').addEventListener('click', () => {
-    if (arbiterRunning) return;
+    if (arbiterRunning || commitRunning) return;
     desk.resetDemoState();
+    clearInFlightWrites();
+    document.querySelector('#ns-msgs')?.replaceChildren();
     const engine = engineOrNull();
     engine?.resetHistory?.();
     engine?.consent?.clear?.();

@@ -31,14 +31,18 @@ node scripts/build-all.mjs --target prod
 node scripts/verify-spec.mjs --target prod
 ```
 
-The build renders every `__ORIGIN_*__` token to the production origin of its
-role (`scripts/origins.mjs`, `PROD_ORIGINS`): the desk's Zero-Key runner, each
-hub's write window (`CALLERS` in
-`apps/nordic-biovault/public/bridge/write-window.js` and its peers'), and each
-site's links.json then name the real `*.pages.dev` hosts.
+The build renders `__ORIGIN_*__` tokens in built text assets to the production
+origin for each role (`scripts/origins.mjs`, `PROD_ORIGINS`). Token-bearing inputs
+include `apps/coldrelay-desk/public/coldrelay_desk.hocon`,
+`apps/coldrelay-desk/public/agent-manifest.json`, and the Zero-Key runner in
+`apps/coldrelay-desk/src/lib/zero-key-runner.ts` (bundled by Vite), plus each
+peer's `apps/nordic-biovault/public/bridge/bridge-actions.js` and
+`apps/nordic-biovault/public/bridge/write-window.js`, with the same files under
+`apps/meridian-pharmahub/public/bridge/` and `apps/cryoroute-carrier/public/bridge/`.
+The renderer skips generated runtime output so the copied upstream runtime stays unchanged.
 `scripts/verify-spec.mjs` re-runs
 `vendor/agentic-web/scripts/build_network.mjs` in `--check` mode, proves
-`dist/runtime` is byte-identical to the vendored runtime, and fails on any
+the generated runtime is byte-identical to the vendored runtime, and fails on any
 leftover placeholder.
 
 ## Deploy each project
@@ -52,8 +56,8 @@ npx wrangler pages deploy apps/coldrelay-desk/dist --project-name=coldrelay-desk
 
 Each project serves its `dist` as-is. Pages honors `dist/_headers`
 (`scripts/origins.mjs`, `buildHeadersFile`) for all static paths because each peer's
-route map (`apps/nordic-biovault/public/_routes.json` and its peers') routes only
-`/api/*` and `/mcp` into its edge worker (`apps/nordic-biovault/public/_worker.js`
+route map (`apps/nordic-biovault/public/_routes.json` and its peers') includes
+`["/api/*", "/mcp*"]` for its edge worker (`apps/nordic-biovault/public/_worker.js`
 and its peers'):
 the public agent JSONs get `Access-Control-Allow-Origin: *`, `/bridge/*` stays
 framable with CORS and no `X-Frame-Options`, `/runtime/sandbox-worker.js` keeps
@@ -94,7 +98,7 @@ the live public origins. It is the post-deploy smoke test for the four-origin de
 
 `npm run test:e2e` runs `tests/e2e/cross-origin.test.mjs` (real headless
 Chromium) against the four local origins: it spawns `scripts/dev-cluster.mjs`
-when nothing answers yet, then runs thirteen suites — consent decline, the full
+when nothing answers yet, then runs 15 E2E tests in one suite — consent decline, the full
 split-lot coalition through the two-point insulin Pareto breakdown (`$4,199.06`,
 surplus `0.5553460490463218`, economy point `$4,099.06`, best-solo savings
 `−$1,388.92`/`+20 d`), commit dialog, and live
@@ -106,8 +110,11 @@ status handling, `390x844` zero-overflow checks on the desk and all three peer
 sites plus `1440x900` desktop zero-overflow, keyboard-operable Pareto dots and
 consent-card scrolling, Rogue Peer simulation attribution with the openFDA signal box, the
 `$100` `BUDGET_INSUFFICIENT` fail-closed banner with `Clinic-Alpha-VIP` kept
-off the wire, and stale-version refusal at desk and hub. Every federation also
-asserts `#run-arbiter` is disabled while in flight and re-enabled afterwards;
+off the wire, stale-version refusal at desk and hub, collapsed dominated Pareto
+chips at desktop/mobile sizes, focus-preserving openFDA refresh, and confirmation
+cancel/reset/reconfirm after both desk and peer reset. Every federation also
+asserts `#run-arbiter` and `#reset` are disabled and `#vault` controls are locked
+while in flight, then re-enabled after settlement;
 only expected local dev-cluster 404s for `/api/sealed-offers` and
 `/api/sealed-routes` are excluded from the zero-unexpected-console-errors check.
 Run `npm run build:all` first so the local bundles carry the local origins, and

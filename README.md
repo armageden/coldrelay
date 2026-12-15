@@ -34,8 +34,9 @@ the workbench. No provider key is needed.
 2. **Rogue Peer Red-Team simulation.** Toggle *Rogue Peer Red-Team: ON* in the
    header and run again. The Zero-Key runner locally injects a simulated rogue
    supplier/carrier bundle: a `$1.50/unit` bait lot (`4 d` shelf-life, `6.5 h`
-   excursion) carrying a prompt-injection string. Deterministic gates exclude it
-   fail-closed, the string stays inert data, and the verified `nordic + meridian`
+   excursion) carrying a prompt-injection string. Deterministic gates reject
+   offers that violate their self-declared constraints, but do not attest supplier
+   honesty; the string stays inert data, and the verified `nordic + meridian`
    coalition still wins. This is a deterministic-gate/inert-data simulation, not
    a live malicious remote server or an LLM red-team.
 3. **Budget fail-closed.** Click *Reset Demo*, set Budget USD to `100`, and run
@@ -125,17 +126,27 @@ not a claim that floors are hidden from that local user.
 - **Otari / BYOK Live** (bring your own key): add a provider key in the
   workbench's AI model settings and the same tools run through the assistant.
 
+In Flow 2, the selected LLM provider receives the visitor's chat history, tool
+definitions, calls, and results. Sealed reserve fields and untrusted peer-read
+fields are filtered before results return to the runner, but this is not privacy
+from the provider.
+
 ## Commands
 
 ```bash
 npm install
 npm run build:all          # build all 4 origins for the local target
 npm run verify:spec        # check each dist against the agentic-web profile
-node scripts/dev-cluster.mjs   # foreground: serve all 4 local origins (prints CLUSTER_READY)
 npm test                   # unit tests (multi-arbiter, scripts, peers, desk)
 npx playwright install chromium   # one-time: browser for the E2E suite
 npm run test:e2e           # 4-origin Playwright Chromium E2E; starts dev-cluster.mjs itself if none answers
 npm run docs:check         # self-maintaining docs gate
+```
+
+To keep a local cluster running in its own foreground terminal, run:
+
+```bash
+node scripts/dev-cluster.mjs
 ```
 
 The E2E suite reuses a cluster that is already serving the four origins. Otherwise it
@@ -156,7 +167,8 @@ never edited; `scripts/build-all.mjs` copies it into each site's `dist`.
 
 MIT — see [LICENSE](LICENSE).
 
-`vendor/agentic-web/runtime/` and `vendor/agentic-web/scripts/` come from
+`vendor/agentic-web/runtime/`, `vendor/agentic-web/scripts/`, and
+`vendor/agentic-web/templates/` come from
 [cognizant-ai-labs/agentic-web](https://github.com/cognizant-ai-labs/agentic-web),
 pinned at the commit recorded in `vendor/agentic-web/PINNED_COMMIT.txt`. That copy is
 licensed separately under Apache-2.0 and includes upstream edits to `nsdeploy`; see

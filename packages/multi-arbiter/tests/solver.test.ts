@@ -936,6 +936,11 @@ test('test_demo_presets_produce_split_lot_nash_winners', () => {
   assert.equal(insulin.nashWinner?.totalCostUsd, 4199.06);
   assert.equal(insulin.nashWinner?.surplus, 0.5553460490463218);
   assert.ok((insulin.nashWinner?.surplus ?? 0) > 0 && (insulin.nashWinner?.surplus ?? 1) < 1);
+  assert.ok(insulin.paretoFrontier.some((candidate) => candidate.legId === 'CR-MILKRUN-ECON28' && candidate.totalCostUsd === 4099.06));
+  assert.equal(
+    insulin.candidates.filter((candidate) => candidate.hubs.length === 1).sort((a, b) => b.nashProduct - a.nashProduct)[0]?.totalCostUsd,
+    5587.98,
+  );
   assert.equal(
     insulin.candidates.find((candidate) => candidate.legId === 'CR-MILKRUN-ECON28')?.thermalSafetyMarginHours,
     1.2,
@@ -1047,5 +1052,164 @@ test('duplicate pickupHub bundles preserve offers from both bundles', () => {
   const revisedOffers = result.candidates.flatMap((candidate) => candidate.allocations.filter((allocation) => allocation.lotId === 'REVISED'));
   assert.ok(revisedOffers.length > 0);
   assert.ok(revisedOffers.every((offer) => offer.listUnitPrice === 10), 'the highest bundle version supplies the duplicate lot');
+});
+
+test('zero-spread offers cannot increase Nash score by raising floor to list', () => {
+  const result = solveCoalitions(
+    baseMandate({
+      requiredUnits: 100,
+      maxBudgetUsd: 10000,
+      wCost: 0.4,
+      wFreshness: 0.6,
+      wSpeed: 0,
+      wThermal: 0,
+    }),
+    [
+      { hubId: 'rigid', pickupHub: 'rigid', offers: [{ lotId: 'RIGID', sku: 'INS-GLAR-100', unitsAvailable: 100, listUnitPrice: 20, floorUnitPrice: 20, remainingShelfLifeDays: 70, tempBand: '2-8C', pickupHub: 'rigid' }] },
+      { hubId: 'flex', pickupHub: 'flex', offers: [{ lotId: 'FLEX', sku: 'INS-GLAR-100', unitsAvailable: 100, listUnitPrice: 20, floorUnitPrice: 10, remainingShelfLifeDays: 70, tempBand: '2-8C', pickupHub: 'flex' }] },
+    ],
+    [
+      { legId: 'leg-rigid', hubsCovered: ['rigid'], kind: 'single', freightListUsd: 1000, freightFloorUsd: 1000, transitHours: 10, tempBandSupported: ['2-8C'], predictedExcursionHours: 1 },
+      { legId: 'leg-flex', hubsCovered: ['flex'], kind: 'single', freightListUsd: 1000, freightFloorUsd: 1000, transitHours: 10, tempBandSupported: ['2-8C'], predictedExcursionHours: 1 },
+    ],
+  );
+  const rigid = result.candidates.find((candidate) => candidate.legId === 'leg-rigid');
+  const flexible = result.candidates.find((candidate) => candidate.legId === 'leg-flex');
+  assert.ok(rigid && flexible);
+  assert.ok(rigid.totalCostUsd < 10000 * (2 * 0.4) / (1 + 2 * 0.4));
+  assert.ok(rigid.nashProduct <= flexible.nashProduct);
+});
+
+test('lot planning includes the wCost-settled unit price ordering', () => {
+  const result = solveCoalitions(
+    baseMandate({
+      requiredUnits: 100,
+      maxBudgetUsd: 2000,
+      wCost: 0.25,
+      wFreshness: 0.75,
+      wSpeed: 0,
+      wThermal: 0,
+    }),
+    [{
+      hubId: 'nordic',
+      pickupHub: 'nordic',
+      offers: [
+        { lotId: 'A', sku: 'INS-GLAR-100', unitsAvailable: 100, listUnitPrice: 15, floorUnitPrice: 0, remainingShelfLifeDays: 70, tempBand: '2-8C', pickupHub: 'nordic' },
+        { lotId: 'B', sku: 'INS-GLAR-100', unitsAvailable: 100, listUnitPrice: 11.5, floorUnitPrice: 4, remainingShelfLifeDays: 70, tempBand: '2-8C', pickupHub: 'nordic' },
+        { lotId: 'C', sku: 'INS-GLAR-100', unitsAvailable: 100, listUnitPrice: 10, floorUnitPrice: 8, remainingShelfLifeDays: 70, tempBand: '2-8C', pickupHub: 'nordic' },
+      ],
+    }],
+    [{ legId: 'leg-nordic', hubsCovered: ['nordic'], kind: 'single', freightListUsd: 0, freightFloorUsd: 0, transitHours: 10, tempBandSupported: ['2-8C'], predictedExcursionHours: 1 }],
+  );
+  assert.equal(result.nashWinner?.allocations[0].lotId, 'B');
+  assert.equal(result.nashWinner?.totalCostUsd, 900);
+});
+
+test('hub bundle merging chooses the newest version independently for each lot', () => {
+  const result = solveCoalitions(
+    baseMandate({ requiredUnits: 2, maxBudgetUsd: 100, wCost: 0.4, wFreshness: 0.6, wSpeed: 0, wThermal: 0 }),
+    [
+      { hubId: 'hub-v3', pickupHub: 'nordic', version: 3, offers: [{ lotId: 'A', sku: 'INS-GLAR-100', unitsAvailable: 1, listUnitPrice: 25, floorUnitPrice: 10, remainingShelfLifeDays: 70, tempBand: '2-8C', pickupHub: 'nordic' }] },
+      { hubId: 'hub-v1', pickupHub: 'nordic', version: 1, offers: [{ lotId: 'B', sku: 'INS-GLAR-100', unitsAvailable: 1, listUnitPrice: 25, floorUnitPrice: 20, remainingShelfLifeDays: 70, tempBand: '2-8C', pickupHub: 'nordic' }] },
+      { hubId: 'hub-v2', pickupHub: 'nordic', version: 2, offers: [{ lotId: 'B', sku: 'INS-GLAR-100', unitsAvailable: 1, listUnitPrice: 10, floorUnitPrice: 5, remainingShelfLifeDays: 70, tempBand: '2-8C', pickupHub: 'nordic' }] },
+    ],
+    [{ legId: 'leg-nordic', hubsCovered: ['nordic'], kind: 'single', freightListUsd: 0, freightFloorUsd: 0, transitHours: 10, tempBandSupported: ['2-8C'], predictedExcursionHours: 1 }],
+  );
+  assert.equal(result.feasible, true);
+  const lotB = result.nashWinner?.allocations.find((allocation) => allocation.lotId === 'B');
+  assert.equal(lotB?.listUnitPrice, 10);
+  assert.equal(lotB?.floorUnitPrice, 5);
+});
+
+test('receipt sealing and verification reject reserve, budget, and private payload keys', async () => {
+  const payload: ReceiptPayload = {
+    mandateHash: 'strict-shape',
+    coalitionPlan: {
+      coalitionId: 'coalition',
+      hubs: ['nordic'],
+      legId: 'leg',
+      allocations: [{ lotId: 'LOT', hubId: 'nordic', units: 10, agreedUnitPrice: 1 }],
+    },
+    exactPrices: { totalCostUsd: 10, agreedFreightUsd: 0 },
+    expectedVersion: 1,
+    totalCostUsd: 10,
+    expiresAt: futureExpiresAt(),
+  };
+  const invalidPayloads = [
+    { ...payload, coalitionPlan: { ...payload.coalitionPlan, allocations: [{ ...payload.coalitionPlan.allocations[0], floorUnitPrice: 0 }] } },
+    { ...payload, coalitionPlan: { ...payload.coalitionPlan, allocations: [{ ...payload.coalitionPlan.allocations[0], listUnitPrice: 1 }] } },
+    { ...payload, exactPrices: { ...payload.exactPrices, freightFloorUsd: 0 } },
+    { ...payload, maxBudgetUsd: 20 },
+    { ...payload, patientCohortNote: 'private' },
+    { ...payload, coalitionPlan: { ...payload.coalitionPlan, patientCohortNote: 'private' } },
+  ] as unknown as ReceiptPayload[];
+
+  for (const invalidPayload of invalidPayloads) {
+    const receipt = await signReceiptPayload(invalidPayload);
+    assert.equal((await verifyCoalitionReceipt(receipt)).valid, false);
+    await assert.rejects(() => sealCoalitionReceipt(invalidPayload), /payload.*consistency/i);
+  }
+});
+
+test('receipt arithmetic requires exact integer-cent equality', async () => {
+  const payload = {
+    mandateHash: 'one-cent-mismatch',
+    coalitionPlan: {
+      coalitionId: 'coalition',
+      hubs: ['nordic'],
+      legId: 'leg',
+      allocations: [{ lotId: 'LOT', hubId: 'nordic', units: 10, agreedUnitPrice: 1 }],
+    },
+    exactPrices: { totalCostUsd: 10.01, agreedFreightUsd: 0 },
+    expectedVersion: 1,
+    totalCostUsd: 10.01,
+    expiresAt: futureExpiresAt(),
+  } as ReceiptPayload;
+  const receipt = await signReceiptPayload(payload);
+  assert.equal((await verifyCoalitionReceipt(receipt)).valid, false);
+  await assert.rejects(() => sealCoalitionReceipt(payload), /payload.*consistency/i);
+});
+
+test('canonical JSON rejects sparse arrays', () => {
+  const sparse: unknown[] = [];
+  sparse.length = 1;
+  assert.throws(() => canonicalJson(sparse), /sparse array/i);
+});
+
+test('receipt verification handles null options and throwing expiry getters', async () => {
+  const payload: ReceiptPayload = {
+    mandateHash: 'verification-options',
+    coalitionPlan: {
+      coalitionId: 'coalition',
+      hubs: ['nordic'],
+      legId: 'leg',
+      allocations: [{ lotId: 'LOT', hubId: 'nordic', units: 10, agreedUnitPrice: 1 }],
+    },
+    exactPrices: { totalCostUsd: 10, agreedFreightUsd: 0 },
+    expectedVersion: 1,
+    totalCostUsd: 10,
+    expiresAt: futureExpiresAt(),
+  };
+  const receipt = await sealCoalitionReceipt(payload);
+  assert.deepEqual(await verifyCoalitionReceipt(receipt, null as never), { valid: true });
+
+  const throwingPayload = { ...payload };
+  Object.defineProperty(throwingPayload, 'expiresAt', { get: () => { throw new Error('blocked expiry getter'); } });
+  const verification = await verifyCoalitionReceipt({ ...receipt, payload: throwingPayload });
+  assert.equal(verification.valid, false);
+  assert.match(verification.reason ?? '', /expiresAt/i);
+});
+
+test('invalid negative, non-finite, and non-unit weights are rejected', () => {
+  const invalidMandates = [
+    baseMandate({ wCost: -0.1, wFreshness: 0.4, wSpeed: 0.3, wThermal: 0.4 }),
+    baseMandate({ wCost: Number.NaN }),
+    baseMandate({ wCost: 0.5, wFreshness: 0.3, wSpeed: 0.1, wThermal: 0.05 }),
+  ];
+  for (const mandate of invalidMandates) {
+    const result = solveCoalitions(mandate, SPLIT_SUPPLIERS, SPLIT_CARRIERS);
+    assert.equal(result.feasible, false);
+    assert.deepEqual(result.rejections, ['INVALID_WEIGHTS']);
+  }
 });
 

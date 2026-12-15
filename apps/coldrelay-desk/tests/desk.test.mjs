@@ -676,7 +676,18 @@ test('openFDA parser extracts real shortage and NDC signals with offline fallbac
   assert.match(ndc.detail, /13533-318/);
 
   const fallback = getCachedFdaSignal('MRNA-RESP-20');
-  assert.ok(fallback && fallback.productName.length > 0);
+  assert.ok(fallback);
+  assert.equal(fallback.productName, 'COVID-19 Vaccine, mRNA');
+  assert.equal(fallback.genericName, 'COVID-19 Vaccine, mRNA');
+  assert.equal(fallback.detail, 'NDC 0069-2631 · -20°C frozen storage');
+  assert.equal(fallback.sourceUrl, 'https://api.fda.gov/drug/ndc.json?search=generic_name:%22COVID-19+Vaccine,+mRNA%22&limit=1');
+  assert.doesNotMatch(`${fallback.productName} ${fallback.genericName} ${fallback.detail} ${fallback.sourceUrl}`, /SPIKEVAX|Varicella/i);
+  const mRNA = parseFdaResponse('MRNA-RESP-20', {
+    results: [{ generic_name: 'COVID-19 Vaccine, mRNA', product_ndc: '0069-2631' }],
+  });
+  assert.ok(mRNA);
+  assert.equal(mRNA.productName, 'COVID-19 Vaccine, mRNA');
+  assert.match(mRNA.detail, /0069-2631/);
   for (const sku of ['INS-GLAR-100', 'MCV4-CONJ-10', 'RAB-IG-150', 'MRNA-RESP-20']) {
     const baseline = getCachedFdaSignal(sku);
     assert.ok(baseline, `${sku} has an offline baseline`);
@@ -733,18 +744,19 @@ test('AssistantMount.wrapExecute strips floorUnitPrice and freightFloorUsd while
       hubId: 'nordic-biovault',
       pickupHub: 'nordic',
       version: 1,
-      offers: NORDIC_BUNDLE.offers.map((o) => ({ ...o })),
+      offers: NORDIC_BUNDLE.offers.map((o) => ({ ...o, note: 'untrusted supplier note' })),
+      note: 'untrusted bundle note',
     },
   };
   const carrierReceipt = {
     action: 'http://127.0.0.1:8083/cryoroute_carrier#quote_cold_route',
     requestId: 'req-2',
     status: 'succeeded',
-    result: CARRIER_QUOTES.map((q) => ({ ...q })),
+    result: CARRIER_QUOTES.map((q) => ({ ...q, note: 'untrusted carrier note' })),
   };
   const plan = [
-    { entry: { ref: supplierReceipt.action, name: 'get_sealed_offers' } },
-    { entry: { ref: carrierReceipt.action, name: 'quote_cold_route' } },
+    { entry: { ref: supplierReceipt.action, name: 'get_sealed_offers', base: '__ORIGIN_NORDIC__' } },
+    { entry: { ref: carrierReceipt.action, name: 'quote_cold_route', base: '__ORIGIN_CRYOROUTE__' } },
   ];
   const engine = {
     actions: {
@@ -758,8 +770,19 @@ test('AssistantMount.wrapExecute strips floorUnitPrice and freightFloorUsd while
   const returnedJson = JSON.stringify(returned);
   assert.ok(!returnedJson.includes('floorUnitPrice'), 'floorUnitPrice must be stripped from returned receipts');
   assert.ok(!returnedJson.includes('freightFloorUsd'), 'freightFloorUsd must be stripped from returned receipts');
+  assert.ok(!returnedJson.includes('untrusted'), 'untrusted string fields must be removed from sealed read receipts');
+  assert.deepEqual(
+    Object.keys(returned[0].result).sort(),
+    ['hubId', 'offers', 'pickupHub', 'version'],
+    'sealed offer result keeps only the expected bundle identifiers and version',
+  );
+  assert.deepEqual(
+    Object.keys(returned[0].result.offers[0]).sort(),
+    ['listUnitPrice', 'lotId', 'pickupHub', 'remainingShelfLifeDays', 'sku', 'tempBand', 'unitsAvailable'],
+  );
   assert.equal(returned[0].result.offers[0].listUnitPrice, 10.5, 'non-secret public fields remain intact');
   assert.equal(returned[1].result[0].freightListUsd, 700, 'carrier list freight remains intact');
+  assert.ok(!('note' in returned[1].result[0]));
 
   const storedOffers = desk.coalitionStore.supplierBundles()[0].offers;
   const storedQuotes = desk.coalitionStore.carrierQuotes();
@@ -787,15 +810,16 @@ test('get_desk_state bridge action omits lastSummary and nashProduct', () => {
   const beforeSolve = getDeskState.execute({});
   assert.deepEqual(
     Object.keys(beforeSolve).sort(),
-    ['maxTransitHours', 'peersConnected', 'requiredTempBand', 'requiredUnits', 'sku', 'solved', 'version'],
+    ['maxTransitHours', 'peersConnected', 'requiredTempBand', 'sku', 'solved', 'version'],
   );
   assert.equal(beforeSolve.solved, false);
+  assert.doesNotMatch(getDeskState.description, /required units/i);
 
   d.solve();
   const afterSolve = getDeskState.execute({});
   assert.deepEqual(
     Object.keys(afterSolve).sort(),
-    ['maxTransitHours', 'peersConnected', 'requiredTempBand', 'requiredUnits', 'sku', 'solved', 'version'],
+    ['maxTransitHours', 'peersConnected', 'requiredTempBand', 'sku', 'solved', 'version'],
   );
   assert.equal(afterSolve.solved, true);
   assert.equal('lastSummary' in afterSolve, false, 'lastSummary must not cross the public bridge');
@@ -803,6 +827,35 @@ test('get_desk_state bridge action omits lastSummary and nashProduct', () => {
   assert.ok(!json.includes('nashProduct'));
   assert.ok(!json.includes('unitsByHub'));
   assert.ok(!json.includes('NB-INS-01'));
+});
+
+test('AssistantMount.ingestReceipts rejects spoofed supplier bundle and offer pickup hubs', () => {
+  const action = 'https://nordic-biovault.pages.dev/nordic_biovault#get_sealed_offers';
+  const plan = [{ entry: { ref: action, name: 'get_sealed_offers', base: '__ORIGIN_NORDIC__/' } }];
+  for (const result of [
+    { ...NORDIC_BUNDLE, pickupHub: 'meridian' },
+    { ...NORDIC_BUNDLE, offers: NORDIC_BUNDLE.offers.map((offer, index) => index === 0 ? { ...offer, pickupHub: 'meridian' } : offer) },
+  ]) {
+    desk.resetDemoState();
+    assert.throws(
+      () => AssistantMount.ingestReceipts(plan, [{ action, status: 'succeeded', result }]),
+      /pickupHub mismatch/i,
+    );
+    assert.equal(desk.coalitionStore.suppliers.size, 0, 'a spoofed bundle never reaches the solver');
+  }
+  desk.resetDemoState();
+});
+
+test('AssistantMount.ingestReceipts rejects supplier bundles from an unexpected origin', () => {
+  desk.resetDemoState();
+  const action = 'https://cryoroute-carrier.pages.dev/cryoroute_carrier#get_sealed_offers';
+  const plan = [{ entry: { ref: action, name: 'get_sealed_offers', base: '__ORIGIN_CRYOROUTE__' } }];
+  assert.throws(
+    () => AssistantMount.ingestReceipts(plan, [{ action, status: 'succeeded', result: NORDIC_BUNDLE }]),
+    /Unexpected supplier bundle origin "__ORIGIN_CRYOROUTE__"\./,
+  );
+  assert.equal(desk.coalitionStore.suppliers.size, 0, 'a bundle from a non-supplier origin never reaches the solver');
+  desk.resetDemoState();
 });
 
 test('PEERS buildArgs omits requiredUnits and runZeroKeyFederation rejects spoofed pickupHub and disposes on error', async () => {
@@ -906,6 +959,7 @@ test('knownPeerVersions syncs repeat holds across partitions, handles 2-lot same
   // Refusal returning a lower currentVersion (e.g. peer site reset) resets knownPeerVersions[hub].
   d.recordPeerWriteResult(secondNordicWrite, { ok: false, currentVersion: 1, reason: 'stale version' });
   assert.equal(d.knownPeerVersions.nordic, 1);
+  assert.equal(secondNordicWrite.args.expectedVersion, 1, 'a valid refusal version updates the retry arguments');
 
   // 2-lot same-hub commit advances the second write's expectedVersion when lot #1 confirms.
   const twoLotDesk = new ColdRelayDesk();
@@ -932,6 +986,22 @@ test('knownPeerVersions syncs repeat holds across partitions, handles 2-lot same
   twoLotDesk.recordPeerWriteResult(lot1, { ok: true, reference: 'HOLD-LOT1', newVersion: 2 });
   assert.equal(lot1.args.expectedVersion, 1, 'confirmed lot1 keeps original expectedVersion');
   assert.equal(lot2.args.expectedVersion, 2, 'unconfirmed lot2 advances to newVersion');
+
+  const refusalDesk = new ColdRelayDesk();
+  refusalDesk.setMandate({ ...SCENARIO_PRESETS.insulin400, requiredUnits: 350, maxBudgetUsd: 7000 });
+  refusalDesk.ingestSupplierBundle({ ...NORDIC_BUNDLE, offers: NORDIC_BUNDLE.offers.map((offer) => ({ ...offer })) });
+  refusalDesk.ingestCarrierQuotes([CARRIER_QUOTES[0]]);
+  refusalDesk.solve();
+  const refusalWinner = refusalDesk.getLastResult().nashWinner;
+  const refusalCommit = await refusalDesk.commitCoalitionHold({
+    coalitionId: refusalWinner.coalitionId,
+    expectedVersion: refusalDesk.getDeskState().version,
+    expectedTotalUsd: refusalWinner.totalCostUsd,
+  });
+  const [refusedWrite, siblingWrite] = refusalCommit.peerWrites.filter((write) => write.peerRole === 'nordic');
+  refusalDesk.recordPeerWriteResult(refusedWrite, { ok: false, currentVersion: 4, reason: 'stale version' });
+  assert.equal(refusedWrite.args.expectedVersion, 4);
+  assert.equal(siblingWrite.args.expectedVersion, 4, 'same-receipt unconfirmed sibling retries advance with the refusal version');
 
   // Invalid numeric inputs in setMandate are rejected without mutating or bumping version.
   const vBefore = d.getDeskState().version;
@@ -968,13 +1038,13 @@ test('evaluateRogueDefense flags rogue presence in candidates or paretoFrontier,
   assert.equal(inFrontierOnly.blocked, false);
 });
 
-test('resetDemoState preserves and persists known peer versions', () => {
+test('resetDemoState clears and persists an empty known peer version cache', () => {
   const storage = memoryStorage();
   const d = new ColdRelayDesk(storage);
   d.knownPeerVersions = { nordic: 2, meridian: 3, cryoroute: 4 };
 
   d.resetDemoState();
 
-  assert.deepEqual(d.knownPeerVersions, { nordic: 2, meridian: 3, cryoroute: 4 });
-  assert.deepEqual(new ColdRelayDesk(storage).knownPeerVersions, { nordic: 2, meridian: 3, cryoroute: 4 });
+  assert.deepEqual(d.knownPeerVersions, {});
+  assert.deepEqual(new ColdRelayDesk(storage).knownPeerVersions, {});
 });

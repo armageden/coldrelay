@@ -1,8 +1,6 @@
 // Mounts the assistant inside the hub page. Load it with:
 //   <script type="module" src="site.js"></script>
 // The page needs the mount markup from the template's assistant-section.html.
-import { App } from './app.js';
-
 /**
  * Boots the browser runtime in the hub's assistant section.
  *
@@ -15,14 +13,7 @@ export class AssistantMount {
   static GREETING = 'I can show which biologics lots this hub holds, with their list prices, remaining shelf life and storage temperature, and how a partner holds stock.';
 
   /** The confirmation dialog's words for each irreversible action. */
-  static DIALOGS = {
-    place_lot_hold: {
-      title: 'Place this lot hold?',
-      sentence: 'We will hold the lot stock below for the ColdRelay desk.',
-      confirm: 'Place the hold',
-      decline: 'Do not hold',
-    },
-  };
+  static DIALOGS = {};
 
   /**
    * Boot the runtime and report the result in the status line.
@@ -123,20 +114,7 @@ export class AssistantMount {
    * :param args: The action's arguments.
    * :return: Details by label, {refusal: reason}, or {} when the action has none.
    */
-  static reviewDetails(action, args) {
-    if (action === 'place_lot_hold') {
-      const check = App.store.checkLotHold(args);
-      if (!check.ok) {
-        return { refusal: check.reason };
-      }
-      return {
-        Lot: args.lotId,
-        Units: args.units,
-        'Agreed unit price': `$${Number(args.agreedUnitPrice).toFixed(2)}`,
-        Total: `$${Number(args.expectedTotalUsd).toFixed(2)}`,
-        'Mandate hash': args.mandateHash,
-      };
-    }
+  static reviewDetails() {
     return {};
   }
 

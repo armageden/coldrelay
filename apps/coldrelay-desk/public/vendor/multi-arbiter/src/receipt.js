@@ -32,7 +32,14 @@ function sortValue(value, seen) {
             if (Object.getPrototypeOf(value) !== Array.prototype) {
                 throw new Error('non-plain array in canonical JSON');
             }
-            return value.map((item) => sortValue(item, seen));
+            const sorted = [];
+            for (let i = 0; i < value.length; i += 1) {
+                if (!(i in value)) {
+                    throw new Error('sparse array is not allowed in canonical JSON');
+                }
+                sorted.push(sortValue(value[i], seen));
+            }
+            return sorted;
         }
         const proto = Object.getPrototypeOf(value);
         if (proto !== Object.prototype && proto !== null) {
@@ -56,6 +63,10 @@ function sortValue(value, seen) {
     finally {
         seen.delete(value);
     }
+}
+function hasExactKeys(value, allowed) {
+    const keys = Reflect.ownKeys(value);
+    return keys.length === allowed.length && keys.every((key) => typeof key === 'string' && allowed.includes(key));
 }
 function isValidIsoCalendarTimestamp(timestamp) {
     const match = ISO_TIMESTAMP_PATTERN.exec(timestamp);
@@ -84,6 +95,8 @@ function isValidIsoCalendarTimestamp(timestamp) {
 function hasValidPayloadShape(payload) {
     if (!payload || typeof payload !== 'object' || Array.isArray(payload))
         return false;
+    if (!hasExactKeys(payload, ['mandateHash', 'coalitionPlan', 'exactPrices', 'expectedVersion', 'totalCostUsd', 'expiresAt']))
+        return false;
     if (typeof payload.mandateHash !== 'string' || payload.mandateHash.length === 0)
         return false;
     if (!Number.isInteger(payload.expectedVersion) || payload.expectedVersion < 0)
@@ -93,6 +106,8 @@ function hasValidPayloadShape(payload) {
     }
     const exactPrices = payload.exactPrices;
     if (!exactPrices || typeof exactPrices !== 'object' || Array.isArray(exactPrices))
+        return false;
+    if (!hasExactKeys(exactPrices, ['totalCostUsd', 'agreedFreightUsd']))
         return false;
     if (typeof exactPrices.totalCostUsd !== 'number' ||
         !Number.isFinite(exactPrices.totalCostUsd) ||
@@ -109,6 +124,8 @@ function hasValidPayloadShape(payload) {
     const plan = payload.coalitionPlan;
     if (!plan || typeof plan !== 'object' || Array.isArray(plan))
         return false;
+    if (!hasExactKeys(plan, ['coalitionId', 'hubs', 'legId', 'allocations']))
+        return false;
     if (typeof plan.coalitionId !== 'string' || plan.coalitionId.length === 0)
         return false;
     if (typeof plan.legId !== 'string' || plan.legId.length === 0)
@@ -122,6 +139,8 @@ function hasValidPayloadShape(payload) {
     for (const allocation of plan.allocations) {
         if (!allocation || typeof allocation !== 'object' || Array.isArray(allocation))
             return false;
+        if (!hasExactKeys(allocation, ['lotId', 'hubId', 'units', 'agreedUnitPrice']))
+            return false;
         if (typeof allocation.lotId !== 'string' || allocation.lotId.length === 0)
             return false;
         if (typeof allocation.hubId !== 'string' || allocation.hubId.length === 0)
@@ -134,9 +153,9 @@ function hasValidPayloadShape(payload) {
             return false;
         }
     }
-    const computedTotal = Math.round((plan.allocations.reduce((sum, allocation) => sum + allocation.units * allocation.agreedUnitPrice, 0)
-        + exactPrices.agreedFreightUsd) * 100) / 100;
-    if (Math.abs(payload.totalCostUsd - computedTotal) > 0.01)
+    const computedCents = Math.round((plan.allocations.reduce((sum, allocation) => sum + allocation.units * allocation.agreedUnitPrice, 0)
+        + exactPrices.agreedFreightUsd) * 100);
+    if (Math.round(payload.totalCostUsd * 100) !== computedCents)
         return false;
     return true;
 }
@@ -179,7 +198,14 @@ export async function sealCoalitionReceipt(payload) {
     if (!hasValidPayloadShape(payload)) {
         throw new Error('receipt payload failed consistency validation');
     }
-    if (typeof payload.expiresAt !== 'string' || !isValidIsoCalendarTimestamp(payload.expiresAt)) {
+    let expiresAt;
+    try {
+        expiresAt = payload.expiresAt;
+    }
+    catch {
+        throw new Error('expiresAt is not a valid ISO timestamp');
+    }
+    if (typeof expiresAt !== 'string' || !isValidIsoCalendarTimestamp(expiresAt)) {
         throw new Error('expiresAt is not a valid ISO timestamp');
     }
     const canonical = canonicalJson(payload);
@@ -215,6 +241,7 @@ function verificationClock(now) {
  * cryptographic audit of an expired artifact.
  */
 export async function verifyCoalitionReceipt(receipt, options = {}) {
+    const opts = options && typeof options === 'object' ? options : {};
     if (!receipt || typeof receipt !== 'object') {
         return invalid('missing receipt');
     }
@@ -225,18 +252,25 @@ export async function verifyCoalitionReceipt(receipt, options = {}) {
     if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
         return invalid('missing receipt payload');
     }
-    if (typeof payload.expiresAt !== 'string' || !isValidIsoCalendarTimestamp(payload.expiresAt)) {
+    let expiresAt;
+    try {
+        expiresAt = payload.expiresAt;
+    }
+    catch {
+        return invalid('expiresAt could not be read');
+    }
+    if (typeof expiresAt !== 'string' || !isValidIsoCalendarTimestamp(expiresAt)) {
         return invalid('expiresAt is not a valid ISO timestamp');
     }
-    const expiresAtMs = Date.parse(payload.expiresAt);
+    const expiresAtMs = Date.parse(expiresAt);
     if (!Number.isFinite(expiresAtMs)) {
         return invalid('expiresAt is not a valid ISO timestamp');
     }
-    const nowMs = verificationClock(options.now);
+    const nowMs = verificationClock(opts.now);
     if (!Number.isFinite(nowMs)) {
         return invalid('invalid verification clock');
     }
-    if (options.requireUnexpired !== false && expiresAtMs <= nowMs) {
+    if (opts.requireUnexpired !== false && expiresAtMs <= nowMs) {
         return invalid('receipt expired');
     }
     let canonical;
@@ -278,7 +312,12 @@ export async function verifyCoalitionReceipt(receipt, options = {}) {
     if (!ok) {
         return invalid('signature mismatch');
     }
-    if (!hasValidPayloadShape(payload)) {
+    try {
+        if (!hasValidPayloadShape(payload)) {
+            return invalid('receipt payload failed consistency validation');
+        }
+    }
+    catch {
         return invalid('receipt payload failed consistency validation');
     }
     return { valid: true };

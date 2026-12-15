@@ -154,6 +154,11 @@ async function answerConsentCards(page, decisionForOrigin) {
     await page.locator('#run-arbiter').isDisabled(),
     'the arbiter button is disabled while the federation is in flight',
   );
+  assert.ok(await page.locator('#reset').isDisabled(), 'desk reset is disabled while the federation is in flight');
+  assert.ok(
+    await page.locator('#vault input, #vault select').evaluateAll((controls) => controls.every((control) => control.disabled)),
+    'mandate controls cannot change while the federation is in flight',
+  );
   for (let index = 0; index < 3; index += 1) {
     const targetIndex = existing + index;
     await page.waitForFunction(
@@ -179,6 +184,11 @@ async function waitForSettled(page) {
     null,
     { timeout: 60000 },
   );
+  assert.ok(await page.locator('#reset').isEnabled(), 'desk reset is enabled after the federation settles');
+  assert.ok(
+    await page.locator('#vault input, #vault select').evaluateAll((controls) => controls.every((control) => !control.disabled)),
+    'mandate controls are enabled after the federation settles',
+  );
 }
 
 /** Reset the demo, load the insulin preset, and contact the peers as directed. */
@@ -203,8 +213,13 @@ async function commitWinner(page) {
   await page.click('#commit-hold');
   const dialog = page.locator('dialog.assistant-review');
   await dialog.waitFor({ timeout: 30000 });
+  assert.ok(await page.locator('#reset').isDisabled(), 'desk reset is disabled while the commit confirmation is pending');
   await dialog.locator('button:has-text("Commit the hold")').click();
   await page.waitForSelector('#ledger .badge.verified', { timeout: 30000 });
+  assert.equal(await page.locator('#ledger .receipt .badge').first().getAttribute('role'), 'status');
+  assert.equal(await page.locator('#ledger .receipt .badge').first().getAttribute('aria-live'), 'polite');
+  assert.equal(await page.locator('#ledger .peer-status').first().getAttribute('role'), 'status');
+  assert.equal(await page.locator('#ledger .peer-status').first().getAttribute('aria-live'), 'polite');
 }
 
 /** The Nash winner breakdown badge, title, per-allocation lines, landed cost and delta. */
@@ -303,8 +318,18 @@ async function confirmPeerWrite(page, peerName, confirmLabel) {
  * returned ledger status is the authoritative result. The desk itself closes the
  * popup once it has the hold code, so reading the popup afterwards is best-effort.
  */
-async function placeNordicHold(page) {
+async function placeNordicHold(page, expectedVersion) {
   const popup = await openPeerWindow(page, 'Nordic');
+  if (expectedVersion !== undefined) {
+    await popup.waitForSelector('button:has-text("Place this hold")', { timeout: 30000 });
+    const text = (await popup.locator('body').textContent()) ?? '';
+    assert.match(text, new RegExp(`Expected version: ${expectedVersion}`));
+    await popup.click('button:has-text("Place this hold")');
+    await waitForNordicStatus(page, /✓|✕/);
+    const status = await nordicStatus(page);
+    await popup.close().catch(() => {});
+    return status;
+  }
   const clicked = popup
     .waitForSelector('button:has-text("Place this hold")', { timeout: 30000 })
     .then(() => popup.click('button:has-text("Place this hold")'))
@@ -419,6 +444,7 @@ describe('ColdRelay 4-origin E2E (local cluster)', () => {
       assert.equal(await page.locator('#vault .vault-weight-row output').count(), 4);
       assert.ok(!((await page.locator('#vault .fda-signal').textContent()) ?? '').includes('Eli Lilly'));
       assert.equal(await page.locator('#presets button.chip[aria-pressed="true"]').count(), 1);
+      assert.equal(await page.locator('aside.drawer[aria-label="Receipts and Assistant"]').count(), 1);
 
       // Keyboard inspection: frontier dots are buttons with names and aria-pressed,
       // Enter selects the economy point while preserving focus, and Space toggles back.
@@ -500,6 +526,21 @@ describe('ColdRelay 4-origin E2E (local cluster)', () => {
       assert.equal(await popup.locator('header.topbar').count(), 1, 'write window header uses .topbar');
       const popupText = (await popup.locator('body').textContent()) ?? '';
       assert.match(popupText, /Confirm this lot hold/);
+      const popupLayout = await popup.evaluate(() => {
+        const viewport = document.head.querySelector('meta[name="viewport"]');
+        const hash = [...document.querySelectorAll('.panel p')].find((paragraph) => paragraph.textContent?.startsWith('Mandate hash:'));
+        return {
+          viewport: viewport?.getAttribute('content'),
+          bodyChildren: [...document.body.children].map((child) => child.tagName),
+          hashWrap: hash ? getComputedStyle(hash).overflowWrap : '',
+          scrollWidth: document.documentElement.scrollWidth,
+          innerWidth: window.innerWidth,
+        };
+      });
+      assert.equal(popupLayout.viewport, 'width=device-width, initial-scale=1');
+      assert.deepEqual(popupLayout.bodyChildren, ['HEADER', 'MAIN'], 'showForm replaces the old bridge body');
+      assert.equal(popupLayout.hashWrap, 'anywhere', 'long mandate hashes wrap inside the confirmation panel');
+      assert.ok(popupLayout.scrollWidth <= popupLayout.innerWidth, 'the confirmation popup does not overflow horizontally');
       const nordicLots = breakdown.allocations.filter((allocation) => allocation.hubId === 'nordic');
       assert.ok(nordicLots.length > 0, 'the plan holds nordic lots');
       for (const allocation of nordicLots) {
@@ -757,6 +798,11 @@ describe('ColdRelay 4-origin E2E (local cluster)', () => {
       // The cohort note is display-only sly_data: it is omitted from the solver
       // mandate, so editing it must not invalidate the fresh solve.
       await page.fill('#vault label:has-text("Patient cohort note") input', 'Ward B display-only context');
+      assert.equal(
+        (await page.locator('#vault-cohort-note').textContent())?.trim(),
+        'Cohort note: Ward B display-only context',
+        'the Privacy Lock cohort note updates while the input is live',
+      );
       const afterNote = await page.evaluate(() => {
         const desk = globalThis.coldrelayDesk;
         const state = desk.getDeskState();
@@ -844,6 +890,8 @@ describe('ColdRelay 4-origin E2E (local cluster)', () => {
       });
       await runFederation(page, () => 'allow');
       await page.waitForSelector('#pareto svg circle.dot.winner', { timeout: 30000 });
+      assert.ok(await page.locator('.pareto-inspect > button.inspect-chip').count() <= 4);
+      assert.equal(await page.locator('.pareto-dominated-details').evaluate((details) => details.open), false);
 
       const widths = await page.evaluate(() => ({
         scrollWidth: document.documentElement.scrollWidth,
@@ -1134,7 +1182,7 @@ describe('ColdRelay 4-origin E2E (local cluster)', () => {
     const signals = { consoleErrors: [], corsCspErrors: [], pageErrors: [] };
     page.on('console', (message) => {
       if (message.type() !== 'error') return;
-      signals.consoleErrors.push(message.text());
+      signals.consoleErrors.push({ text: message.text(), url: message.location().url });
       if (isCorsOrCsp(message.text())) signals.corsCspErrors.push(message.text());
     });
     page.on('pageerror', (error) => signals.pageErrors.push(error.message));
@@ -1148,6 +1196,10 @@ describe('ColdRelay 4-origin E2E (local cluster)', () => {
       await page.fill('#vault label:has-text("Patient cohort note") input', 'Cohort-Secret-Spy');
       await answerConsentCards(page, () => 'allow');
       await waitForSettled(page);
+      await page.waitForSelector('#pareto svg circle.dot.winner', { timeout: 30000 });
+
+      assert.ok(await page.locator('.pareto-inspect > button.inspect-chip').count() <= 4);
+      assert.equal(await page.locator('.pareto-dominated-details').evaluate((details) => details.open), false);
 
       const posted = await page.evaluate(() => globalThis.__bridgePostMessages ?? []);
       assert.ok(posted.length >= 4, `expected bridge execute messages, got ${posted.length}`);
@@ -1165,6 +1217,93 @@ describe('ColdRelay 4-origin E2E (local cluster)', () => {
     } finally {
       assert.deepEqual(signals.pageErrors, [], 'no page errors');
       assert.deepEqual(signals.corsCspErrors, [], 'no CORS/CSP console errors');
+      assert.deepEqual(
+        signals.consoleErrors.filter((error) => !isExpectedLocalDevCluster404(error)),
+        [],
+        'Test #13 has no unexpected console errors',
+      );
+      await context.close();
+    }
+  });
+
+  test('confirming a hold, resetting desk and peer, then confirming again uses the fresh peer version', async () => {
+    const { context, page, signals } = await openDesk();
+    try {
+      await runFederation(page, () => 'allow');
+      await commitWinner(page);
+      assert.ok(await page.locator('#ns-msgs').evaluate((messages) => messages.childElementCount > 0));
+
+      const cancelledPopup = await openPeerWindow(page, 'Nordic');
+      await cancelledPopup.waitForSelector('button:has-text("Place this hold")', { timeout: 30000 });
+      await cancelledPopup.close();
+      await waitForNordicStatus(page, /cancelled/i);
+
+      assert.match(await placeNordicHold(page), /^✓ HOLD-NB-/);
+
+      await page.click('#reset');
+      assert.equal(await page.locator('#ns-msgs').evaluate((messages) => messages.childElementCount), 0);
+      await page.goto(origins.nordic, { waitUntil: 'load' });
+      await page.click('#reset-demo');
+      assert.match((await page.locator('#reset-status').textContent()) ?? '', /reset/i);
+
+      await page.goto(origins.desk, { waitUntil: 'load' });
+      await page.waitForFunction(() => Boolean(globalThis.__coldrelayEngine), null, { timeout: 30000 });
+      await runFederation(page, () => 'allow');
+      await commitWinner(page);
+      assert.match(await placeNordicHold(page, 1), /^✓ HOLD-NB-/);
+    } finally {
+      assert.deepEqual(signals.pageErrors, [], 'no page errors');
+      assert.deepEqual(signals.corsCspErrors, [], 'no CORS/CSP console errors');
+      await context.close();
+    }
+  });
+
+  test('an openFDA response updates in place without dropping focus inside the vault', async () => {
+    const context = await browser.newContext();
+    const page = await context.newPage();
+    const signals = { consoleErrors: [], corsCspErrors: [], pageErrors: [] };
+    allPageSignals.push(signals);
+    page.on('console', (message) => {
+      if (message.type() !== 'error') return;
+      const error = { text: message.text(), url: message.location().url };
+      signals.consoleErrors.push(error);
+      if (isCorsOrCsp(message.text())) signals.corsCspErrors.push(message.text());
+    });
+    page.on('pageerror', (error) => signals.pageErrors.push(error.message));
+
+    let releaseResponse;
+    const responseGate = new Promise((resolve) => { releaseResponse = resolve; });
+    await page.route('https://api.fda.gov/**', async (route) => {
+      await responseGate;
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ results: [{ generic_name: 'insulin glargine', status: 'Available' }] }),
+      });
+    });
+    try {
+      const fdaRequest = page.waitForRequest((request) => request.url().startsWith('https://api.fda.gov/'), { timeout: 30000 });
+      await page.goto(origins.desk, { waitUntil: 'load' });
+      await page.waitForFunction(() => Boolean(globalThis.__coldrelayEngine), null, { timeout: 30000 });
+      await fdaRequest;
+      const note = page.locator('#vault-patientCohortNote');
+      await note.focus();
+      releaseResponse();
+      await page.waitForFunction(
+        () => document.querySelector('#vault .fda-signal')?.textContent?.includes('openFDA Live') === true,
+        null,
+        { timeout: 30000 },
+      );
+      assert.equal(await page.evaluate(() => document.activeElement?.id), 'vault-patientCohortNote');
+    } finally {
+      releaseResponse?.();
+      assert.deepEqual(signals.pageErrors, [], 'no page errors');
+      assert.deepEqual(signals.corsCspErrors, [], 'no CORS/CSP console errors');
+      assert.deepEqual(
+        signals.consoleErrors.filter((error) => !isExpectedLocalDevCluster404(error)),
+        [],
+        'no unexpected console errors',
+      );
       await context.close();
     }
   });

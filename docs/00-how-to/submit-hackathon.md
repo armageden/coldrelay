@@ -1,6 +1,14 @@
 ---
 description: Hackathon submission pack: paste-ready Devpost copy, a demo video script, and the upstream agentic-websites row.
 universe: live
+covers:
+  - apps/coldrelay-desk/public/site.js
+  - apps/coldrelay-desk/src/lib/zero-key-runner.ts
+  - apps/coldrelay-desk/src/lib/rogue-peer.ts
+  - packages/multi-arbiter/tests/solver.test.ts
+  - tests/*.test.mjs
+  - apps/*/tests/*.test.mjs
+  - tests/e2e/cross-origin.test.mjs
 last_verified: 2026-12-15
 ---
 
@@ -25,9 +33,11 @@ is marked `Unverified:`.
 
 ## Devpost copy
 
-Paste the block as written, after filling one placeholder:
+Paste the block as written after completing the remaining human fill-ins:
 
 - `[YOUTUBE_DEMO_URL]`: the public YouTube link, once the video is uploaded.
+- `[DEVPOST_TEAM_NAME]`: the entrant's official DevPost team name, before
+  submitting the upstream agentic-websites row.
 
 Unverified: the live Flow 2 Token Harbor pass is only a reported earlier result,
 not one re-run for this page, because it spends a provider key. The paste-ready
@@ -54,13 +64,17 @@ COLDRELAY_LLM_MODEL=deepseek-v4.1-flash:free node scripts/smoke-flow2.mjs
 - Four live Cloudflare Pages origins: `coldrelay-desk.pages.dev` (buyer workbench), `nordic-biovault.pages.dev` and `meridian-pharmahub.pages.dev` (hubs), `cryoroute-carrier.pages.dev` (carrier).
 - A public, CORS-enabled, read-only Streamable HTTP `/mcp` endpoint on all three peers (`get_hub_catalog` on the hubs, `get_carrier_lanes` on the carrier), serving catalogs and lanes with zero reserve floors.
 - Live U.S. FDA grounding: the Mandate Vault queries the openFDA Drug Shortages API for the insulin SKU and the NDC Directory API for the others, and falls back to a verified baseline when offline.
-- Rogue Peer Red-Team simulation: one header toggle makes the Zero-Key runner locally inject a simulated rogue supplier/carrier bundle — a $1.50/unit bait lot (4 d shelf-life, 6.5 h excursion) carrying a prompt-injection string. Deterministic gates exclude it fail-closed, the injection stays inert data, and the verified coalition still wins. This is not a live malicious remote server or an LLM red-team.
+- Rogue Peer Red-Team simulation: one header toggle makes the Zero-Key runner locally inject a simulated rogue supplier/carrier bundle — a $1.50/unit bait lot (4 d shelf-life, 6.5 h excursion) carrying a prompt-injection string. Deterministic gates reject offers that violate self-declared constraints, but do not attest supplier honesty; the injection stays inert data, and the verified coalition still wins. This is not a live malicious remote server or an LLM red-team.
 - Verified preset math: Insulin's `$4,199.06` Nash winner and `$4,099.06` economy frontier point; the best solo is `$5,587.98`, so the winner saves `$1,388.92` and adds `20 d` shelf-life. Rabies IG settles at `$7,966.31` (surplus `0.48803636363636377`), and Ultra-Cold at `$7,930.00` (surplus `0.625`).
 - A browser-local WebCrypto SHA-256 + ephemeral ECDSA P-256 tamper-evident receipt (`ECDSA-P256-SHA256`, not peer-countersigned) and, for every irreversible write, a confirmation window on the peer's own origin (`HOLD-NB-*`, `HOLD-MP-*`, `DISPATCH-CR-*`).
 
 **Honest privacy claim.** Buyer `sly_data` (`maxBudgetUsd`, `minRemainingShelfLifeDays`, weights, `patientCohortNote`) never leaves `coldrelay-desk` in peer requests; peers receive only a sanitized request under 140 characters, shown on a consent card before anything is sent. In production (`--target prod`), peer reserve floors (`floorUnitPrice`, `freightFloorUsd`) are stripped from browser-served client JS and served only by each peer's Cloudflare Pages `_worker.js` to same-origin bridge fetches carrying the bridge header and `Sec-Fetch-Site: same-origin` (`403` when `Origin` or `Sec-Fetch-Site` is cross-site, or browser fetch metadata is missing), never entering `/mcp`, signed settlement receipts, or buyer UI. This browser boundary is not a secrecy guarantee: a non-browser HTTP client such as `curl` can forge `X-ColdRelay-Bridge: 1` and `Sec-Fetch-Site: same-origin`, and the floors are open-source demo fixtures committed to git; this is not cryptographic MPC. `AssistantMount.wrapExecute` ingests Flow 2 peer reads into the desk store and strips `floorUnitPrice` / `freightFloorUsd` from tool receipts before returning them to the LLM runner or TraceBus. The desk JS heap still holds the values for solving, so a local user can inspect them with DevTools.
 
-**Verified counts.** 132/132 unit tests (21 `@open-agentic/multi-arbiter` + 111 workspace/script tests), 13/13 local 4-origin Chromium E2E tests, `verify-spec: 4 app(s) OK`, and `check_partner.mjs` pass on all 3 live peers. A live Flow 2 Token Harbor (`deepseek-v4.1-flash:free`) pass in 36s was previously reported, but was not re-run for this copy and is not claimed as a current verified result.
+Flow 2 sends chat history, tool definitions, calls, and results to the selected
+LLM provider, including any mandate values supplied to `set_mandate`; peer-read
+results are sanitized before they return to the provider.
+
+**Verified counts.** 151/151 unit tests (29 `@open-agentic/multi-arbiter` + 122 workspace tests), 15/15 local 4-origin Chromium E2E tests, and `verify-spec: 4 app(s) OK`. The live `check_partner.mjs` and Flow 2 Token Harbor checks were not rerun for this update and are not claimed as current verified results.
 
 **Demo video:** [YOUTUBE_DEMO_URL]
 **Open source (MIT):** https://github.com/armageden/coldrelay
@@ -82,8 +96,8 @@ and the live `5f2a14c` origins:
 
 | Claim | Evidence |
 |---|---|
-| 132/132 unit tests | `npm test`: multi-arbiter `tests 21 / pass 21`, then workspace/script `tests 111 / pass 111` |
-| 13/13 E2E tests | `npm run test:e2e`: `tests 13 / pass 13 / fail 0` |
+| 151/151 unit tests | `npm test`: multi-arbiter `tests 29 / pass 29`, then workspace `tests 122 / pass 122` |
+| 15/15 E2E tests | `npm run test:e2e`: `tests 15 / pass 15 / fail 0` |
 | `verify-spec: 4 app(s) OK` | `npm run verify:spec` for the local target and `node scripts/verify-spec.mjs --target prod` for the deploy build |
 | Partner check | `node vendor/agentic-web/scripts/check_partner.mjs <peer> --origin https://coldrelay-desk.pages.dev` prints `OK` for each peer |
 | Public `/mcp` | `OPTIONS /mcp` includes `MCP-Protocol-Version`; `POST /mcp` (`initialize`, `ping`, `tools/list`, `tools/call`) returns `200` with `Access-Control-Allow-Origin: *` and zero reserve floors; batch JSON-RPC arrays return `400` (`-32600`); notifications return `202`; `>32 KB` bodies return `413`; `GET /mcp` answers `405` with `Allow: POST, OPTIONS` |
@@ -102,27 +116,29 @@ yourself.
 
 | Time | On screen | Narration |
 |---|---|---|
-| 0:00–0:08 | The top of the desk: presets, the Rogue Peer Red-Team chip, the Zero-Key badge | This is ColdRelay: four independent websites that negotiate with each other, live, in your browser. No API key, no central backend or database. |
+| 0:00–0:08 | The top of the desk: presets, the Rogue Peer Red-Team chip, the Zero-Key badge | This is ColdRelay: four independent websites that exchange sealed offers and settle a split-lot coalition in your browser. No API key, no central backend or database. |
 | 0:08–0:22 | Mandate Vault: Insulin, 400 units, 2-8°C, and the `● openFDA Live` box, then the sly_data Privacy Lock | The clinic's mandate stays on this page. Budget, shelf-life floor and patient note are private data. The Privacy Lock shows what never leaves this origin, and the one short line that does go to each supplier. The FDA box is a live query. |
 | 0:22–0:42 | Run Coalition Arbiter (Zero-Key Live), then the three consent cards, each naming its `*.pages.dev` origin: Allow | Run the arbiter. Before anything is sent, each supplier asks on a consent card. Allow, and the workbench calls the real site through a sandboxed bridge. |
 | 0:42–0:58 | Pareto Frontier: Nash winner against best solo, `nordic + meridian via CR-MILKRUN-28` | The Nash winner splits the order across two hubs on one milk-run: $4,199.06 landed, 67 days of shelf life, $1,388.92 cheaper and 20 days fresher than the best single supplier. The frontier also shows a $4,099.06 economy milk-run that is cheaper but slower and less thermally safe. |
 | 0:58–1:12 | Commit Coalition Hold, the review dialog, Commit the hold, then the Receipt Ledger | Commit. The desk seals a SHA-256 digest in the browser with an ephemeral P-256 key — a local tamper-evident receipt, not a peer countersignature — and verifies it in the ledger. |
 | 1:12–1:28 | Nordic BioVault · Confirm Hold, Open Nordic BioVault, the popup on `nordic-biovault.pages.dev`, Place this hold | Every write finishes on the supplier's own site. Nordic checks the hold and returns its own code. Meridian and the carrier work the same way. |
-| 1:28–1:48 | Reset Demo, Rogue Peer Red-Team: ON, run again, then the `✓ Rogue peer neutralized` banner | Now the red-team simulation. The workbench locally injects a rogue-style bid at a dollar fifty a unit, with prompt-injection text buried in the lot. The deterministic gates exclude it, the injection is just inert text, and the verified coalition still wins. |
+| 1:28–1:48 | Reset Demo, Rogue Peer Red-Team: ON, run again, then the `✓ Rogue peer neutralized` banner | Now the red-team simulation. The workbench locally injects a rogue-style bid at a dollar fifty a unit, with prompt-injection text buried in the lot. Deterministic gates reject declared-constraint violations, but do not attest supplier honesty; the injection is inert text, and the verified coalition still wins. |
 | 1:48–1:55 | Ask ColdRelay Desk: Connect with Otari, Connect with OpenRouter | Prefer to just ask? Bring an Otari or OpenRouter key and the same tools run through the assistant. |
 
 - The numbers are those of the Insulin preset with the default mandate; a judge who repeats the run sees the same: `$4,199.06` winner, `$4,099.06` economy point, and `$1,388.92` vs-solo delta.
 - Click Reset Demo first, and let the FDA box reach `● openFDA Live` before recording; it reads `FDA Baseline` until `api.fda.gov` answers.
 - The consent card is the runtime's: the peer window opens only after its own Open prompt, a second click at 1:12.
-- After upload, replace `[YOUTUBE_DEMO_URL]` in the Devpost copy.
+- After upload, replace `[YOUTUBE_DEMO_URL]` in the Devpost copy; replace
+  `[DEVPOST_TEAM_NAME]` in the proposed upstream row with the confirmed team name.
 
 ## Upstream agentic-websites row
 
 ColdRelay Desk is already listed. [PR #185](https://github.com/cognizant-ai-labs/agentic-web/pull/185)
 added the row to [docs/agentic_websites.md](https://github.com/cognizant-ai-labs/agentic-web/blob/main/docs/agentic_websites.md)
 and was merged on 2026-12-10, so do not append a second row. Its URL and agent
-link match HEAD. The one identity cell to confirm is **DevPost Team**: the merged
-row carries `farhantanvir277`, the value PR #185 submitted. Its shorter marketing
+link match HEAD. The **DevPost Team** cell is the remaining human fill-in: replace
+`[DEVPOST_TEAM_NAME]` in the proposed row with the entrant's confirmed team name.
+The merged row carries `farhantanvir277`, the value PR #185 submitted. Its shorter marketing
 description predates the clarified rogue-simulation and receipt-boundary language.
 If you open a follow-up PR for the team cell, update the row to this accurate form
 at the same time:
@@ -140,7 +156,7 @@ cd agentic-web
 git fetch https://github.com/cognizant-ai-labs/agentic-web.git main
 git checkout -B update-coldrelay-team FETCH_HEAD
 # Replace the one existing ColdRelay row in docs/agentic_websites.md with the row
-# above, substituting your team name for [DEVPOST_TEAM_NAME]. Exactly one line may change.
+# above, replacing [DEVPOST_TEAM_NAME] with the confirmed team name. Exactly one line may change.
 git diff --stat
 git commit -am "Update the ColdRelay Desk row"
 git push -u origin update-coldrelay-team

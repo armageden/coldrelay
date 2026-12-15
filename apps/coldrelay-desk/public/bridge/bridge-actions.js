@@ -24,7 +24,7 @@ export class BridgeActions {
   static deskStateAction(store) {
     return {
       name: 'get_desk_state',
-      description: 'Read the ColdRelay desk\'s public capability summary: the SKU, required units, temperature band, transit ceiling, version, how many peer hubs have answered, and whether a coalition is solved. Never returns the budget, shelf-life floor, weights, clinic, or any sealed peer floor. Changes nothing.',
+      description: 'Read the ColdRelay desk\'s public capability summary: the SKU, temperature band, transit ceiling, version, how many peer hubs have answered, and whether a coalition is solved. Never returns unit counts, the budget, shelf-life floor, weights, clinic, or any sealed peer floor. Changes nothing.',
       effect: 'read',
       availability: 'bridge',
       callerOrigins: BridgeActions.CALLERS,
@@ -33,7 +33,6 @@ export class BridgeActions {
         const state = store.getDeskState();
         return {
           sku: state.sku,
-          requiredUnits: state.requiredUnits,
           requiredTempBand: state.requiredTempBand,
           maxTransitHours: state.maxTransitHours,
           version: state.version,

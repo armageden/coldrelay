@@ -308,6 +308,7 @@ h2 {
 .lock-col ul {
   margin: 0.3rem 0 0;
   padding-left: 1.1rem;
+  overflow-wrap: anywhere;
 }
 
 .pareto-svg {
@@ -345,7 +346,7 @@ h2 {
   pointer-events: none;
 }
 
-.dot.dominated { fill: #cbd5e1; }
+.dot.dominated { fill: #94a3b8; }
 .dot.frontier { fill: var(--teal); }
 .dot.winner { fill: var(--amber); stroke: var(--ink); }
 .dot.is-selected { stroke: var(--ink); stroke-width: 2.5; }
@@ -414,6 +415,28 @@ h2 {
   background: var(--ink);
   color: #ffffff;
   border-color: var(--ink);
+}
+
+.pareto-dominated-details {
+  margin-top: 0.55rem;
+  padding: 0.45rem 0.6rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #f8fafc;
+  font-size: 0.78rem;
+}
+
+.pareto-dominated-details summary {
+  color: var(--muted);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.pareto-dominated-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  margin-top: 0.55rem;
 }
 
 .breakdown,
@@ -489,6 +512,7 @@ button.ghost {
   padding-left: 1.1rem;
   font-size: 0.8rem;
   color: var(--muted);
+  overflow-wrap: anywhere;
 }
 
 .receipt {
@@ -618,6 +642,75 @@ button.ghost {
 .assistant-note {
   color: var(--muted);
   font-size: 0.8rem;
+}
+
+dialog.assistant-review {
+  width: min(34rem, calc(100vw - 2rem));
+  max-height: calc(100vh - 2rem);
+  overflow: auto;
+  margin: auto;
+  padding: 1.25rem;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--card);
+  color: var(--ink);
+  box-shadow: 0 20px 60px rgba(15, 23, 42, 0.25);
+}
+
+dialog.assistant-review::backdrop {
+  background: rgba(15, 23, 42, 0.45);
+}
+
+dialog.assistant-review h2 {
+  margin: 0 0 0.45rem;
+  font-size: 1.1rem;
+}
+
+dialog.assistant-review p {
+  margin: 0 0 0.85rem;
+}
+
+dialog.assistant-review dl {
+  display: grid;
+  grid-template-columns: minmax(7rem, 0.8fr) minmax(0, 1.2fr);
+  gap: 0.4rem 0.75rem;
+  margin: 0 0 1rem;
+  padding: 0.75rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #f8fafc;
+}
+
+dialog.assistant-review dt {
+  color: var(--muted);
+  font-weight: 600;
+}
+
+dialog.assistant-review dd {
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+dialog.assistant-review > button {
+  margin: 0.25rem 0.5rem 0 0;
+  padding: 0.55rem 0.8rem;
+  border: 1px solid var(--teal);
+  border-radius: 8px;
+  background: var(--teal);
+  color: #fff;
+  font: inherit;
+  cursor: pointer;
+}
+
+dialog.assistant-review > button.assistant-decline {
+  border-color: #94a3b8;
+  background: #fff;
+  color: #334155;
+}
+
+dialog.assistant-review > button.assistant-decline:hover {
+  background: #f1f5f9;
 }
 
 .ns-consent-actions {

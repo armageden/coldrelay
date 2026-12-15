@@ -5,9 +5,7 @@
 // The page script and this module import the same store module URL, so the assistant and
 // the visible page share one set of rules and one mutable inventory state.
 
-import { createStore } from './js/hub-store.js';
-
-const store = createStore();
+import { store } from './js/hub-store.js';
 
 /**
  * Describes the hub's operations as actions the agents can call.

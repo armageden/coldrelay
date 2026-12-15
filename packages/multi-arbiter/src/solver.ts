@@ -120,10 +120,25 @@ const LOT_COMPARATORS: LotComparator[] = [
   (a, b) => b.remainingShelfLifeDays - a.remainingShelfLifeDays,
 ];
 
+function lotComparators(wCost: number): LotComparator[] {
+  const settlementFraction = 1 / (1 + 2 * wCost);
+  const settledPrice = (lot: SupplierLot): number =>
+    lot.floorUnitPrice + (lot.listUnitPrice - lot.floorUnitPrice) * settlementFraction;
+  return [
+    ...LOT_COMPARATORS.slice(0, 3),
+    (a, b) => settledPrice(a) - settledPrice(b),
+    ...LOT_COMPARATORS.slice(3),
+  ];
+}
+
+function compareLotIds(a: SupplierLot, b: SupplierLot): number {
+  return a.lotId < b.lotId ? -1 : a.lotId > b.lotId ? 1 : 0;
+}
+
 function allocationKey(allocations: { lot: SupplierLot; units: number }[]): string {
   return allocations
     .map((a) => `${a.lot.lotId}:${a.units}`)
-    .sort((a, b) => a.localeCompare(b))
+    .sort((a, b) => a < b ? -1 : a > b ? 1 : 0)
     .join(',');
 }
 
@@ -148,7 +163,7 @@ function planUnitsWithOrder(
   );
   const allocatable = shelfEligible
     .filter((lot) => Number.isInteger(lot.unitsAvailable) && lot.unitsAvailable > 0)
-    .sort((a, b) => compare(a, b) || a.lotId.localeCompare(b.lotId));
+    .sort((a, b) => compare(a, b) || compareLotIds(a, b));
   const allocations: { lot: SupplierLot; units: number }[] = [];
   let remaining = units;
   for (const lot of allocatable) {
@@ -170,17 +185,18 @@ function planUnitsWithOrder(
   };
 }
 
-/** Generate distinct lot plans across floor, midpoint, and list orderings. */
+/** Generate distinct lot plans across reserve, midpoint, settlement, list, and freshness orderings. */
 function planUnitsVariants(
   offers: SupplierLot[],
   sku: SkuId,
   band: TempBand,
   minLotShelfDays: number,
   units: number,
+  wCost: number,
 ): LotPlan[] {
   const plans: LotPlan[] = [];
   const seen = new Set<string>();
-  for (const compare of LOT_COMPARATORS) {
+  for (const compare of lotComparators(wCost)) {
     const plan = planUnitsWithOrder(offers, sku, band, minLotShelfDays, units, compare);
     const key = `${plan.ok ? 1 : 0}|${allocationKey(plan.allocations)}`;
     if (!seen.has(key)) {
@@ -216,7 +232,7 @@ function orderedAllocatableLots(
         Number.isInteger(lot.unitsAvailable) &&
         lot.unitsAvailable > 0,
     )
-    .sort((a, b) => compare(a, b) || a.lotId.localeCompare(b.lotId));
+    .sort((a, b) => compare(a, b) || compareLotIds(a, b));
 }
 
 function cumulativeCaps(lots: SupplierLot[]): number[] {
@@ -243,7 +259,7 @@ function lotCostForUnits(lots: SupplierLot[], units: number, priceKey: 'floorUni
 
 /**
  * Candidate split sizes: 10% steps, cumulative lot-cap boundaries across
- * floor/midpoint/list orderings, and exact budget-boundary crossing points.
+ * reserve/midpoint/settlement/list/freshness orderings, and exact budget boundaries.
  */
 function splitSizes(
   offerA: SupplierLot[],
@@ -254,6 +270,7 @@ function splitSizes(
   minLotShelfDays: number,
   total: number,
   maxBudgetUsd: number,
+  wCost: number,
 ): number[] {
   const sizes = new Set<number>();
   for (let step = 1; step < 10; step += 1) {
@@ -261,7 +278,7 @@ function splitSizes(
     if (n > 0 && n < total) sizes.add(n);
   }
 
-  for (const compare of LOT_COMPARATORS) {
+  for (const compare of lotComparators(wCost)) {
     const lotsA = orderedAllocatableLots(offerA, sku, band, minLotShelfDays, compare);
     const lotsB = orderedAllocatableLots(offerB, sku, band, minLotShelfDays, compare);
     const capsA = cumulativeCaps(lotsA);
@@ -322,18 +339,23 @@ function buildRawCoalitions(
   carriers: CarrierQuote[],
 ): RawCoalitionBuild {
   const byHub = new Map<string, SupplierOfferBundle>();
+  const offerVersionsByHub = new Map<string, Map<string, number>>();
   for (const supplier of suppliers) {
+    const supplierVersion = Number.isInteger(supplier.version) && supplier.version! >= 0 ? supplier.version! : 0;
     const existing = byHub.get(supplier.pickupHub);
     if (!existing) {
-      byHub.set(supplier.pickupHub, supplier);
+      byHub.set(supplier.pickupHub, { ...supplier, offers: [...supplier.offers] });
+      offerVersionsByHub.set(supplier.pickupHub, new Map(supplier.offers.map((offer) => [offer.lotId, supplierVersion])));
       continue;
     }
     const existingVersion = Number.isInteger(existing.version) && existing.version! >= 0 ? existing.version! : 0;
-    const supplierVersion = Number.isInteger(supplier.version) && supplier.version! >= 0 ? supplier.version! : 0;
     const mergedOffers = new Map(existing.offers.map((offer) => [offer.lotId, offer]));
+    const offerVersions = offerVersionsByHub.get(supplier.pickupHub)!;
     for (const offer of supplier.offers) {
-      if (!mergedOffers.has(offer.lotId) || supplierVersion > existingVersion) {
+      const previousVersion = offerVersions.get(offer.lotId);
+      if (previousVersion === undefined || supplierVersion > previousVersion) {
         mergedOffers.set(offer.lotId, offer);
+        offerVersions.set(offer.lotId, supplierVersion);
       }
     }
     byHub.set(supplier.pickupHub, {
@@ -377,6 +399,7 @@ function buildRawCoalitions(
         mandate.requiredTempBand,
         minLotShelfDays,
         mandate.requiredUnits,
+        mandate.wCost,
       )) {
         const raw: RawCoalition = { hubs: [hub], leg, allocations: plan.allocations, plans: [plan] };
         const id = `${plan.ok ? 1 : 0}|${coalitionId(raw)}`;
@@ -399,6 +422,7 @@ function buildRawCoalitions(
         minLotShelfDays,
         mandate.requiredUnits,
         mandate.maxBudgetUsd,
+        mandate.wCost,
       )) {
         const unitsB = mandate.requiredUnits - unitsA;
         const plansA = planUnitsVariants(
@@ -407,6 +431,7 @@ function buildRawCoalitions(
           mandate.requiredTempBand,
           minLotShelfDays,
           unitsA,
+          mandate.wCost,
         );
         const plansB = planUnitsVariants(
           supplierB.offers,
@@ -414,6 +439,7 @@ function buildRawCoalitions(
           mandate.requiredTempBand,
           minLotShelfDays,
           unitsB,
+          mandate.wCost,
         );
         for (const planA of plansA) {
           for (const planB of plansB) {
@@ -451,7 +477,7 @@ interface Core {
 function coalitionId(raw: RawCoalition): string {
   const lots = raw.allocations
     .map((a) => `${a.lot.lotId}:${a.units}`)
-    .sort((a, b) => a.localeCompare(b))
+    .sort((a, b) => a < b ? -1 : a > b ? 1 : 0)
     .join(',');
   return `${raw.leg.legId}|${raw.hubs.slice().sort((a, b) => a.localeCompare(b)).join('+')}|${lots}`;
 }
@@ -469,7 +495,8 @@ function centFloorTotal(raw: RawCoalition): number {
  * Solve the buyer mandate against supplier offers and carrier quotes.
  *
  * Enumerates solo and split coalitions, applies four fail-closed hard gates,
- * settles each feasible coalition via 1:1 Nash bargaining, extracts the 4D
+ * settles prices via a cost-weighted (2·wCost):1 bilateral split and ranks
+ * coalitions via 1:1 equal-power Nash bargaining, extracts the 4D
  * non-dominated Pareto frontier, and returns the Nash-optimal winner.
  */
 export function solveCoalitions(
@@ -729,12 +756,10 @@ function settle(
   const betaK = 1 / activeCoalitionParties;
   const uCost = clamp((mandate.maxBudgetUsd - totalCostUsd) / denom, 0, 1);
   const buyerUtility = fixedUtility + mandate.wCost * uCost;
-  // Report realized surplus consistent with settled cent prices; for zero-spread
-  // offers, anchor partyProduct to buyer cost surplus so raising floor to list
-  // never inflates the Nash score.
+  // Keep the zero-spread party utility within the cost-weighted Nash split.
   const surplus = spread > 0
     ? Math.min(targetSurplus, clamp((totalCostUsd - core.floorTotal) / spread, 0, 1))
-    : uCost;
+    : Math.min(uCost, 1 / (1 + 2 * mandate.wCost));
   const partyUtilities = new Array<number>(activeCoalitionParties).fill(surplus);
   const partyProduct = surplus;
   const nashProduct = Math.pow(buyerUtility, NASH_ALPHA) * partyProduct;

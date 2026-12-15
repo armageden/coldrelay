@@ -4,16 +4,27 @@ universe: live
 covers:
   - apps/coldrelay-desk/public/js/desk-store.js
   - apps/coldrelay-desk/public/site-actions.js
+  - apps/coldrelay-desk/public/site.js
+  - packages/multi-arbiter/src/receipt.ts
 symbols:
   - CoalitionStore
   - solveCoalitions
   - buildSanitizedPeerRequest
-last_verified: 2026-12-14
+last_verified: 2026-12-15
 ---
 
 **Back:** [00-overview](./00-overview.md)
 
 # ADR 001 — Zero-JSON-echoing CoalitionStore
+
+## Contents
+
+- [Status](#status)
+- [Context](#context)
+- [Decision](#decision)
+- [Change Impact](#change-impact)
+- [Consequences](#consequences)
+- [See](#see)
 
 ## Status
 
@@ -24,13 +35,16 @@ Accepted (2026-12-09).
 The desk runs on a small hosted model. Passing the peer offers and the mandate to
 the arbiter as a large JSON array argument makes the model round-trip (echo) that
 blob, which is slow, lossy, and easy to get wrong. The sealed peer floors
-(`floorUnitPrice`, `freightFloorUsd`) and the buyer's `sly_data`
-(`maxBudgetUsd`, `minRemainingShelfLifeDays`, weights, `patientCohortNote`) must
-not appear in a tool argument or in a peer request, and floors must not reach public
-`/mcp`, receipts, or rendered UI. This is a browser-enforced boundary, not
-cryptographic secrecy: once a sealed read returns, the desk's JS heap holds the
-floors for solving, and in BYOK / Flow 2 an LLM provider may see tool results. See
-`README.md` for the full boundary.
+(`floorUnitPrice`, `freightFloorUsd`) must not appear in a tool argument or peer
+request, and floors must not reach public `/mcp`, receipts, or rendered UI. The
+buyer's `sly_data` (`maxBudgetUsd`, `minRemainingShelfLifeDays`, weights,
+`patientCohortNote`) stays out of peer requests, but mandate values passed to
+`set_mandate` are visible to the selected LLM provider in Flow 2. After a sealed
+read, the desk's JS heap also holds floors for solving. Flow 2 sends chat history,
+tool definitions, calls, and results to the selected provider; peer-read results
+pass through `stripSealedReserves` and read-specific allowlists before returning to
+the LLM runner or TraceBus. These are browser-enforced boundaries, not
+confidentiality from the provider. See `README.md` for the full boundary.
 
 ## Decision
 
@@ -40,11 +54,12 @@ floors for solving, and in BYOK / Flow 2 an LLM provider may see tool results. S
 - `solve_coalition` takes **no arguments**. Its action runs `solveCoalitions`
   over the mandate vault and the stored bundles, then returns only a floor-free
   `publicSummary`, the Pareto count, and the winner's contacts/cost.
-- `get_desk_state` and `buildSanitizedPeerRequest` expose only the SKU, units,
-  temperature band, transit ceiling and version; every peer query is `< 140`
-  characters.
-- `commit_coalition_hold` is the sole irreversible action; it is guarded by a
-  read-only `checkCommit` and seals a WebCrypto receipt.
+- `get_desk_state` exposes the SKU, temperature band, transit ceiling, and
+  version, but not `requiredUnits`; `buildSanitizedPeerRequest` also omits unit
+  counts and mandate secrets. Every peer query is `< 140` characters.
+- Both `set_mandate` and `commit_coalition_hold` declare `effect: 'irreversible'`.
+  The former edits the private mandate; the latter is guarded by read-only
+  `checkCommit` and seals a WebCrypto receipt.
 - `peerWritesFor` emits exactly one `place_lot_hold` per allocation row — the
   peer write schema takes a single lot — carrying only the schema keys and
   `round2(units × agreedUnitPrice)` as `expectedTotalUsd`; the carrier's
@@ -62,10 +77,29 @@ floors for solving, and in BYOK / Flow 2 an LLM provider may see tool results. S
   `MandateStore.toMandate()` omits it; editing it persists locally without
   bumping the desk version or invalidating the solve. Solver-affecting edits
   still bump it.
+- Flow 2 validates supplier bundle and per-offer `pickupHub` values against the
+  role in the action plan, then `AssistantMount.wrapExecute` applies
+  `stripSealedReserves` and per-action field allowlists before returning sealed
+  read results to the LLM runner or TraceBus.
 - The desk persists `peerWrites` beside receipts and captures each peer
   window's latest status/reference with `recordPeerWriteResult`, so reloading
   the buyer origin does not strand an already sealed coalition without its
   confirmation controls.
+- Reset clears `knownPeerVersions` because resetting a peer can restore its
+  version to 1. When a peer refusal supplies a valid integer `currentVersion`,
+  the target and unconfirmed same-receipt sibling writes adopt it so the visitor
+  can retry without re-solving.
+
+## Change Impact
+
+- **Hits:** `apps/coldrelay-desk/public/js/desk-store.js`,
+  `apps/coldrelay-desk/public/site-actions.js`,
+  `apps/coldrelay-desk/public/site.js`, and
+  `packages/multi-arbiter/src/receipt.ts` define the shared state, action effects,
+  Flow 2 filtering, and receipt payload boundary described here.
+- **Does not hit:** `vendor/agentic-web/**`, which remains an unmodified upstream copy.
+- **External consumers:** the selected LLM provider receives Flow 2 chat and tool
+  traffic; peer reads are filtered before their results return to it.
 
 ## Consequences
 
