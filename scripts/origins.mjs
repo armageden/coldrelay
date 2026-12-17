@@ -116,16 +116,22 @@ const PUBLIC_CORS_PATHS = Object.freeze(['/agent-manifest.json', '/links.json', 
  *   detaches those headers so read-only bridges stay framable by external callers.
  * - `/runtime/sandbox-worker.js` is locked down to a blob-only worker CSP.
  *
- * @param {string[]} [allowedPeers] Origins permitted to frame `/bridge/*`.
+ * @param {string[]} [allowedPeers] Exact peer origins allowed as frame sources in the page CSP.
  * @param {string} [protocolName] Well-known protocol slug (default `nsdeploy`).
  * @param {string} [networkJsonPath] Extra public JSON path (e.g. `/<network>.network.json`).
  * @param {boolean} [framableBridge] Keep `/bridge/*` framable for cross-origin callers (default true).
  * @returns {string}
  */
 export function buildHeadersFile(allowedPeers = [], protocolName = 'nsdeploy', networkJsonPath = '', framableBridge = true) {
-  // `allowedPeers` is retained for call-site compatibility; bridge reads are
-  // open to `callerOrigins: ["*"]`, so the block itself is origin-agnostic.
-  void allowedPeers;
+  const frameSources = ["'self'"];
+  for (const peer of Array.isArray(allowedPeers) ? allowedPeers : []) {
+    try {
+      const origin = new URL(peer).origin;
+      if (!frameSources.includes(origin)) frameSources.push(origin);
+    } catch {
+      // Invalid peer hints are ignored; resolveOrigins validates configured origins.
+    }
+  }
   const lines = [];
 
   lines.push('/*');
@@ -137,7 +143,7 @@ export function buildHeadersFile(allowedPeers = [], protocolName = 'nsdeploy', n
   lines.push(
     "  Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
     + "img-src 'self' data:; font-src 'self'; connect-src 'self' https: http:; "
-    + "frame-src 'self' https: http:; worker-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'",
+    + `frame-src ${frameSources.join(' ')}; worker-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'`,
   );
   lines.push('');
 

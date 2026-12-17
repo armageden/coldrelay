@@ -78,6 +78,8 @@ export interface CarrierQuote {
   transitHours: number;
   tempBandSupported: TempBand[];
   predictedExcursionHours: number;
+  /** Free slots on this leg; when present, 0 or invalid fails closed. */
+  slotsAvailable?: number;
 }
 
 /** One settled lot allocation inside a coalition. */
@@ -95,6 +97,8 @@ export interface CoalitionAllocation {
 export type RejectionReason =
   | 'INVALID_WEIGHTS'
   | 'INVALID_RESERVE_FLOOR'
+  | 'INVALID_CARRIER_QUOTE'
+  | 'INPUT_LIMIT_EXCEEDED'
   | 'TRANSIT_EXCEEDED'
   | 'THERMAL_BAND_MISMATCH'
   | 'EXCURSION_EXCEEDED'
@@ -180,7 +184,7 @@ export interface ReceiptPayload {
   expiresAt: string;
 }
 
-/** A tamper-evident receipt: canonical digest plus an ephemeral P-256 signature. */
+/** A self-signed local integrity receipt: canonical digest plus an ephemeral P-256 signature. */
 export interface SignedReceipt {
   payload: ReceiptPayload;
   digestHex: string;

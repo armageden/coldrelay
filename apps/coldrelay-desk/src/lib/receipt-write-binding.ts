@@ -19,6 +19,14 @@ function receiptContext(receipt: unknown) {
   return { payload, plan, exactPrices, allocations };
 }
 
+/**
+ * Bind a persisted peer write to the signed receipt's plan and prices.
+ *
+ * `args.expectedVersion` is intentionally NOT receipt-bound: it tracks the peer's
+ * local version and is advanced on unconfirmed siblings after a same-receipt hold
+ * is confirmed. The peer itself rejects stale versions, so the UI claim about
+ * tamper detection covers only the fields checked below.
+ */
 function holdMatchesAllocation(write: PlainRecord, allocationValue: unknown, mandateHash: unknown): boolean {
   const allocation = record(allocationValue);
   const args = record(write.args);

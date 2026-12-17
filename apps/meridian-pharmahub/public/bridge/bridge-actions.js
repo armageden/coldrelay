@@ -28,6 +28,7 @@ export class BridgeActions {
   static registerActions(actions, store = createStore()) {
     actions.register(BridgeActions.catalogAction(store));
     actions.register(BridgeActions.sealedOffersAction(store));
+    actions.register(BridgeActions.resetDemoStateAction(store));
     actions.register(WriteWindow.definition(store));
   }
 
@@ -119,6 +120,31 @@ export class BridgeActions {
         additionalProperties: false,
       },
       execute: (args) => BridgeActions.attachEdgeFloors(store.getSealedOffers(args), args?.sku),
+    };
+  }
+
+  /**
+   * Administrative local demo reset, called only by the desk's Reset Demo control.
+   *
+   * Declared `effect: 'read'` so the vendored bridge allows it to run in the hidden
+   * partner iframe; it is not a business write and is never exposed via agentTools.
+   */
+  static resetDemoStateAction(store) {
+    return {
+      name: 'reset_demo_state',
+      description: 'Reset this peer origin\'s local demo inventory, holds and version to the seeded baseline. Administrative demo reset for the ColdRelay desk only.',
+      effect: 'read',
+      availability: 'bridge',
+      callerOrigins: BridgeActions.SEALED_CALLERS,
+      inputSchema: {
+        type: 'object',
+        properties: {},
+        additionalProperties: false,
+      },
+      execute: () => {
+        const state = store.resetDemoState();
+        return { ok: true, version: state.version };
+      },
     };
   }
 }

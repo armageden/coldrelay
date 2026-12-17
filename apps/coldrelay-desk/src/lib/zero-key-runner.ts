@@ -147,8 +147,8 @@ export function scrollConsentCardIntoView(peer: Peer): () => void {
   return () => observer?.disconnect();
 }
 
-const MAX_OFFERS_PER_BUNDLE = 200;
-const MAX_CARRIER_QUOTES = 200;
+const MAX_OFFERS_PER_BUNDLE = 16;
+const MAX_CARRIER_QUOTES = 16;
 const SAFE_ID_PATTERN = /^[A-Za-z0-9_-][A-Za-z0-9._:-]{0,63}$/;
 
 function safeId(value: unknown): value is string {
@@ -312,6 +312,56 @@ export async function runZeroKeyFederation(
     injectRoguePeer(desk);
   }
   return connected > 0 ? desk.solve() : null;
+}
+
+export interface ResetPeerResult {
+  role: string;
+  origin: string;
+  ok: boolean;
+  error?: string;
+}
+
+/**
+ * Reset each peer origin's browser-local demo state through its desk-only bridge.
+ * Collects per-peer failures so one unreachable peer does not block the other two.
+ */
+export async function resetPeerDemoStates(
+  peers: Peer[] = PEERS,
+  deps: ZeroKeyDeps = {},
+): Promise<ResetPeerResult[]> {
+  const ActionBridgeClient = await resolveActionBridgeClient(deps);
+  const fetchManifest = await resolveFetchManifest(deps);
+  const results: ResetPeerResult[] = [];
+  for (const peer of peers) {
+    try {
+      const { manifest, base } = await fetchManifest(peer.origin);
+      const bridgeUrl = `${String(base || peer.origin).replace(/\/$/, '')}/bridge/action-bridge.html`;
+      const client = new ActionBridgeClient(bridgeUrl, manifest?.brand || peer.label);
+      try {
+        await client.connect();
+        const result = await client.request('execute', {
+          name: 'reset_demo_state',
+          args: {},
+          requestId: crypto.randomUUID(),
+        });
+        if (result && typeof result === 'object' && result.ok === true) {
+          results.push({ role: peer.role, origin: peer.origin, ok: true });
+        } else {
+          results.push({ role: peer.role, origin: peer.origin, ok: false, error: 'Peer refused demo reset.' });
+        }
+      } finally {
+        client.dispose();
+      }
+    } catch {
+      results.push({
+        role: peer.role,
+        origin: peer.origin,
+        ok: false,
+        error: `${peer.label} did not reset; reload that peer and reset it there.`,
+      });
+    }
+  }
+  return results;
 }
 
 /**

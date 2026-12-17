@@ -10,7 +10,7 @@ symbols:
   - CoalitionStore
   - solveCoalitions
   - buildSanitizedPeerRequest
-last_verified: 2026-12-16
+last_verified: 2026-12-17
 ---
 
 **Back:** [00-overview](./00-overview.md)
@@ -39,7 +39,10 @@ blob, which is slow, lossy, and easy to get wrong. The sealed peer floors
 request, and floors must not reach public `/mcp`, receipts, or rendered UI. The
 buyer's `sly_data` (`maxBudgetUsd`, `minRemainingShelfLifeDays`, weights,
 `patientCohortNote`) stays out of peer requests, but mandate values passed to
-`set_mandate` are visible to the selected LLM provider in Flow 2. After a sealed
+`set_mandate` are visible to the selected LLM provider in Flow 2. Flow 2 consent
+and remote session peer request text are rewritten to the fixed sanitized line
+before any peer contact, while peer-provided action descriptions/schemas are
+replaced with trusted definitions and peer errors become generic. After a sealed
 read, the desk's JS heap also holds floors for solving. Flow 2 sends chat history,
 tool definitions, calls, and results to the selected provider; peer-read results
 pass through `stripSealedReserves` and read-specific allowlists before returning to
@@ -55,10 +58,19 @@ confidentiality from the provider. See `README.md` for the full boundary.
   over the mandate vault and the stored bundles, then returns only a floor-free
   `publicSummary`, the Pareto count, and the winner's contacts/cost.
 - The local `get_desk_state` tool exposes the SKU, required units, temperature
-  band, transit ceiling, and version to the same-origin assistant; the bridge
-  action's sanitized `execute` omits `requiredUnits`, and
-  `buildSanitizedPeerRequest` also omits unit counts and mandate secrets. Every
-  peer query is `< 140` characters.
+  band, transit ceiling, and version to the same-origin assistant; the desk ships
+  no public bridge action module, so its generated bridge catalog is empty.
+  `buildSanitizedPeerRequest` omits unit counts and mandate secrets; Zero-Key and
+  Flow 2 both use its fixed `< 140`-character line for peer requests.
+- `AssistantMount.installFlow2Guards` patches the booted engine object without
+  editing the vendored runtime: network consent `requestText` and remote session
+  `user_message.text` are replaced with the sanitized line, unknown origins/refs
+  fail closed, remote action definitions are replaced with trusted fixed schemas
+  for the known bridge actions (unknown actions are withheld), and peer-origin
+  errors become a generic message. Peer agent instructions and replies remain
+  untrusted data.
+- `normalizeWeights` allocates four weights in deterministic millionths so
+  adversarial decimal inputs cannot yield a negative weight.
 - Both `set_mandate` and `commit_coalition_hold` declare `effect: 'irreversible'`.
   The former edits the private mandate; the latter is guarded by read-only
   `checkCommit`, rejects dominated candidates, and seals a WebCrypto receipt.
@@ -97,18 +109,23 @@ confidentiality from the provider. See `README.md` for the full boundary.
   `knownPeerVersions`. The ledger enables writes only after receipt
   verification and keeps confirmed, invalid, and expired controls disabled.
   Receipt verification also rebinds every attached write to the signed payload
-  (`writeMatchesReceipt` / `writesMatchReceipt`): altered `args` or `request`
-  values, missing/extra/duplicate rows, or a wrong hub/lot/price/freight fail
-  closed with a tampered badge and disabled buttons.
+  (`writeMatchesReceipt` / `writesMatchReceipt`): altered bound fields
+  (hub/lot/units/price/freight/mandateHash/request), missing/extra/duplicate rows,
+  or a wrong hub/lot/price/freight fail closed with a tampered badge and disabled
+  buttons. `args.expectedVersion` is intentionally not bound because it advances
+  when a sibling hold is confirmed; the peer rejects stale versions.
   Persisted desk versions must be non-negative integers; invalid versions reset
-  to `1`.
+  to `1`. Receipts are self-signed local integrity seals; a fresh-key re-sign still
+  verifies, so they are not authenticity proofs or peer countersignatures.
 - Receipt sealing and verification require every unit, freight, line, computed,
   and total cent value to be a `Number.isSafeInteger`, so an overflowing
   `unitCents * units` can never seal.
 - Reset clears `knownPeerVersions` because resetting a peer can restore its
-  version to 1. When a peer refusal supplies a valid integer `currentVersion`,
-  the target and unconfirmed same-receipt sibling writes adopt it so the visitor
-  can retry without re-solving.
+  version to 1. The desk Reset Demo control calls each peer's desk-only
+  `reset_demo_state` bridge action so desk and peer browser-local state reset
+  together. When a peer refusal supplies a valid integer `currentVersion`, the
+  target and unconfirmed same-receipt sibling writes adopt it so the visitor can
+  retry without re-solving.
 
 ## Change Impact
 

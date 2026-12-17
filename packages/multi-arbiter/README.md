@@ -8,7 +8,8 @@ split**, then applies a **1:1 aggregate buyer-vs-coalition Nash score** across
 1- and 2-hub candidates. The score is the buyer utility times the coalition's
 equal-share surplus, not a multi-party Nash product over every supplier and
 carrier party.
-It returns a **4D Pareto frontier** plus a tamper-evident **WebCrypto** receipt.
+It returns a **4D Pareto frontier** plus a browser-local self-signed **WebCrypto**
+integrity receipt (not an authenticity proof or peer countersignature).
 
 Everything in `packages/multi-arbiter/src/` is browser-safe ESM — no Node-only imports — so the same
 code runs in a Web Worker, a Cloudflare Pages origin, or `node --test`.
@@ -51,6 +52,17 @@ if (result.feasible) {
   coerced to zero, and the solve is infeasible if no valid coalition remains.
 - A leg slower than `mandate.maxTransitHours` is never a candidate and is reported
   as `TRANSIT_EXCEEDED` instead of disappearing silently.
+- Carrier quotes must match `hubsCovered.length` with `kind` (`single` = 1,
+  `consolidated` = 2); malformed kind or slot values fail as
+  `INVALID_CARRIER_QUOTE`, and a present `slotsAvailable` of `0` fails as
+  `CAPACITY_INSUFFICIENT`.
+- `SOLVER_LIMITS` bounds total supplier offers (32), carrier quotes (16), split
+  sizes (128), raw coalitions (1200), and candidates (600); exceeding an input or
+  enumeration bound fails closed with `INPUT_LIMIT_EXCEEDED`. The ten
+  `RejectionReason` codes are `INVALID_WEIGHTS`, `INVALID_RESERVE_FLOOR`,
+  `INVALID_CARRIER_QUOTE`, `INPUT_LIMIT_EXCEEDED`, `TRANSIT_EXCEEDED`,
+  `THERMAL_BAND_MISMATCH`, `EXCURSION_EXCEEDED`, `SHELF_LIFE_EXPIRED`,
+  `BUDGET_INSUFFICIENT`, and `CAPACITY_INSUFFICIENT`.
 - The price split is bilateral and cost-weighted `(2·wCost):1`: for positive
   spread, it settles at `maxSurplus / (1 + 2 * wCost)`. This is distinct from
   coalition ranking, which scores the buyer against the aggregate coalition with
@@ -63,8 +75,9 @@ if (result.feasible) {
   lot IDs use the offer from the highest bundle `version`.
 - Split allocations search 10% unit steps, cumulative lot-cap boundaries across
   reserve/midpoint/settled/list/freshness orderings, and exact budget boundaries.
-  This is a bounded heuristic candidate set, not an exhaustive search or a
-  guarantee of a global optimum.
+  `requiredUnits <= 32` also enumerates every integer split size. Above that this
+  is a bounded heuristic candidate set, not an exhaustive search or a guarantee of
+  a global optimum.
 - `totalCostUsd` is the exact integer-cent sum of the allocation and freight
   lines; if cent rounding crosses budget, the common surplus moves down to the
   prior feasible cent step rather than only clamping the displayed total.
@@ -84,9 +97,10 @@ receipt arithmetic are checked to the cent.
 
 `hashMandate` is a synchronous deterministic djb2 stable id for correlation, not
 a cryptographic hash. The cryptographic digest is `digestHex`: SHA-256 over the
-canonical receipt payload. The seal is browser/local tamper evidence with an
-ephemeral key; it is not a peer countersignature or proof that a peer accepted
-the write.
+canonical receipt payload. The seal is self-signed local integrity with an
+ephemeral key whose public JWK travels inside the receipt; anyone with state access
+can replace the payload and re-sign it so verification still passes. It is not an
+authenticity proof, peer countersignature, or proof that a peer accepted the write.
 
 ## Exports
 
@@ -96,7 +110,7 @@ the write.
 - `COLDCHAIN_CATALOG: Record<SkuId, CatalogSku>` (4 WHO/CDC-grounded SKUs)
 - `CATALOG_SKUS: SkuId[]`
 - `isCatalogSku(id: string): id is SkuId`
-- `canonicalJson`, `sha256Hex`, `hashMandate`, `weightsValid`, `NASH_ALPHA`
+- `canonicalJson`, `sha256Hex`, `hashMandate`, `weightsValid`, `NASH_ALPHA`, `SOLVER_LIMITS`
 - All types from `packages/multi-arbiter/src/types.ts`
 
 ## Privacy boundary

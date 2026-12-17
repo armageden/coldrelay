@@ -240,7 +240,7 @@ test('buildHeadersFile anti-frames pages while preserving bridge framing and wor
     );
     assert.deepEqual(
       headerValues(output, path, 'Content-Security-Policy'),
-      ["default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' https: http:; frame-src 'self' https: http:; worker-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"],
+      ["default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' https: http:; frame-src 'self' https://nordic-biovault.pages.dev; worker-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"],
       `${path} must deny framing and prevent embedded objects/base-uri rewriting`,
     );
   }
@@ -274,7 +274,7 @@ test('buildHeadersFile keeps the desk anti-framed on /bridge/* when framableBrid
     assert.deepEqual(headerValues(output, path, 'X-Frame-Options'), ['DENY'], `${path} stays anti-framed`);
     assert.deepEqual(
       headerValues(output, path, 'Content-Security-Policy'),
-      ["default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' https: http:; frame-src 'self' https: http:; worker-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"],
+      ["default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' https: http:; frame-src 'self'; worker-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"],
       `${path} keeps the global anti-framing CSP`,
     );
   }

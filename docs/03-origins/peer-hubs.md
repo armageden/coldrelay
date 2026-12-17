@@ -43,7 +43,7 @@ symbols:
   - resetDemoState
   - BridgeActions
   - WriteWindow
-last_verified: 2026-12-16
+last_verified: 2026-12-17
 ---
 
 **Back:** [00-overview](./00-overview.md)
@@ -87,8 +87,13 @@ Registered by `BridgeActions.registerActions` in each hub's
   `callerOrigins: ["__ORIGIN_DESK__"]` (never `"*"`). Defined by
   `WriteWindow.definition` in `apps/nordic-biovault/public/bridge/write-window.js:27-34`
   (and the Meridian twin), registered by `BridgeActions.registerActions` in
-  `apps/nordic-biovault/public/bridge/bridge-actions.js:28-32`; it renders the
+  `apps/nordic-biovault/public/bridge/bridge-actions.js`; it renders the
   confirmation window.
+- `reset_demo_state({})` — desk-only administrative demo reset (`effect: "read"` so the
+  vendored bridge allows it in the hidden partner iframe, `availability: "bridge"`,
+  `callerOrigins: ["__ORIGIN_DESK__"]`). Calls `store.resetDemoState()` and returns
+  `{ ok: true, version: 1 }`. It is deliberately absent from `actions.agentTools`, so
+  no LLM can invoke it; the desk's `Reset Demo` control calls it on all three peers.
 
 ## Invariants & Behavior
 
@@ -168,7 +173,7 @@ Registered by `BridgeActions.registerActions` in each hub's
   `$0.01`, or `units > unitsAvailable` is refused the same way. Every refusal
   returns `{ ok: false, reason }` and changes nothing; a valid hold decrements
   the lot, bumps `version`, and records a `holdCode`.
-- **Reset.** `resetDemoState()` restores `INITIAL_LOTS`, clears holds, and resets the version.
+- **Reset.** `resetDemoState()` restores `INITIAL_LOTS`, clears holds, and resets the version. The desk `Reset Demo` control calls each peer's `reset_demo_state` bridge action so desk and peer browser-local state reset together; peers expose their own `Reset Demo State` button for manual recovery.
 - **Confirmation popup.** `WriteWindow.showForm()` adds a viewport meta tag when
   absent, replaces the body with only its header and form, and cancels an unfinished
   write on `pagehide`. `.panel p` wraps long mandate hashes.
@@ -204,6 +209,9 @@ Registered by `BridgeActions.registerActions` in
   only after `404`; other failures fail closed. The edge request carries
   `X-ColdRelay-Bridge: 1`, and the resolved value is passed to `checkDispatch` as
   `resolvedFloor`.
+- `reset_demo_state({})` — desk-only administrative reset identical to the hub action,
+  restoring lanes, dispatches, and version 1 through the hidden bridge. It is not in
+  `actions.agentTools`.
 
 `CarrierStore` (`apps/cryoroute-carrier/public/js/carrier-store.js`) mirrors the
 hub shape: one shared store across the page, `SiteActions` and the bridge; a
@@ -227,7 +235,8 @@ tool arguments. The browser suite checks the 390px Pareto disclosure and popup w
 - **Hits:** `apps/<hub>/tests/peer.test.mjs` and
   `apps/cryoroute-carrier/tests/carrier.test.mjs` assert the lot/leg numbers, the
   catalog/sealed-offer/quote shapes, hold and dispatch semantics, bridge
-  `callerOrigins`, edge-worker gates, floor hydration, and `/mcp` validation;
+  `callerOrigins`, the desk-only `reset_demo_state` action, edge-worker gates, floor
+  hydration, and `/mcp` validation;
   `apps/<peer>/public/_worker.js` owns the edge floor gate and public MCP facade;
   `apps/<peer>/public/agent-manifest.json` advertises that facade;
   `apps/<peer>/index.html` and `apps/<peer>/styles.css` own the mobile table

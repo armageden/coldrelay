@@ -18,7 +18,7 @@ import {
 } from '../vendor/multi-arbiter/index.js';
 
 const STORAGE_KEY = 'coldrelay.desk.v1';
-const MAX_PEER_ITEMS = 200;
+const MAX_PEER_ITEMS = 16;
 const SAFE_ID_PATTERN = /^[A-Za-z0-9_-][A-Za-z0-9._:-]{0,63}$/;
 
 function safeId(value) {
@@ -106,21 +106,30 @@ function solveSalt() {
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`;
 }
 
-/** Clamp each weight to >= 0 and rescale the four to sum to exactly 1. */
+/** Deterministically normalize four non-negative weights to exact millionth shares summing to 1. */
 export function normalizeWeights(data) {
-  const raw = WEIGHT_KEYS.map((key) => Math.max(0, Number(data[key]) || 0));
+  const raw = WEIGHT_KEYS.map((key) => {
+    const value = Number(data[key]);
+    return Number.isFinite(value) ? Math.max(0, value) : 0;
+  });
   const sum = raw.reduce((total, value) => total + value, 0);
   if (!(sum > 0)) {
     for (const key of WEIGHT_KEYS) data[key] = 0.25;
     return data;
   }
-  let accounted = 0;
+  const target = 1_000_000;
+  const exact = raw.map((value) => (value / sum) * target);
+  const units = exact.map((value) => Math.floor(value));
+  let remaining = target - units.reduce((total, value) => total + value, 0);
+  const order = exact
+    .map((value, index) => ({ index, fraction: value - units[index] }))
+    .sort((left, right) => right.fraction - left.fraction || left.index - right.index);
+  for (let index = 0; remaining > 0; index += 1, remaining -= 1) {
+    units[order[index % order.length].index] += 1;
+  }
   WEIGHT_KEYS.forEach((key, index) => {
-    if (index === WEIGHT_KEYS.length - 1) return;
-    data[key] = Math.round((raw[index] / sum) * 1e6) / 1e6;
-    accounted += data[key];
+    data[key] = units[index] / target;
   });
-  data[WEIGHT_KEYS[WEIGHT_KEYS.length - 1]] = Math.round((1 - accounted) * 1e6) / 1e6;
   return data;
 }
 
@@ -254,6 +263,57 @@ export function buildSanitizedPeerRequest(mandate, peerRole) {
     return `Quote ${mandate.requiredTempBand} cold route under ${mandate.maxTransitHours}h`;
   }
   return `Sealed offer for ${mandate.sku} in ${mandate.requiredTempBand}`;
+}
+
+const PEER_NETWORK_ROLES = Object.freeze({
+  nordic_biovault: 'nordic',
+  meridian_pharmahub: 'meridian',
+  cryoroute_carrier: 'cryoroute',
+});
+
+const PEER_LABEL_ROLES = Object.freeze({
+  'nordic biovault': 'nordic',
+  'meridian pharmahub': 'meridian',
+  'cryoroute carrier': 'cryoroute',
+});
+
+/** Map a peer origin, host:port, or display label to its ColdRelay role. */
+export function peerRoleForOrigin(originOrHost) {
+  const raw = String(originOrHost || '').trim();
+  if (!raw) return null;
+  const label = PEER_LABEL_ROLES[raw.toLowerCase()];
+  if (label) return label;
+  let host;
+  try {
+    host = new URL(raw).host.toLowerCase();
+  } catch {
+    host = raw.toLowerCase().replace(/^https?:\/\//, '').replace(/\/.*$/, '');
+  }
+  if (host.includes('nordic-biovault') || host === 'localhost:8081') return 'nordic';
+  if (host.includes('meridian-pharmahub') || host === '[::1]:8082' || host === '::1:8082') return 'meridian';
+  if (host.includes('cryoroute-carrier') || host === '127.0.0.1:8083') return 'cryoroute';
+  return null;
+}
+
+/** Map a remote network ref like `<origin>/nordic_biovault` (or an origin) to its role. */
+export function peerRoleForNetworkRef(ref) {
+  const raw = String(ref || '').trim();
+  if (!raw) return null;
+  try {
+    const path = new URL(raw).pathname;
+    const segment = path.split('/').filter(Boolean).pop()?.toLowerCase();
+    if (segment && PEER_NETWORK_ROLES[segment]) return PEER_NETWORK_ROLES[segment];
+  } catch {
+    const segment = raw.split('/').filter(Boolean).pop()?.toLowerCase();
+    if (segment && PEER_NETWORK_ROLES[segment]) return PEER_NETWORK_ROLES[segment];
+  }
+  return peerRoleForOrigin(raw);
+}
+
+/** Build the fixed sanitized request for a peer origin/ref, or null for an unknown target. */
+export function sanitizePeerRequestFor(mandate, target) {
+  const role = peerRoleForNetworkRef(target) || peerRoleForOrigin(target);
+  return role ? buildSanitizedPeerRequest(mandate, role) : null;
 }
 
 /** hostname -> desk role, for the peer write buttons. */

@@ -16,9 +16,9 @@
 ## Global Constraints
 
 - **Spec pin:** `cognizant-ai-labs/agentic-web` @ `973af218c654c3da30b013b7361a5f002bad2f94`; **never** edit files inside `runtime/`.
-- **4 distinct origins:** Production uses 4 separate `*.pages.dev` origins (configurable via `COLDRELAY_ORIGINS`); local dev uses `127.0.0.1:8080`, `localhost:8081`, `[::1]:8082`, `127.0.0.2:8083`.
+- **4 distinct origins:** Production uses 4 separate `*.pages.dev` origins (configurable via `COLDRELAY_ORIGINS`); local dev uses `127.0.0.2:8080`, `localhost:8081`, `[::1]:8082`, `127.0.0.1:8083`.
 - **Turn budget:** Max `4` partner calls, `1` per partner network, `24` agent calls, `90s` timeout; use plain `request` delegation (no AAOSA) and `<= 2` agents per site.
-- **Privacy invariant:** Buyer `sly_data` (`maxBudgetUsd`, `minShelfLifeDays`, weights, `patientCohortNote`) never leaves `coldrelay-desk`. Peer `floorUnitPrice` / `freightFloorUsd` stay in `sealedForArbiter` fields and never enter LLM prompts or rendered buyer UI.
+- **Privacy invariant (current boundary):** Buyer `sly_data` fields are omitted from Zero-Key peer requests and Flow 2 peer requests are rewritten to the fixed sanitized `<140`-character line before the peer session runs; the selected Flow 2 LLM provider still receives chat, tool calls, and `set_mandate` values. Reserve floors stay out of LLM-facing results and rendered UI, but the desk JS heap holds them for solving; the browser header gate is not confidentiality against non-browser clients (`README.md`).
 - **Module URL identity:** `site-actions.js` and `bridge/bridge-actions.js` must load from one exact unhashed URL (no `?v=` query) so page and runtime never split module state.
 - **Docs sync invariant:** Every task updates affected `docs/` pages and passes `python3 scripts/docs-check.py --sync-overviews --strict --diff`.
 

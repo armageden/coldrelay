@@ -1,8 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 
-import { BridgeActions } from '../public/bridge/bridge-actions.js';
 import { SCENARIO_PRESETS, ColdRelayDesk, buildSanitizedPeerRequest, createDesk, round2, desk } from '../public/js/desk-store.js';
 import { applyVaultNumberInput, parseVaultNumber, skuMandatePatch } from '../src/components/mandate-vault.ts';
 import { coalitionDelta } from '../src/components/pareto-chart.ts';
@@ -1031,37 +1030,14 @@ test('AssistantMount.wrapExecute strips floorUnitPrice and freightFloorUsd while
   desk.resetDemoState();
 });
 
-test('get_desk_state bridge action omits lastSummary and nashProduct', () => {
-  const d = solveInsulin();
-  const bridgeDefs = new Map();
-  BridgeActions.registerActions({ register: (definition) => bridgeDefs.set(definition.name, definition) }, d);
-  const getDeskState = bridgeDefs.get('get_desk_state');
-  assert.ok(getDeskState);
-  assert.deepEqual(BridgeActions.CALLERS, [], 'the buyer desk is not a cross-origin data source');
-  assert.deepEqual(getDeskState.callerOrigins, []);
-  assert.equal(getDeskState.availability, 'local-only');
-  assert.ok(!getDeskState.callerOrigins.includes('*'));
-
-  const beforeSolve = getDeskState.execute({});
+test('desk publishes no cross-origin bridge actions', () => {
+  const manifest = JSON.parse(readFileSync(new URL('../public/agent-manifest.json', import.meta.url), 'utf8'));
   assert.deepEqual(
-    Object.keys(beforeSolve).sort(),
-    ['maxTransitHours', 'peersConnected', 'requiredTempBand', 'sku', 'solved', 'version'],
+    [...manifest.actions.agentTools].sort(),
+    ['commit_coalition_hold', 'get_desk_state', 'set_mandate', 'solve_coalition'],
   );
-  assert.equal(beforeSolve.solved, false);
-  assert.doesNotMatch(getDeskState.description, /required units/i);
-
-  d.solve();
-  const afterSolve = getDeskState.execute({});
-  assert.deepEqual(
-    Object.keys(afterSolve).sort(),
-    ['maxTransitHours', 'peersConnected', 'requiredTempBand', 'sku', 'solved', 'version'],
-  );
-  assert.equal(afterSolve.solved, true);
-  assert.equal('lastSummary' in afterSolve, false, 'lastSummary must not cross the public bridge');
-  const json = JSON.stringify(afterSolve);
-  assert.ok(!json.includes('nashProduct'));
-  assert.ok(!json.includes('unitsByHub'));
-  assert.ok(!json.includes('NB-INS-01'));
+  assert.equal(existsSync(new URL('../public/bridge/bridge-actions.js', import.meta.url)), false,
+    'the desk must not ship a bridge action module for foreign callers');
 });
 
 test('AssistantMount.ingestReceipts rejects spoofed supplier bundle and offer pickup hubs', () => {
@@ -1171,7 +1147,7 @@ test('AssistantMount sanitizers drop control text and sanitize receipt errors', 
     error: 'bad\u0000text\nnext',
     result: {},
   }], []);
-  assert.equal(sanitized[0].error, 'bad text next');
+  assert.equal(sanitized[0].error, 'Partner action failed.', 'unknown actions never echo peer text to the model');
 });
 
 test('ingestReceipts reports pickupHub mismatches without echoing peer text', () => {

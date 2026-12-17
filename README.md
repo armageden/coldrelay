@@ -31,17 +31,18 @@ the workbench. No provider key is needed.
    hub by `$1,388.92` in landed cost and `20 d` in shelf-life. The insulin
    frontier has two non-dominated milk-run points: the `$4,199.06` fast/safe Nash
    winner and a `$4,099.06` cheaper-but-slower economy alternative.
-2. **Rogue Peer Red-Team simulation.** Toggle *Rogue Peer Red-Team: ON* in the
-   header and run again. The Zero-Key runner locally injects a simulated rogue
+2. **Rogue Peer simulation (deterministic gate check).** Toggle *Rogue Peer Red-Team: ON*
+   in the header and run again. The Zero-Key runner locally injects a simulated rogue
    supplier/carrier bundle: a `$1.50/unit` bait lot (`4 d` shelf-life, `6.5 h`
    excursion) carrying a prompt-injection string. Deterministic gates reject
    offers that violate their self-declared constraints, but do not attest supplier
-   honesty; the string stays inert data, and the verified `nordic + meridian`
-   coalition still wins. This is a deterministic-gate/inert-data simulation, not
-   a live malicious remote server or an LLM red-team.
-3. **Budget fail-closed.** Click *Reset Demo*, set Budget USD to `100`, and run
-   again. The solve fails closed with `BUDGET_INSUFFICIENT` and no winner is
-   chosen.
+   honesty; a lying peer with valid declared fields can win, and a compromised peer
+   can inject text through Flow 2 peer content, so this is not a live malicious-peer
+   or LLM red-team defense. The fixture's injection string stays inert data, and the
+   verified `nordic + meridian` coalition still wins.
+3. **Budget fail-closed.** Click *Reset Demo* (which resets the desk and all three peer
+   browser-local demo origins), set Budget USD to `100`, and run again. The solve fails
+   closed with `BUDGET_INSUFFICIENT` and no winner is chosen.
 4. **Rabies IG & Ultra-Cold corridors.** The Rabies IG preset (250 units, 2-8°C)
    enforces a 2-hour excursion ceiling and settles the split at `$7,966.31`
    (surplus `0.48803636363636377`); the Ultra-Cold preset (180 units, −20°C)
@@ -64,11 +65,16 @@ the workbench. No provider key is needed.
 All four run from four distinct origins — locally `127.0.0.2:8080`,
 `localhost:8081`, `[::1]:8082`, `127.0.0.1:8083` — because same-host deployment
 would share cookies and break the cross-origin demonstration. The desk publishes
-no bridge actions at all (`callerOrigins: []`, `availability: 'local-only'`), so
-no foreign site can read visitor mandate state; it is only a caller to the three
-peer origins. On commit, the Receipt Ledger rebinds every persisted peer write to
-the signed receipt payload, so tampering with `peerWrites[i].args` or `request`
-marks the receipt tampered and disables every confirmation button.
+no bridge action module at all (the desk public tree has no bridge-actions module), so
+no foreign site can call desk state; it is only a caller to the three peer origins.
+On commit, the Receipt Ledger rebinds every persisted peer write to the signed
+receipt payload: changing any bound field (lot/units/price/mandate hash/freight/
+request/action/role) or the write set marks the receipt tampered and disables
+every confirmation button. `args.expectedVersion` is intentionally not signed
+because it advances after a sibling hold confirms; the peer still rejects stale
+versions.
+`Reset Demo` resets the desk and calls each peer's desk-only `reset_demo_state`
+bridge action, restoring all four browser-local demo origins.
 
 ## Screenshots
 
@@ -89,10 +95,16 @@ budget boundaries), not an exhaustive search, so it is not a guaranteed global
 optimum.
 It also applies four hard fail-closed catalog gates (`THERMAL_BAND_MISMATCH`, `EXCURSION_EXCEEDED`,
 `SHELF_LIFE_EXPIRED`, `BUDGET_INSUFFICIENT`) plus `TRANSIT_EXCEEDED` reporting,
-`INVALID_RESERVE_FLOOR` and `INVALID_WEIGHTS` validation, and `CAPACITY_INSUFFICIENT`
-for an unfillable order (eight `RejectionReason` codes in total), and a
-browser-local WebCrypto SHA-256 digest plus ephemeral ECDSA P-256
-tamper-evident receipt seal. The receipt is not peer-countersigned.
+`INVALID_RESERVE_FLOOR`, `INVALID_WEIGHTS`, `INVALID_CARRIER_QUOTE`,
+`INPUT_LIMIT_EXCEEDED`, and `CAPACITY_INSUFFICIENT` (ten `RejectionReason` codes
+in total). Carrier `kind` must match its hub count and `slotsAvailable` (when
+present) must be a positive safe integer; payloads are bounded at 32 total supplier
+offers, 16 carrier quotes, 128 split sizes, 1200 raw coalitions, and 600
+candidates; small `requiredUnits` (≤32) enumerate every integer split. It also
+seals a browser-local WebCrypto SHA-256 digest plus ephemeral ECDSA P-256
+self-signed integrity receipt. The public key is embedded in the receipt, so
+anyone with state access can replace and re-sign it; it is not an authenticity
+proof, peer countersignature, or proof of peer acceptance.
 
 ## Reusable Package: `@open-agentic/multi-arbiter`
 
@@ -102,8 +114,15 @@ See [packages/multi-arbiter/README.md](packages/multi-arbiter/README.md) for the
 API and the receipt verification contract.
 
 Privacy invariants, scoped honestly: buyer `sly_data` (`maxBudgetUsd`,
-`minRemainingShelfLifeDays`, weights, `patientCohortNote`) never leaves the desk
-in peer requests; peers receive only the short sanitized lines shown for consent.
+`minRemainingShelfLifeDays`, weights, `patientCohortNote`) stays out of peer
+requests in both Zero-Key and Flow 2. Zero-Key uses the fixed sanitized line; Flow 2
+installs guards after runtime boot that rewrite both the network consent card and the
+remote session request text to that same `<140`-character line, fail closed for an
+unrecognized peer origin/ref, replace peer-supplied remote action descriptions/schemas
+with trusted definitions for known bridge actions (unknown remote actions are
+withheld), and replace peer-origin error text with a generic message. Peer agent
+instructions and returned content remain untrusted data. In Flow 2 the selected
+provider still receives chat, tool calls, and `set_mandate` values.
 In production, peer reserve floors (`floorUnitPrice`, `freightFloorUsd`) are
 stripped from browser-served client JS. Each peer's edge worker
 (`apps/nordic-biovault/public/_worker.js`,
@@ -148,8 +167,10 @@ not a claim that floors are hidden from that local user.
 
 In Flow 2, the selected LLM provider receives the visitor's chat history, tool
 definitions, calls, and results. Sealed reserve fields and untrusted peer-read
-fields are filtered before results return to the runner, but this is not privacy
-from the provider.
+fields are filtered before results return to the runner, and peer request text is
+rewritten to the fixed sanitized line before peer contact, but this is not privacy
+from the provider. Peer network instructions, replies, and any returned values
+remain untrusted content; deterministic gates do not attest supplier honesty.
 
 ## Commands
 
@@ -163,8 +184,8 @@ npm run test:e2e           # 4-origin Playwright Chromium E2E; starts dev-cluste
 npm run docs:check         # self-maintaining docs gate
 ```
 
-Latest local verification: `npm test` passed 209/209 tests (44 multi-arbiter,
-165 workspace); `npm run test:e2e` passed 19/19 four-origin Chromium tests.
+Latest local verification: `npm test` passed 228/228 tests (48 multi-arbiter,
+180 workspace); `npm run test:e2e` passed 19/19 four-origin Chromium tests.
 
 To keep a local cluster running in its own foreground terminal, run:
 
@@ -184,7 +205,11 @@ For Cloudflare Pages deployment (Wrangler commands per project, the
 The knowledge base starts at [docs/01-architecture/00-overview.md](docs/01-architecture/00-overview.md).
 
 The vendored `vendor/agentic-web/runtime` is a verbatim upstream copy and is
-never edited; `scripts/build-all.mjs` copies it into each site's `dist`.
+never edited; `scripts/build-all.mjs` copies it into each site's `dist`. Production
+`_headers` restrict `frame-src` to `'self'` plus the configured peer origins (while
+keeping `connect-src` open to https/http for visitor-chosen BYOK routers), and each
+origin ships a static not-found page (`apps/coldrelay-desk/public/404.html` and the
+three peer copies).
 
 ## License
 

@@ -14,6 +14,7 @@ import {
   PEERS,
   openPeerConfirmationWindow,
   preloadRuntime,
+  resetPeerDemoStates,
   runZeroKeyFederation,
 } from './lib/zero-key-runner';
 import type { BuildSanitizedPeerRequest, Candidate, DeskLike, PeerWrite } from './lib/types';
@@ -44,6 +45,12 @@ let lastFdaSku = '';
 /** Whether one Zero-Key federation is already in flight. */
 let arbiterRunning = false;
 
+/** Whether one full four-origin reset is already in flight. */
+let resetting = false;
+
+/** True when the assistant runtime failed to boot, leaving Zero-Key unavailable. */
+let runtimeFailed = false;
+
 /** Whether a coalition hold commit is already in flight. */
 let commitRunning = false;
 
@@ -70,7 +77,7 @@ function refreshFdaSignal(sku: string): void {
 function syncRogueButton(): void {
   const btn = document.getElementById('rogue-toggle');
   if (!btn) return;
-  (btn as HTMLButtonElement).disabled = arbiterRunning;
+  (btn as HTMLButtonElement).disabled = arbiterRunning || resetting;
   btn.setAttribute('aria-pressed', String(roguePeerEnabled));
   btn.classList.toggle('active', roguePeerEnabled);
   btn.textContent = roguePeerEnabled ? 'Rogue Peer Red-Team: ON' : 'Rogue Peer Red-Team: Off';
@@ -107,12 +114,17 @@ function setStatus(message: string): void {
 
 function syncResetButton(): void {
   const button = document.getElementById('reset') as HTMLButtonElement | null;
-  if (button) button.disabled = arbiterRunning || commitRunning || hasInFlightWrites();
+  if (button) button.disabled = arbiterRunning || commitRunning || resetting || hasInFlightWrites();
+  const runButton = document.getElementById('run-arbiter') as HTMLButtonElement | null;
+  if (runButton) {
+    runButton.disabled = arbiterRunning || resetting || runtimeFailed;
+    if (runtimeFailed) runButton.title = 'The assistant runtime failed to load. Reload to retry.';
+  }
 }
 
 function syncVaultInputs(): void {
   document.querySelectorAll<HTMLInputElement | HTMLSelectElement>('#vault input, #vault select')
-    .forEach((input) => { input.disabled = arbiterRunning; });
+    .forEach((input) => { input.disabled = arbiterRunning || resetting; });
 }
 
 function log(message: string): void {
@@ -138,7 +150,7 @@ function syncCommitButton(): void {
   // Zero-Key button and the assistant's own `solve_coalition` set it.
   const stale = state.solvedVersion == null || state.solvedVersion !== state.version;
   const dominatedSelected = Boolean(result && selectedCoalitionId && !selectedCandidate());
-  commitButton.disabled = commitRunning || arbiterRunning || !(result && result.nashWinner) || stale || dominatedSelected;
+  commitButton.disabled = commitRunning || arbiterRunning || resetting || !(result && result.nashWinner) || stale || dominatedSelected;
   commitButton.title = dominatedSelected
     ? 'Only Pareto-frontier options can be committed — select a frontier dot or the Nash winner.'
     : selectedCandidate()
@@ -200,7 +212,7 @@ function syncPresetButtons(): void {
   const mandate = desk.mandate();
   const chips = document.querySelectorAll<HTMLButtonElement>('#presets button.chip');
   chips.forEach((chip) => {
-    chip.disabled = arbiterRunning;
+    chip.disabled = arbiterRunning || resetting;
     const key = chip.dataset.presetKey;
     const preset = key ? SCENARIO_PRESETS[key] : undefined;
     const active = Boolean(preset && mandateMatchesPreset(mandate, preset));
@@ -235,7 +247,7 @@ function renderPresets(): void {
     chip.setAttribute('aria-pressed', 'false');
     chip.textContent = PRESET_LABELS[key] ?? key;
     chip.addEventListener('click', () => {
-      if (arbiterRunning) return;
+      if (arbiterRunning || resetting) return;
       desk.setMandate(preset);
       setStatus(`${PRESET_LABELS[key] ?? key} loaded.`);
       render();
@@ -259,13 +271,19 @@ function engineOrNull(): ColdRelayEngine | null {
 
 async function runArbiter(): Promise<void> {
   if (arbiterRunning) return;
+  if (resetting) {
+    setStatus('Wait for the demo reset to finish before running the arbiter.');
+    return;
+  }
   if (commitRunning) {
     setStatus('Finish or cancel the commit dialog before running the arbiter again.');
     return;
   }
   const engine = engineOrNull();
   if (!engine) {
-    setStatus('The assistant engine is still booting. Try again in a moment.');
+    setStatus(runtimeFailed
+      ? 'The assistant runtime failed to load, so the Zero-Key arbiter cannot run. Reload to retry.'
+      : 'The assistant engine is still booting. Try again in a moment.');
     return;
   }
   const button = el('run-arbiter') as HTMLButtonElement;
@@ -323,6 +341,10 @@ async function runArbiter(): Promise<void> {
 
 async function commitHold(): Promise<void> {
   if (commitRunning) return;
+  if (resetting) {
+    setStatus('Wait for the demo reset to finish before committing.');
+    return;
+  }
   if (arbiterRunning) {
     setStatus('Wait for the arbiter run to finish before committing.');
     return;
@@ -404,6 +426,7 @@ async function init(): Promise<void> {
 
   await preloadRuntime();
   await import(/* @vite-ignore */ '/site.js');
+  runtimeFailed = engineOrNull() === null;
 
   renderPresets();
   render();
@@ -411,7 +434,7 @@ async function init(): Promise<void> {
   el('run-arbiter').addEventListener('click', runArbiter);
   el('commit-hold').addEventListener('click', commitHold);
   document.getElementById('rogue-toggle')?.addEventListener('click', () => {
-    if (arbiterRunning) return;
+    if (arbiterRunning || resetting) return;
     roguePeerEnabled = !roguePeerEnabled;
     if (!roguePeerEnabled) {
       lastRogueReport = null;
@@ -426,36 +449,66 @@ async function init(): Promise<void> {
     );
     render();
   });
-  el('reset').addEventListener('click', () => {
-    if (arbiterRunning || commitRunning || hasInFlightWrites()) return;
-    desk.resetDemoState();
-    clearInFlightWrites();
-    document.querySelector('#ns-msgs')?.replaceChildren();
-    const engine = engineOrNull();
-    engine?.resetHistory?.();
-    engine?.consent?.clear?.();
-    selectedCoalitionId = null;
-    roguePeerEnabled = false;
-    lastRogueReport = null;
-    const runLog = el('run-log');
-    runLog.replaceChildren();
-    const item = document.createElement('li');
-    item.append(
-      document.createTextNode('Confirmed peer holds live in each peer origin\'s own localStorage; use that peer site\'s Reset Demo State button if inventory is depleted: '),
-    );
-    PEERS.forEach((peer, index) => {
-      if (index > 0) item.append(document.createTextNode(', '));
-      const link = document.createElement('a');
-      link.href = peer.origin;
-      link.target = '_blank';
-      link.rel = 'noopener';
-      link.textContent = peer.label;
-      item.append(link);
-    });
-    item.append(document.createTextNode('.'));
-    runLog.append(item);
-    setStatus('Desk demo state reset; confirmed peer holds outside this origin were not cleared.');
-    render();
+  el('reset').addEventListener('click', async () => {
+    if (arbiterRunning || commitRunning || resetting || hasInFlightWrites()) return;
+    resetting = true;
+    syncPresetButtons();
+    syncRogueButton();
+    syncResetButton();
+    syncVaultInputs();
+    syncCommitButton();
+    setStatus('Resetting the desk and three peer demo origins…');
+    try {
+      desk.resetDemoState();
+      clearInFlightWrites();
+      document.querySelector('#ns-msgs')?.replaceChildren();
+      const engine = engineOrNull();
+      engine?.resetHistory?.();
+      engine?.consent?.clear?.();
+      selectedCoalitionId = null;
+      roguePeerEnabled = false;
+      lastRogueReport = null;
+      const runLog = el('run-log');
+      runLog.replaceChildren();
+      const peerResults = await resetPeerDemoStates();
+      const failed = peerResults.filter((result) => !result.ok);
+      const item = document.createElement('li');
+      if (failed.length === 0) {
+        item.textContent = 'Desk and all three peer demo origins reset to their seeded baseline.';
+        runLog.append(item);
+        setStatus('Desk and all three peer demo origins reset.');
+      } else {
+        item.append(
+          document.createTextNode(`Desk reset; peer reset failed for ${failed.map((result) => result.role).join(', ')}. Use that peer site's Reset Demo State button: `),
+        );
+        failed.forEach((result, index) => {
+          if (index > 0) item.append(document.createTextNode(', '));
+          const peer = PEERS.find((candidate) => candidate.role === result.role);
+          const link = document.createElement('a');
+          link.href = result.origin;
+          link.target = '_blank';
+          link.rel = 'noopener';
+          link.textContent = peer?.label || result.role;
+          item.append(link);
+        });
+        item.append(document.createTextNode('.'));
+        runLog.append(item);
+        setStatus('Desk reset; some peer demo origins did not reset.');
+      }
+      render();
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      log(`Reset failed: ${message}`);
+      setStatus(`Reset failed: ${message}`);
+      render();
+    } finally {
+      resetting = false;
+      syncPresetButtons();
+      syncRogueButton();
+      syncResetButton();
+      syncVaultInputs();
+      syncCommitButton();
+    }
   });
   globalThis.addEventListener('coldrelay:update', render);
   globalThis.addEventListener('coldrelay:ready', render);

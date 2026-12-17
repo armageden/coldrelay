@@ -4,7 +4,7 @@ universe: live
 covers:
   - tests/e2e/cross-origin.test.mjs
   - scripts/smoke-flow2.mjs
-last_verified: 2026-12-16
+last_verified: 2026-12-17
 ---
 
 **Back:** [00-overview](./00-overview.md)
@@ -16,10 +16,13 @@ Each of the four origins is its own Cloudflare Pages project, built from its own
 `scripts/build-all.mjs` defaults to `local`.
 
 > **Current deployment.** All four Pages projects were rebuilt and deployed
-> from commit `8169d80`; `coldrelay-desk.pages.dev` now serves the corrected
-> privacy sentence, CSP/HSTS/Permissions-Policy headers, strict ID validation,
-> peer payload caps, and sanitizer/consent fail-closed behavior. The live
-> checks in `submit-hackathon.md` were rerun against that deployment.
+> from commit `8169d80`; `coldrelay-desk.pages.dev` serves that build. Local
+> remediation changes after `8169d80` (four-origin Reset Demo, Flow 2 request
+> guards, solver input limits, exact-peer `frame-src`, the static not-found page
+> (`apps/coldrelay-desk/public/404.html`), and
+> receipt/binding wording) still require `node scripts/build-all.mjs --target prod`,
+> `verify-spec --target prod`, a four-project deploy, and a rerun of the live checks
+> in `submit-hackathon.md` before production claims cover them.
 
 ## Contents
 
@@ -72,11 +75,12 @@ same-origin edge-only (403 cross-origin), and `POST /mcp` is a stateless,
 read-only JSON-RPC endpoint (no SSE) serving public catalogs/lanes with CORS `*`
 and zero reserve floors. The global page rule emits `nosniff`, `no-referrer`,
 `X-Frame-Options: DENY`, HSTS, Permissions-Policy, and a real CSP
-(`default-src 'self'; script-src 'self'; …`, with `frame-ancestors 'none'`);
-`coldrelay-desk` passes `framableBridge: false`, so its `/bridge/*`
-keeps the global anti-framing headers instead of the peer bridge exception.
-Never add a dashboard `X-Frame-Options` or `frame-ancestors` override on a peer:
-it would block the cross-origin action bridge.
+(`default-src 'self'; script-src 'self'; …`, with `frame-ancestors 'none'` and
+`frame-src` limited to `'self'` plus the configured peer origins);
+`coldrelay-desk` passes `framableBridge: false`, has no desk bridge action module,
+and ships a not-found page (`apps/coldrelay-desk/public/404.html`), so its `/bridge/*` keeps the global anti-framing headers
+instead of the peer bridge exception. Never add a dashboard `X-Frame-Options` or
+`frame-ancestors` override on a peer: it would block the cross-origin action bridge.
 
 ## When a slug differs
 
@@ -117,8 +121,9 @@ plus persisted receipt-tamper invalidation with peer buttons disabled, tampered
 persisted peer writes that fail receipt-to-write binding, in-flight reset lock,
 confirmed-write
 lockout and stale hub-version refusal, the ledger re-render/cancel recovery, all three peer write windows (`HOLD-NB-*`,
-`HOLD-MP-*`, `DISPATCH-CR-*`) with reload-persisted references and reset-boundary
-messaging, the `Rabies IG` (`$7,966.31`) and `Ultra-Cold` (`$7,930.00`) presets,
+`HOLD-MP-*`, `DISPATCH-CR-*`) with reload-persisted references, confirming all
+writes then four-origin Reset Demo and a repeat run restoring `$4,199.06`, the
+`Rabies IG` (`$7,966.31`) and `Ultra-Cold` (`$7,930.00`) presets,
 display-only cohort-note vs solver-edit staleness semantics plus review-error
 status handling, `390x844` zero-overflow checks on the desk and all three peer
 sites plus `1440x900` desktop zero-overflow, keyboard-operable Pareto dots and
@@ -143,7 +148,7 @@ grep -n -E "127\.0\.0\.|localhost|\[::1\]|__ORIGIN_" \
   apps/*/dist/agent-manifest.json \
   apps/*/dist/*.network.json \
   apps/*/dist/*.hocon \
-  apps/*/dist/bridge/bridge-actions.js \
+  apps/{nordic-biovault,meridian-pharmahub,cryoroute-carrier}/dist/bridge/bridge-actions.js \
   apps/*/dist/bridge/write-window.js \
   apps/*/dist/assets/*.js
 ```
@@ -178,7 +183,8 @@ card is approved as it appears. The first turn must consent all three peers, kee
 each card's request under 140 characters with no cohort note, budget or `6000` in
 it, send no peer request carrying the cohort note, keep `floorUnitPrice` and
 `freightFloorUsd` out of the reply, plot the Pareto winner, and enable
-`#commit-hold`. An enabled button there is the Flow 2 check: the assistant's own
+`#commit-hold`. (Flow 2 guards also rewrite the consent/session request text to
+the fixed sanitized line and withhold unknown remote actions.) An enabled button there is the Flow 2 check: the assistant's own
 `solve_coalition` call, not a Zero-Key run, recorded the solved version. The
 second turn asks for the commit, asserts the review dialog names the lots and the
 total, confirms it, then requires the verified receipt badge and the Nordic,

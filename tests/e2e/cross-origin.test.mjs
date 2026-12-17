@@ -363,7 +363,18 @@ describe('ColdRelay 4-origin E2E (local cluster)', () => {
   test('declining the Nordic consent card sends zero requests to that origin', async () => {
     const { context, page, signals } = await openDesk();
     try {
-      await runFederation(page, (origin) => (origin === origins.nordic ? 'decline' : 'allow'));
+      // Reset Demo contacts each peer to restore its browser-local inventory, so clear
+      // the request log after that explicit reset and measure the consent decline run.
+      await page.click('#reset');
+      await page.waitForFunction(
+        () => /Desk and all three peer demo origins reset/.test(document.querySelector('#status')?.textContent ?? ''),
+        null,
+        { timeout: 30000 },
+      );
+      signals.peerRequests.length = 0;
+      await page.click('#presets button:has-text("Insulin")');
+      await answerConsentCards(page, (origin) => (origin === origins.nordic ? 'decline' : 'allow'));
+      await waitForSettled(page);
 
       const runLog = (await page.locator('#run-log').textContent()) ?? '';
       assert.match(runLog, /Declined Nordic BioVault/, 'the decline is logged');
@@ -823,20 +834,30 @@ describe('ColdRelay 4-origin E2E (local cluster)', () => {
       );
 
       await page.click('#reset');
+      await page.waitForFunction(
+        () => /Desk and all three peer demo origins reset/.test(document.querySelector('#status')?.textContent ?? ''),
+        null,
+        { timeout: 30000 },
+      );
       assert.match(
         (await page.locator('#status').textContent()) ?? '',
-        /peer holds outside this origin were not cleared/i,
-        'reset status explains the cross-origin boundary',
+        /Desk and all three peer demo origins reset/i,
+        'reset clears the desk and all three peer demo origins',
       );
       assert.match(
         (await page.locator('#run-log').textContent()) ?? '',
-        /peer origin's own localStorage.*Reset Demo State/i,
-        'reset run-log explains how to reset depleted peer inventory',
+        /Desk and all three peer demo origins reset to their seeded baseline/i,
+        'reset run-log records the four-origin reset',
       );
-      const resetLinks = await page.locator('#run-log a[target="_blank"][rel="noopener"]').evaluateAll(
-        (els) => els.map((el) => el.getAttribute('href')),
-      );
-      assert.equal(resetLinks.length, 3, 'reset run-log includes direct links to all 3 peer origins');
+      assert.equal(await page.locator('#run-log a').count(), 0, 'successful reset needs no manual peer-reset links');
+
+      // Confirming every hold and then resetting must restore the original demo, not
+      // leave depleted peer inventory behind.
+      await answerConsentCards(page, () => 'allow');
+      await waitForSettled(page);
+      const replayed = await readBreakdown(page);
+      assert.equal(replayed.landedCost, '4199.06', 'four-origin reset restores the original Insulin winner');
+      assert.match(replayed.title, /^nordic \+ meridian via CR-MILKRUN-28$/, 'four-origin reset restores the split coalition');
     } finally {
       assert.deepEqual(signals.pageErrors, [], 'no page errors');
       assert.deepEqual(signals.corsCspErrors, [], 'no CORS/CSP console errors');

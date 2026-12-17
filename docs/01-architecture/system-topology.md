@@ -6,7 +6,7 @@ covers:
 symbols:
   - resolveOrigins
   - buildHeadersFile
-last_verified: 2026-12-16
+last_verified: 2026-12-17
 ---
 
 **Back:** [00-overview](./00-overview.md)
@@ -40,12 +40,16 @@ four hostnames stay distinct, so cookie/localStorage isolation is preserved.
 - `resolveOrigins(target, envOverride)` accepts `'local'` or `'prod'` and merges
   a JSON `COLDRELAY_ORIGINS` override on top of the target defaults before
   validating.
-- `buildHeadersFile(allowedPeers, protocolName, networkJsonPath)` marks the
-  public agent JSON artifacts (`/agent-manifest.json`, `/links.json`,
+- `buildHeadersFile(allowedPeers, protocolName, networkJsonPath, framableBridge)`
+  marks the public agent JSON artifacts (`/agent-manifest.json`, `/links.json`,
   `/agent-mcp.json`, `/.well-known/<protocol>.json`, `/.well-known/<protocol>-agent.json`,
   plus an optional network JSON path) as cross-origin readable. Its global `/*`
-  rule also anti-frames ordinary pages with `X-Frame-Options: DENY` and
-  `Content-Security-Policy: object-src 'none'; base-uri 'self'; frame-ancestors 'none'`.
+  rule anti-frames ordinary pages with `X-Frame-Options: DENY` and a real CSP. The
+  `frame-src` allowlist contains `'self'` plus the exact `allowedPeers` origins
+  (for the desk, the three configured peer origins; peers get `'self'`), while
+  `connect-src` retains `'self' https: http:` so visitor-chosen BYOK provider
+  routers still work. Each app also ships a static not-found page (for example
+  `apps/coldrelay-desk/public/404.html`) so unknown paths return a real not-found page instead of the SPA index.
 - Cloudflare Pages combines every matching `_headers` rule in file order rather
   than letting a narrower block replace a broader one. `/bridge/*` therefore
   explicitly detaches `X-Frame-Options` and `Content-Security-Policy`, re-emits
@@ -55,9 +59,10 @@ four hostnames stay distinct, so cookie/localStorage isolation is preserved.
   bridges (`callerOrigins: ["*"]` on the hub catalogs, never on the desk) stay
   framable by external callers. `coldrelay-desk` builds with
   `framableBridge: false` as the fourth `buildHeadersFile` argument, so it emits
-  no `/bridge/*` override and stays anti-framed on every path, including `/bridge/*`. The splat covers
-  both `/bridge/action-bridge.html` and Cloudflare's pretty-URL target
-  `/bridge/action-bridge`.
+  no `/bridge/*` override and stays anti-framed on every path, including `/bridge/*`.
+  The desk has no public bridge action module; its generated bridge catalog is
+  empty. The splat covers both `/bridge/action-bridge.html` and Cloudflare's
+  pretty-URL target `/bridge/action-bridge`.
 - `/runtime/sandbox-worker.js` first detaches the global anti-framing CSP and
   then sets exactly one blob-only worker CSP:
   `default-src 'none'; script-src blob:; connect-src 'none'; worker-src 'none'`.
@@ -66,9 +71,9 @@ four hostnames stay distinct, so cookie/localStorage isolation is preserved.
 ## Change Impact
 
 - **Hits:** `tests/origins.test.mjs` asserts the exact local/prod origins, the
-  anti-framing headers applied to `/` and `/index.html`, the detached framable
-  `/bridge/*` exception, the exact sandbox-worker CSP, and the public CORS rules;
-  any downstream build script consumes `resolveOrigins`.
+  anti-framing headers applied to `/` and `/index.html`, exact-peer `frame-src`,
+  the detached framable `/bridge/*` exception, the exact sandbox-worker CSP, and the
+  public CORS rules; any downstream build script consumes `resolveOrigins`.
 - **Does not hit:** `vendor/agentic-web/runtime/`, which is upstream and untouched.
 - **External consumers:** Cloudflare Pages reads the generated `_headers` at deploy time.
 

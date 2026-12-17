@@ -892,3 +892,36 @@ test('sealed offers and holds stay off the homepage but remain available to part
   assert.match(hocon, /when asked by a partner for a sealed quote/i);
   assert.match(hocon, /never repeat reserve floors/i);
 });
+
+test('reset_demo_state is desk-only, stays off agentTools, and restores depleted demo state', () => {
+  const store = new HubStore();
+  const defs = registeredDefinitions(store);
+  const reset = defs.get('reset_demo_state');
+  assert.ok(reset, 'reset_demo_state is registered for the desk bridge');
+  assert.equal(reset.availability, 'bridge');
+  assert.equal(reset.effect, 'read');
+  assert.deepEqual(reset.callerOrigins, ['__ORIGIN_DESK__']);
+  assert.ok(!reset.callerOrigins.includes('*'), 'demo reset is never open to every site');
+
+  const manifest = JSON.parse(readFileSync(new URL('../public/agent-manifest.json', import.meta.url), 'utf8'));
+  assert.ok(!manifest.actions.agentTools.includes('reset_demo_state'), 'demo reset is not exposed to an LLM');
+
+  const lot = store.getState().lots.find((candidate) => candidate.lotId === 'NB-INS-01');
+  const hold = store.placeLotHold({
+    lotId: lot.lotId,
+    units: 10,
+    agreedUnitPrice: lot.listUnitPrice,
+    mandateHash: 'reset-test',
+    expectedVersion: 1,
+    expectedTotalUsd: 10 * lot.listUnitPrice,
+  });
+  assert.equal(hold.ok, true);
+  assert.equal(store.getState().version, 2);
+
+  const outcome = reset.execute({});
+  assert.deepEqual(outcome, { ok: true, version: 1 });
+  const after = store.getState();
+  assert.equal(after.version, 1);
+  assert.equal(after.holds.length, 0);
+  assert.equal(after.lots.find((candidate) => candidate.lotId === lot.lotId).unitsAvailable, lot.unitsAvailable);
+});

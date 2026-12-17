@@ -15,6 +15,29 @@ const PAD = 48;
 /** Anchor labels within this distance of the right edge flip to sit left of their dot. */
 const EDGE_FLIP = 150;
 
+/** DOM render bounds so a large valid frontier cannot freeze the workbench. */
+export const PARETO_RENDER_LIMITS = Object.freeze({
+  maxDots: 80,
+  maxDominatedChips: 60,
+});
+
+/** Keep every primary coalition plus the first dominated candidates up to maxDots. */
+export function selectRenderedCandidateIds(
+  orderedCandidates: Candidate[],
+  mustIncludeIds: Iterable<string>,
+  maxDots = PARETO_RENDER_LIMITS.maxDots,
+): Set<string> {
+  const selected = new Set<string>();
+  for (const id of mustIncludeIds) {
+    if (typeof id === 'string' && id) selected.add(id);
+  }
+  for (const candidate of orderedCandidates) {
+    if (selected.size >= maxDots) break;
+    selected.add(candidate.coalitionId);
+  }
+  return selected;
+}
+
 function svgEl(tag: string, attrs: Record<string, string | number>): SVGElement {
   const node = document.createElementNS(SVG, tag);
   for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, String(value));
@@ -212,9 +235,17 @@ export function renderParetoChart(
   const minDistToPlaced = (px: number, py: number) =>
     placedDots.reduce((min, d) => Math.min(min, Math.hypot(px - d.cx, py - d.cy)), Infinity);
 
-  const placementOrder = [...result.candidates].sort(
+  const allPlacementOrder = [...result.candidates].sort(
     (a, b) => rank(b) - rank(a) || a.coalitionId.localeCompare(b.coalitionId),
   );
+  const mustRenderIds = new Set<string>([
+    ...result.paretoFrontier.map((candidate) => candidate.coalitionId),
+    ...(solo ? [solo.coalitionId] : []),
+    ...(winnerId ? [winnerId] : []),
+    ...(selectedId ? [selectedId] : []),
+  ]);
+  const renderedIds = selectRenderedCandidateIds(allPlacementOrder, mustRenderIds);
+  const placementOrder = allPlacementOrder.filter((candidate) => renderedIds.has(candidate.coalitionId));
   const ANGLES = [180, -150, -120, -90, 150, -60, -30, 0, 30, 60, 90, 120].map((deg) => (deg * Math.PI) / 180);
   const RADII = [10, 16];
 
@@ -253,7 +284,7 @@ export function renderParetoChart(
   }
 
   // Dominated dots first, then the frontier, then the Nash winner on top.
-  const ordered = [...result.candidates].sort((a, b) => rank(a) - rank(b));
+  const ordered = [...placementOrder].sort((a, b) => rank(a) - rank(b));
   for (const candidate of ordered) {
     const coords = coordsById.get(candidate.coalitionId)!;
     if (Math.hypot(coords.cx - coords.bx, coords.cy - coords.by) > 1.5) {
@@ -364,8 +395,9 @@ export function renderParetoChart(
     ...result.paretoFrontier.map((candidate) => candidate.coalitionId),
     ...(solo ? [solo.coalitionId] : []),
   ]);
-  const primaryCandidates = placementOrder.filter((candidate) => primaryIds.has(candidate.coalitionId));
-  const dominatedCandidates = placementOrder.filter((candidate) => !primaryIds.has(candidate.coalitionId));
+  const primaryCandidates = allPlacementOrder.filter((candidate) => primaryIds.has(candidate.coalitionId));
+  const allDominatedCandidates = allPlacementOrder.filter((candidate) => !primaryIds.has(candidate.coalitionId));
+  const dominatedCandidates = allDominatedCandidates.slice(0, PARETO_RENDER_LIMITS.maxDominatedChips);
   const appendInspectChips = (container: HTMLElement, candidates: Candidate[]) => {
     for (const candidate of candidates) {
       const isWinner = candidate.coalitionId === winnerId;
@@ -386,7 +418,9 @@ export function renderParetoChart(
     const details = document.createElement('details');
     details.className = 'pareto-dominated-details';
     const summary = document.createElement('summary');
-    summary.textContent = `Show ${dominatedCandidates.length} dominated options`;
+    summary.textContent = dominatedCandidates.length === allDominatedCandidates.length
+      ? `Show ${allDominatedCandidates.length} dominated options`
+      : `Show ${dominatedCandidates.length} of ${allDominatedCandidates.length} dominated options`;
     const options = document.createElement('div');
     options.className = 'pareto-dominated-options';
     options.setAttribute('role', 'group');

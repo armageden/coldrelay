@@ -54,10 +54,10 @@ All 4 sites deploy to **4 distinct Cloudflare Pages (`*.pages.dev`) origins** (c
 
 | Role | Project / Network Name | Production Origin Pattern (Cloudflare Pages) | Local Dev Host:Port | Exposed Capabilities |
 |---|---|---|---|---|
-| **1. Flagship Buyer Workbench** | `coldrelay-desk` / `coldrelay_desk` | `https://coldrelay-desk.pages.dev` | `http://127.0.0.1:8080` | Clinic demand UI, `sly_data` Vault, Pareto/Nash Arbiter, calls the 3 peers |
+| **1. Flagship Buyer Workbench** | `coldrelay-desk` / `coldrelay_desk` | `https://coldrelay-desk.pages.dev` | `http://127.0.0.2:8080` | Clinic demand UI, `sly_data` Vault, Pareto/Nash Arbiter, calls the 3 peers |
 | **2. Surplus Hub A** | `nordic-biovault` / `nordic_biovault` | `https://nordic-biovault.pages.dev` | `http://localhost:8081` | Expiring & standard `2–8°C` / `-20°C` biologics lots, sealed offer generator, window-confirmed hold |
 | **3. Surplus Hub B** | `meridian-pharmahub` / `meridian_pharmahub` | `https://meridian-pharmahub.pages.dev` | `http://[::1]:8082` | Complementary lots (shorter expiry / lower reserve or bulk tiers), sealed offer generator, window-confirmed hold |
-| **4. Cold-Chain Carrier** | `cryoroute-carrier` / `cryoroute_carrier` | `https://cryoroute-carrier.pages.dev` | `http://127.0.0.2:8083` | Single-stop & multi-hub consolidated refrigerated routes, thermal excursion guarantees, window-confirmed dispatch |
+| **4. Cold-Chain Carrier** | `cryoroute-carrier` / `cryoroute_carrier` | `https://cryoroute-carrier.pages.dev` | `http://127.0.0.1:8083` | Single-stop & multi-hub consolidated refrigerated routes, thermal excursion guarantees, window-confirmed dispatch |
 
 > **Local Multi-Origin Note:** Because `runtime/byok.js` shares local cookies across ports of the same hostname (`127.0.0.1` vs `localhost`), automated E2E tests and local multi-origin runs must bind the 4 sites to 4 distinct hostnames (`127.0.0.1`, `localhost`, `[::1]`, and `127.0.0.2` on Linux loopback) and configure `allowed_peers` + `callerOrigins` accordingly via build-time environment target (`local` vs `prod`).
 
@@ -81,12 +81,12 @@ Product SKUs use realistic published cold-chain parameters (non-proprietary WHO 
 ### Strict `sly_data` & Sealed-Commitment Boundary
 | Data Element | Owner | Shared Cross-Origin? | Enforced By |
 |---|---|---|---|
-| Clinic `maxBudgetUsd`, `minShelfLifeDays`, `urgencyWeight`, `patientCohortNote` | `coldrelay-desk` (`sly_data`) | **NO** — stays strictly in buyer browser | `sly_data` deny-by-default + Arbiter evaluates locally |
-| Sanitized request (`sku`, `units`, `tempBand`, `corridorRegion`, `maxTransitHours`) | `coldrelay-desk` → Peers | **YES** (<140 chars in Consent Card) | `site-actions.js` sanitizer + Consent Card |
-| Supplier `reserveFloorUsdPerUnit` & Carrier `minMarginUsd` | Peer Origin | **SEALED TO ARBITER ONLY** — never rendered in UI or passed to LLMs | Peer `bridge-actions.js` returns `{ listUnitPrice, floorUnitPrice }` inside non-UI `sealedForArbiter` payload; LLM & UI see only negotiated outcomes |
+| Clinic `maxBudgetUsd`, `minShelfLifeDays`, `urgencyWeight`, `patientCohortNote` | `coldrelay-desk` (`sly_data`) | **NO** — stays in buyer browser; Flow 2 provider still receives chat/tool calls including `set_mandate` values (see current README) | `sly_data` deny-by-default + arbiter evaluates locally |
+| Sanitized request (`sku`, `tempBand`, `maxTransitHours`) | `coldrelay-desk` → Peers | **YES** (<140 chars in Consent Card; fixed builder in Zero-Key and rewritten before Flow 2 peer sessions) | `buildSanitizedPeerRequest` + Flow 2 guards |
+| Supplier `floorUnitPrice` & Carrier `freightFloorUsd` | Peer Origin | **Browser-bounded** — production client JS strips numeric values and the edge worker serves them only to same-origin bridge reads; desk heap holds them for solving; LLM-facing results and UI strip them | Peer `bridge-actions.js` + `_worker.js`; see current `README.md` and `docs/03-origins/peer-hubs.md` |
 | Peer public lots (`lotId`, `availableUnits`, `expiryDays`, `listPrice`) | Peer → `coldrelay-desk` | **YES** (via read-only `ActionBridge` iframe) | `bridge-actions.js` (`effect: "read"`, `callerOrigins: ["*"]`) |
 
-*Honest MVP Privacy Note:* In a static browser-only architecture (`deployment.mode: "static"`) with no peer backend servers, a peer's offer curve lives in its public JS (`bridge-actions.js`), as MVP Spec §1.1 documents. This design enforces two hard guarantees: (1) **buyer `sly_data` (`maxBudgetUsd`, `minShelfLifeDays`, weights, patient cohort note) never leaves `coldrelay-desk`** to peers or LLMs, and (2) **neither LLM nor buyer UI ever sees seller/carrier reserve floors**—only the deterministic `@open-agentic/multi-arbiter` solver consumes `sealedForArbiter` bounds in a single cross-origin pass (respecting the runtime's `1 call per partner` turn ceiling). Swapping any peer to an authenticated server MCP later hides the floor on the server with zero change to the Arbiter contract.
+*Historical MVP Privacy Note (superseded by current `README.md`):* In a static browser-only architecture (`deployment.mode: "static"`) with no peer backend servers, a peer's offer curve lives in its public JS (`bridge-actions.js`). Current implementation: Zero-Key peer requests and Flow 2 remote peer request text use the fixed sanitized line; the Flow 2 provider receives chat/tool calls including `set_mandate` values; production client JS strips numeric reserve floors and edge workers gate them with same-origin fetch metadata (forgeable by non-browser clients; not confidentiality against `curl`); the desk JS heap holds floors for solving, while LLM-facing results and buyer UI strip them. See `README.md` and `docs/03-origins/peer-hubs.md`.
 
 ---
 

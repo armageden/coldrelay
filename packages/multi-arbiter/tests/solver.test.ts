@@ -18,6 +18,7 @@ import type {
   SignedReceipt,
   SkuId,
   SupplierOfferBundle,
+  TempBand,
 } from '../src/index.js';
 
 const WEIGHTS = { wCost: 0.4, wFreshness: 0.3, wSpeed: 0.15, wThermal: 0.15 };
@@ -1823,5 +1824,141 @@ test('unsafe identifier text is rejected by the solver and receipt validation', 
     expiresAt: futureExpiresAt(),
   };
   await assert.rejects(() => sealCoalitionReceipt(badPayload), /failed consistency validation/);
+});
+
+test('carrier slots and kind consistency fail closed', () => {
+  const suppliers = [SPLIT_SUPPLIERS[0]];
+  const leg = {
+    legId: 'leg-nordic',
+    hubsCovered: ['nordic'],
+    kind: 'single' as const,
+    freightListUsd: 600,
+    freightFloorUsd: 500,
+    transitHours: 12,
+    tempBandSupported: ['2-8C'] as TempBand[],
+    predictedExcursionHours: 1,
+  };
+  const zeroSlots = solveCoalitions(baseMandate(), suppliers, [{ ...leg, slotsAvailable: 0 }]);
+  assert.equal(zeroSlots.feasible, false);
+  assert.ok(zeroSlots.rejections.includes('CAPACITY_INSUFFICIENT'));
+
+  const negativeSlots = solveCoalitions(baseMandate(), suppliers, [{ ...leg, slotsAvailable: -1 }]);
+  assert.equal(negativeSlots.feasible, false);
+  assert.deepEqual(negativeSlots.rejections, ['INVALID_CARRIER_QUOTE']);
+
+  const badKind = solveCoalitions(baseMandate(), suppliers, [{ ...leg, kind: 'consolidated' }]);
+  assert.equal(badKind.feasible, false);
+  assert.deepEqual(badKind.rejections, ['INVALID_CARRIER_QUOTE']);
+
+  const validSlots = solveCoalitions(baseMandate(), suppliers, [{ ...leg, slotsAvailable: 2 }]);
+  assert.equal(validSlots.feasible, true);
+  assert.ok(validSlots.nashWinner);
+});
+
+test('oversized peer payloads fail closed before unbounded enumeration', () => {
+  const lots = (hub: string) => Array.from({ length: 100 }, (_, index) => ({
+    lotId: `${hub}-L${index}`,
+    sku: 'INS-GLAR-100' as const,
+    unitsAvailable: 10,
+    listUnitPrice: 10,
+    floorUnitPrice: 5,
+    remainingShelfLifeDays: 70,
+    tempBand: '2-8C' as const,
+    pickupHub: hub,
+  }));
+  const carriers = Array.from({ length: 100 }, (_, index) => ({
+    legId: `LEG-${index}`,
+    hubsCovered: ['nordic', 'meridian'],
+    kind: 'consolidated' as const,
+    freightListUsd: 700,
+    freightFloorUsd: 600,
+    transitHours: 18,
+    tempBandSupported: ['2-8C'] as TempBand[],
+    predictedExcursionHours: 1.5,
+  }));
+  const started = Date.now();
+  const result = solveCoalitions(baseMandate(), [
+    { hubId: 'nordic', pickupHub: 'nordic', offers: lots('nordic') },
+    { hubId: 'meridian', pickupHub: 'meridian', offers: lots('meridian') },
+  ], carriers);
+  assert.equal(result.feasible, false);
+  assert.deepEqual(result.rejections, ['INPUT_LIMIT_EXCEEDED']);
+  assert.ok(Date.now() - started < 1000, 'limit rejection must be immediate');
+
+  const tooManyBundles = solveCoalitions(
+    baseMandate(),
+    [{
+      hubId: 'nordic',
+      pickupHub: 'nordic',
+      offers: Array.from({ length: 33 }, (_, index) => ({
+        lotId: `L-${index}`,
+        sku: 'INS-GLAR-100' as const,
+        unitsAvailable: 10,
+        listUnitPrice: 10,
+        floorUnitPrice: 5,
+        remainingShelfLifeDays: 70,
+        tempBand: '2-8C' as const,
+        pickupHub: 'nordic',
+      })),
+    }],
+    [{ legId: 'leg', hubsCovered: ['nordic'], kind: 'single', freightListUsd: 0, freightFloorUsd: 0, transitHours: 1, tempBandSupported: ['2-8C'], predictedExcursionHours: 1 }],
+  );
+  assert.deepEqual(tooManyBundles.rejections, ['INPUT_LIMIT_EXCEEDED']);
+});
+
+test('small requiredUnits enumerate every whole split, not only 10% rounding', () => {
+  const offers = (hub: string, lotId: string) => [{
+    lotId,
+    sku: 'INS-GLAR-100' as const,
+    unitsAvailable: 20,
+    listUnitPrice: 10,
+    floorUnitPrice: 5,
+    remainingShelfLifeDays: 70,
+    tempBand: '2-8C' as const,
+    pickupHub: hub,
+  }];
+  const result = solveCoalitions(
+    baseMandate({ requiredUnits: 13, maxBudgetUsd: 10000, minRemainingShelfLifeDays: 10, maxTransitHours: 72 }),
+    [
+      { hubId: 'nordic', pickupHub: 'nordic', offers: offers('nordic', 'N1') },
+      { hubId: 'meridian', pickupHub: 'meridian', offers: offers('meridian', 'M1') },
+    ],
+    [{
+      legId: 'leg-milk',
+      hubsCovered: ['nordic', 'meridian'],
+      kind: 'consolidated',
+      freightListUsd: 100,
+      freightFloorUsd: 50,
+      transitHours: 10,
+      tempBandSupported: ['2-8C'],
+      predictedExcursionHours: 1,
+    }],
+  );
+  assert.equal(result.feasible, true);
+  for (const split of [2, 6, 11]) {
+    assert.ok(
+      result.candidates.some((candidate) => candidate.allocations.some((allocation) => allocation.lotId === 'N1' && allocation.units === split)),
+      `split ${split}/13 must be a candidate`,
+    );
+  }
+});
+
+test('self-signed receipts are local integrity only: a fresh-key re-sign still verifies', async () => {
+  const payload: ReceiptPayload = {
+    mandateHash: 'm',
+    coalitionPlan: {
+      coalitionId: 'c',
+      hubs: ['nordic'],
+      legId: 'leg',
+      allocations: [{ lotId: 'L1', hubId: 'nordic', units: 1, agreedUnitPrice: 1 }],
+    },
+    exactPrices: { totalCostUsd: 1, agreedFreightUsd: 0 },
+    expectedVersion: 1,
+    totalCostUsd: 1,
+    expiresAt: futureExpiresAt(),
+  };
+  const reSigned = await signReceiptPayload({ ...payload, expectedVersion: 99 });
+  const verification = await verifyCoalitionReceipt(reSigned);
+  assert.equal(verification.valid, true, 'an untrusted holder of localStorage can re-sign a forged receipt');
 });
 

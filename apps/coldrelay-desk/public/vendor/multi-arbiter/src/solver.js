@@ -1,6 +1,17 @@
 import { COLDCHAIN_CATALOG, isCatalogSku } from './catalog.js';
 /** Buyer bargaining weight. Kept at 1 so buyer vs. active coalition is 1:1. */
 export const NASH_ALPHA = 1;
+/**
+ * Bounded solver limits. A hostile peer payload must fail closed before it can
+ * consume unbounded browser time or memory.
+ */
+export const SOLVER_LIMITS = Object.freeze({
+    maxSupplierOffers: 32,
+    maxCarrierQuotes: 16,
+    maxSplitSizes: 128,
+    maxRawCoalitions: 1200,
+    maxCandidates: 600,
+});
 const WEIGHT_TOLERANCE = 1e-6;
 const FORBIDDEN_ENTITY_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 // Identifier fields are displayed in receipts and may be shown to an LLM. Keep them
@@ -202,18 +213,40 @@ function lotCostForUnits(lots, units, priceKey) {
     }
     return remaining > 0 ? Number.POSITIVE_INFINITY : cost;
 }
-/**
- * Candidate split sizes: 10% steps, cumulative lot-cap boundaries across
- * reserve/midpoint/settlement/list/freshness orderings, and exact budget boundaries.
- */
-function splitSizes(offerA, offerB, leg, sku, band, minLotShelfDays, total, maxBudgetUsd, wCost) {
+function validateCarrierQuote(leg) {
+    if (!leg || typeof leg !== 'object' || !validEntityId(leg.legId) || !validCarrierHubs(leg)) {
+        return { ok: false };
+    }
+    if ((leg.hubsCovered.length === 1 && leg.kind !== 'single')
+        || (leg.hubsCovered.length === 2 && leg.kind !== 'consolidated')) {
+        return { ok: false, reason: 'INVALID_CARRIER_QUOTE' };
+    }
+    if (leg.slotsAvailable !== undefined) {
+        if (!Number.isSafeInteger(leg.slotsAvailable) || leg.slotsAvailable < 0) {
+            return { ok: false, reason: 'INVALID_CARRIER_QUOTE' };
+        }
+        if (leg.slotsAvailable === 0) {
+            return { ok: false, reason: 'CAPACITY_INSUFFICIENT' };
+        }
+    }
+    return { ok: true };
+}
+function splitSizes(offerA, offerB, leg, sku, band, minLotShelfDays, total, maxBudgetUsd, wCost, budget) {
     const sizes = new Set();
     for (let step = 1; step < 10; step += 1) {
         const n = Math.round((total * step) / 10);
         if (n > 0 && n < total)
             sizes.add(n);
     }
+    // Small orders are cheap to enumerate exactly; this avoids false infeasibility
+    // when the 10% rounding skips the only feasible split.
+    if (total <= 32) {
+        for (let n = 1; n < total; n += 1)
+            sizes.add(n);
+    }
     for (const compare of lotComparators(wCost)) {
+        if (budget.exceeded)
+            return [];
         const lotsA = orderedAllocatableLots(offerA, sku, band, minLotShelfDays, compare);
         const lotsB = orderedAllocatableLots(offerB, sku, band, minLotShelfDays, compare);
         const capsA = cumulativeCaps(lotsA);
@@ -258,10 +291,14 @@ function splitSizes(offerA, offerB, leg, sku, band, minLotShelfDays, total, maxB
                 }
             }
         }
+        if (sizes.size > SOLVER_LIMITS.maxSplitSizes) {
+            budget.exceeded = true;
+            return [];
+        }
     }
     return [...sizes].sort((a, b) => a - b);
 }
-function buildRawCoalitions(mandate, suppliers, carriers) {
+function buildRawCoalitions(mandate, suppliers, carriers, budget) {
     const byHub = new Map();
     const offerVersionsByHub = new Map();
     for (const supplier of suppliers) {
@@ -307,8 +344,24 @@ function buildRawCoalitions(mandate, suppliers, carriers) {
             earlyRejections.push(reason);
     };
     const seenCoalitions = new Set();
+    const pushRaw = (raw, id) => {
+        if (seenCoalitions.has(id))
+            return true;
+        if (raws.length >= SOLVER_LIMITS.maxRawCoalitions) {
+            budget.exceeded = true;
+            return false;
+        }
+        seenCoalitions.add(id);
+        raws.push(raw);
+        return true;
+    };
     for (const leg of carriers) {
-        if (!validEntityId(leg.legId) || !validCarrierHubs(leg)) {
+        if (budget.exceeded)
+            break;
+        const carrierCheck = validateCarrierQuote(leg);
+        if (!carrierCheck.ok) {
+            if (carrierCheck.reason)
+                addEarlyRejection(carrierCheck.reason);
             continue;
         }
         if (!Array.isArray(leg.tempBandSupported) || !leg.tempBandSupported.includes(mandate.requiredTempBand)) {
@@ -332,10 +385,8 @@ function buildRawCoalitions(mandate, suppliers, carriers) {
             for (const plan of planUnitsVariants(supplier.offers, mandate.sku, mandate.requiredTempBand, minLotShelfDays, mandate.requiredUnits, mandate.wCost)) {
                 const raw = { hubs: [hub], leg, allocations: plan.allocations, plans: [plan] };
                 const id = `${plan.ok ? 1 : 0}|${coalitionId(raw)}`;
-                if (!seenCoalitions.has(id)) {
-                    seenCoalitions.add(id);
-                    raws.push(raw);
-                }
+                if (!pushRaw(raw, id))
+                    break;
             }
         }
         else if (leg.hubsCovered.length === 2) {
@@ -344,7 +395,9 @@ function buildRawCoalitions(mandate, suppliers, carriers) {
             const supplierB = byHub.get(hubB);
             if (!supplierA || !supplierB)
                 continue;
-            for (const unitsA of splitSizes(supplierA.offers, supplierB.offers, leg, mandate.sku, mandate.requiredTempBand, minLotShelfDays, mandate.requiredUnits, mandate.maxBudgetUsd, mandate.wCost)) {
+            for (const unitsA of splitSizes(supplierA.offers, supplierB.offers, leg, mandate.sku, mandate.requiredTempBand, minLotShelfDays, mandate.requiredUnits, mandate.maxBudgetUsd, mandate.wCost, budget)) {
+                if (budget.exceeded)
+                    break;
                 const unitsB = mandate.requiredUnits - unitsA;
                 const plansA = planUnitsVariants(supplierA.offers, mandate.sku, mandate.requiredTempBand, minLotShelfDays, unitsA, mandate.wCost);
                 const plansB = planUnitsVariants(supplierB.offers, mandate.sku, mandate.requiredTempBand, minLotShelfDays, unitsB, mandate.wCost);
@@ -357,16 +410,18 @@ function buildRawCoalitions(mandate, suppliers, carriers) {
                             plans: [planA, planB],
                         };
                         const id = `${planA.ok && planB.ok ? 1 : 0}|${coalitionId(raw)}`;
-                        if (!seenCoalitions.has(id)) {
-                            seenCoalitions.add(id);
-                            raws.push(raw);
-                        }
+                        if (!pushRaw(raw, id))
+                            break;
                     }
+                    if (budget.exceeded)
+                        break;
                 }
+                if (budget.exceeded)
+                    break;
             }
         }
     }
-    return { raws, earlyRejections };
+    return { raws, earlyRejections, exceeded: budget.exceeded };
 }
 function coalitionId(raw) {
     const lots = raw.allocations
@@ -436,12 +491,23 @@ export function solveCoalitions(mandate, suppliers, carriers) {
     if (mandate.requiredTempBand !== sku.tempBand) {
         return infeasibleResult(mandateHash, ['THERMAL_BAND_MISMATCH']);
     }
+    if (!Array.isArray(suppliers) || !Array.isArray(carriers)) {
+        return infeasibleResult(mandateHash, ['INPUT_LIMIT_EXCEEDED']);
+    }
+    const totalOfferCount = suppliers.reduce((total, supplier) => total + (supplier && Array.isArray(supplier.offers) ? supplier.offers.length : 0), 0);
+    if (totalOfferCount > SOLVER_LIMITS.maxSupplierOffers || carriers.length > SOLVER_LIMITS.maxCarrierQuotes) {
+        return infeasibleResult(mandateHash, ['INPUT_LIMIT_EXCEEDED']);
+    }
     const rejections = [];
     const addRejection = (reason) => {
         if (!rejections.includes(reason))
             rejections.push(reason);
     };
-    const built = buildRawCoalitions(mandate, suppliers, carriers);
+    const splitBudget = { exceeded: false };
+    const built = buildRawCoalitions(mandate, suppliers, carriers, splitBudget);
+    if (built.exceeded) {
+        return infeasibleResult(mandateHash, ['INPUT_LIMIT_EXCEEDED']);
+    }
     for (const reason of built.earlyRejections) {
         addRejection(reason);
     }
@@ -514,6 +580,9 @@ export function solveCoalitions(mandate, suppliers, carriers) {
             transitHours,
             thermalSafetyMarginHours: Math.round((sku.maxExcursionHours - raw.leg.predictedExcursionHours) * 100) / 100,
         });
+    }
+    if (cores.length > SOLVER_LIMITS.maxCandidates) {
+        return infeasibleResult(mandateHash, ['INPUT_LIMIT_EXCEEDED']);
     }
     if (cores.length === 0) {
         if (rejections.length === 0)

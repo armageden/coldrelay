@@ -2,6 +2,17 @@ import type { BuyerMandate, CarrierQuote, SolverResult, SupplierOfferBundle } fr
 /** Buyer bargaining weight. Kept at 1 so buyer vs. active coalition is 1:1. */
 export declare const NASH_ALPHA = 1;
 /**
+ * Bounded solver limits. A hostile peer payload must fail closed before it can
+ * consume unbounded browser time or memory.
+ */
+export declare const SOLVER_LIMITS: Readonly<{
+    maxSupplierOffers: 32;
+    maxCarrierQuotes: 16;
+    maxSplitSizes: 128;
+    maxRawCoalitions: 1200;
+    maxCandidates: 600;
+}>;
+/**
  * Deterministic djb2 correlation id for public, non-secret mandate fields.
  *
  * Private `sly_data` (`maxBudgetUsd`, `minRemainingShelfLifeDays`, and preference

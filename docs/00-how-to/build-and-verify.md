@@ -12,7 +12,7 @@ symbols:
   - stripClientReserves
   - verifyRuntimeIntegrity
   - buildClusterSpecs
-last_verified: 2026-12-16
+last_verified: 2026-12-17
 ---
 
 **Back:** [00-overview](./00-overview.md)
@@ -50,13 +50,16 @@ Cloudflare Pages site and check it against the Open Agentic Web profile.
   file under `dist` except `runtime`, `vendor`, and `node_modules`. The Cloudflare
   edge supplies floors at runtime only to same-origin bridge fetches. This does not hide
   them from the desk browser after a sealed read returns. The build also writes
-  `_headers` (including a real `default-src 'self'; script-src 'self'; …` CSP plus
-  HSTS and Permissions-Policy) and runs the upstream
+  `_headers` (including a real `default-src 'self'; script-src 'self'; …` CSP with
+  `frame-src` limited to `'self'` plus the configured peer origins, HSTS, and
+  Permissions-Policy) and runs the upstream
   `vendor/agentic-web/scripts/build_network.mjs`.
+  Each app also ships a static not-found page at its public root (for example
+  `apps/coldrelay-desk/public/404.html`) so unknown static paths return a not-found page.
   `buildHeadersFile` receives `framableBridge: app.config.role !== 'desk'`, so the
   three peer origins keep their cross-origin-framable `/bridge/*` block while
-  `coldrelay-desk` (which exposes zero bridge actions) stays anti-framed on
-  `/bridge/*` too.
+  `coldrelay-desk` (which exposes zero bridge actions and now has no desk bridge
+  action module) stays anti-framed on `/bridge/*` too.
   With no configured apps it logs `No apps configured yet` and exits `0`
   (unless `--strict-apps`).
 - `scripts/verify-spec.mjs` runs `build_network.mjs --check`, fails on any
@@ -79,6 +82,8 @@ Cloudflare Pages site and check it against the Open Agentic Web profile.
   agent-manifest.json URLs (one per origin root) from `resolveOrigins('local')`
   until HTTP 200 before launching Chromium. If a desk dist manifest exists, it
   must include the local Nordic origin before the test reuses or starts the cluster.
+  The 19-test suite includes confirming all peer writes, Reset Demo resetting all
+  four origins, and a repeat run asserting the original `$4,199.06` result.
 
 ## Edge and browser entry points
 

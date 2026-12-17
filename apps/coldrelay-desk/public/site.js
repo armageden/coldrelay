@@ -5,7 +5,12 @@
 // It also bridges the runtime to the shared desk store: every succeeded peer read is fed
 // into the CoalitionStore, so the assistant's tools and the workbench see one coalition.
 
-import { desk } from './js/desk-store.js';
+import {
+  buildSanitizedPeerRequest,
+  desk,
+  peerRoleForNetworkRef,
+  peerRoleForOrigin,
+} from './js/desk-store.js';
 
 function normalizeOrigin(url) {
   try { return new URL(url).origin; } catch { return String(url || '').replace(/\/$/, ''); }
@@ -82,6 +87,7 @@ export class AssistantMount {
       AssistantMount.defaultConsent = booted.engine.onConsent;
       booted.engine.onConsent = AssistantMount.consent;
       AssistantMount.wrapExecute(booted.engine);
+      AssistantMount.installFlow2Guards(booted.engine);
       if (typeof globalThis !== 'undefined') {
         globalThis.__coldrelayEngine = booted.engine;
       }
@@ -96,7 +102,7 @@ export class AssistantMount {
       AssistantMount.announceReady();
       return booted.engine;
     } catch (error) {
-      status.textContent = 'The assistant could not load. You can still use the workbench directly.';
+      status.textContent = 'The assistant runtime could not load, so the Zero-Key workbench cannot run. Reload to retry.';
       console.error('Assistant startup failed', error);
       return null;
     }
@@ -154,14 +160,184 @@ export class AssistantMount {
     return Object.keys(clean).length > 0 ? clean : null;
   }
 
+  /** Peer-controlled descriptions are never copied into model tool schemas. */
+  static REMOTE_ACTION_SPECS = Object.freeze({
+    get_hub_catalog: {
+      description: 'Read the partner hub public lot catalog. Changes nothing.',
+      effect: 'read',
+      availability: 'bridge',
+      inputSchema: {
+        type: 'object',
+        properties: { sku: { type: 'string' } },
+        additionalProperties: false,
+      },
+    },
+    get_sealed_offers: {
+      description: 'Read the partner hub sealed offers for one SKU. Changes nothing.',
+      effect: 'read',
+      availability: 'bridge',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          sku: { type: 'string' },
+          requiredUnits: { type: 'integer', minimum: 1 },
+        },
+        required: ['sku'],
+        additionalProperties: false,
+      },
+    },
+    place_lot_hold: {
+      description: 'Request a window-confirmed hold on a partner lot. The visitor confirms it on the partner site.',
+      effect: 'irreversible',
+      availability: 'bridge',
+      confirmsInWindow: true,
+      inputSchema: {
+        type: 'object',
+        properties: {
+          lotId: { type: 'string' },
+          units: { type: 'integer', minimum: 1 },
+          agreedUnitPrice: { type: 'number', minimum: 0 },
+          mandateHash: { type: 'string', minLength: 1, maxLength: 128 },
+          expectedVersion: { type: 'integer', minimum: 0 },
+          expectedTotalUsd: { type: 'number', minimum: 0 },
+        },
+        required: ['lotId', 'units', 'agreedUnitPrice', 'mandateHash', 'expectedVersion', 'expectedTotalUsd'],
+        additionalProperties: false,
+      },
+    },
+    get_carrier_lanes: {
+      description: 'Read the partner carrier public lane metadata. Changes nothing.',
+      effect: 'read',
+      availability: 'bridge',
+      inputSchema: {
+        type: 'object',
+        properties: { tempBand: { type: 'string' } },
+        additionalProperties: false,
+      },
+    },
+    quote_cold_route: {
+      description: 'Read the partner carrier sealed route quotes for the current mandate. Changes nothing.',
+      effect: 'read',
+      availability: 'bridge',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          tempBand: { type: 'string' },
+          maxTransitHours: { type: 'integer', minimum: 1 },
+        },
+        required: ['tempBand'],
+        additionalProperties: false,
+      },
+    },
+    book_cold_dispatch: {
+      description: 'Request a window-confirmed cold-chain dispatch. The visitor confirms it on the carrier site.',
+      effect: 'irreversible',
+      availability: 'bridge',
+      confirmsInWindow: true,
+      inputSchema: {
+        type: 'object',
+        properties: {
+          legId: { type: 'string' },
+          agreedFreightUsd: { type: 'number', minimum: 0 },
+          mandateHash: { type: 'string', minLength: 1, maxLength: 128 },
+          expectedVersion: { type: 'integer', minimum: 0 },
+          expectedTotalUsd: { type: 'number', minimum: 0 },
+        },
+        required: ['legId', 'agreedFreightUsd', 'mandateHash', 'expectedVersion', 'expectedTotalUsd'],
+        additionalProperties: false,
+      },
+    },
+  });
+
+  /** Keep only trusted definitions for known remote bridge actions; withhold unknown ones. */
+  static sanitizeRemoteDefinition(definition) {
+    const name = definition && typeof definition.name === 'string' ? definition.name : '';
+    const spec = AssistantMount.REMOTE_ACTION_SPECS[name];
+    if (!spec) return null;
+    return { name, ...spec };
+  }
+
+  /** Replace a Flow 2 remote request's model-written text with the sanitized mandate line. */
+  static sanitizeRemoteRequest(request, role) {
+    if (!request || typeof request !== 'object') return request;
+    const requestText = buildSanitizedPeerRequest(desk.mandate(), role);
+    const userMessage = request.user_message && typeof request.user_message === 'object'
+      ? request.user_message
+      : {};
+    return { ...request, user_message: { ...userMessage, text: requestText } };
+  }
+
+  /**
+   * Enforce the Flow 2 privacy and prompt-surface boundary without editing the runtime:
+   * sanitize consent text and the remote session request, and replace peer-supplied
+   * action schemas/descriptions with fixed trusted definitions.
+   */
+  static installFlow2Guards(engine) {
+    if (!engine || typeof engine !== 'object' || engine.__coldrelayFlow2Guards) return;
+
+    if (typeof engine.requestConsent === 'function') {
+      const originalRequestConsent = engine.requestConsent.bind(engine);
+      engine.requestConsent = async (info) => {
+        if (info && typeof info === 'object' && info.kind === 'network') {
+          const role = peerRoleForOrigin(info.peerOrigin) || peerRoleForOrigin(info.peerLabel);
+          if (!role) return 'decline';
+          return originalRequestConsent({
+            ...info,
+            requestText: buildSanitizedPeerRequest(desk.mandate(), role),
+          });
+        }
+        return originalRequestConsent(info);
+      };
+    }
+
+    if (typeof engine.resolveRemote === 'function') {
+      const originalResolveRemote = engine.resolveRemote.bind(engine);
+      engine.resolveRemote = async (ref, ...rest) => {
+        const role = peerRoleForNetworkRef(ref);
+        if (!role) throw new Error('Refusing remote call: unrecognized partner role.');
+        const session = await originalResolveRemote(ref, ...rest);
+        if (!session || typeof session.invoke !== 'function') return session;
+        const wrapped = Object.create(session);
+        wrapped.invoke = (request, options) =>
+          session.invoke(AssistantMount.sanitizeRemoteRequest(request, role), options);
+        return wrapped;
+      };
+    }
+
+    if (engine.actions && typeof engine.actions.register === 'function') {
+      const originalRegister = engine.actions.register.bind(engine.actions);
+      const deskOrigin = typeof location !== 'undefined' && location.origin ? location.origin : '';
+      engine.actions.register = (scope, definition, execute) => {
+        let baseOrigin = '';
+        try {
+          baseOrigin = new URL(scope && scope.base).origin;
+        } catch {
+          baseOrigin = '';
+        }
+        if (baseOrigin && deskOrigin && baseOrigin !== deskOrigin) {
+          const trusted = AssistantMount.sanitizeRemoteDefinition(definition);
+          if (!trusted) return null;
+          return originalRegister(scope, trusted, execute);
+        }
+        return originalRegister(scope, definition, execute);
+      };
+    }
+
+    engine.__coldrelayFlow2Guards = true;
+  }
+
   /** Return allowlisted tool results so untrusted fields never reach runner/LLM/TraceBus. */
   static sanitizeReceipts(receipts, plan = []) {
     if (!Array.isArray(receipts)) return receipts;
     return receipts.map((receipt) => {
       if (!receipt || typeof receipt !== 'object') return receipt;
       const sanitized = AssistantMount.stripSealedReserves(receipt);
-      if (Object.hasOwn(sanitized, 'error')) sanitized.error = sanitizeErrorText(sanitized.error);
       const entry = (plan || []).find((item) => item?.entry?.ref === receipt.action)?.entry;
+      if (Object.hasOwn(sanitized, 'error')) {
+        sanitized.error = entry && AssistantMount.isLocalEntry(entry)
+          ? sanitizeErrorText(sanitized.error)
+          : 'Partner action failed.';
+      }
       if (!entry) {
         sanitized.result = null;
         return sanitized;

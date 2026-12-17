@@ -9,7 +9,8 @@ symbols:
   - verifyCoalitionReceipt
   - COLDCHAIN_CATALOG
   - NASH_ALPHA
-last_verified: 2026-12-16
+  - SOLVER_LIMITS
+last_verified: 2026-12-17
 ---
 
 **Back:** [00-overview](./00-overview.md)
@@ -47,6 +48,15 @@ call returns the 4D non-dominated frontier plus the Nash-optimal winner.
   ceiling. When invalid prices make a candidate infeasible, the result records
   `INVALID_RESERVE_FLOOR`; it is never coerced to zero. The solve fails closed
   with its rejection reasons when no valid coalition remains.
+- **Input limits and complexity bounds.** `SOLVER_LIMITS` caps total supplier offers
+  at 32, carrier quotes at 16, split sizes at 128, raw coalitions at 1200, and
+  candidates at 600; an input exceeding a cap fails closed with
+  `INPUT_LIMIT_EXCEEDED` before unbounded enumeration. Peer ingest applies matching
+  16-item caps.
+- **Carrier quote validation.** `kind` must be `single` with one covered hub or
+  `consolidated` with two; an optional `slotsAvailable` must be a non-negative safe
+  integer, with `0` failing closed as `CAPACITY_INSUFFICIENT` and malformed
+  kind/slots failing as `INVALID_CARRIER_QUOTE`.
 - **Weight validation.** `wCost + wFreshness + wSpeed + wThermal` must equal
   `1` within tolerance, else the result fails closed with `INVALID_WEIGHTS`.
 - **Transit-limit rejection.** A leg with `transitHours > mandate.maxTransitHours`
@@ -90,9 +100,11 @@ call returns the 4D non-dominated frontier plus the Nash-optimal winner.
   list-price, and freshness orderings; the settled-price ordering uses
   `wCost`, and lexical lot-id tie-breaking makes equivalent plans deterministic.
   Split allocations are drawn from a bounded heuristic candidate set: 10% unit
-  steps, cumulative lot-cap boundaries, and exact budget boundaries. The Pareto
-  frontier is non-dominated within that set; it is not an exhaustive or global
-  optimum.
+  steps, cumulative lot-cap boundaries, and exact budget boundaries. `requiredUnits`
+  of 32 or fewer also enumerate every integer split size. The Pareto frontier is
+  non-dominated within that set; above 32 units it is not an exhaustive or global
+  optimum, and the small-total path can still report infeasible when a feasible
+  split lies outside the sampled plan variants.
 - **Cent-consistent settlement.** Unit and freight prices round independently to
   cents and are clamped between the cent-ceiled reserve floor and the cent-floored
   list ceiling; `totalCostUsd` is their exact integer-cent line sum. If that
@@ -114,10 +126,12 @@ call returns the 4D non-dominated frontier plus the Nash-optimal winner.
   because a strictly highest-shelf candidate cannot be dominated. Adding a
   non-winning Pareto candidate can still change this scale; this is not full Nash
   IIA across non-winning frontier candidates.
-- **Four fail-closed catalog gates:** `THERMAL_BAND_MISMATCH`, `EXCURSION_EXCEEDED`
+- **Ten fail-closed catalog/gate reasons:** `THERMAL_BAND_MISMATCH`, `EXCURSION_EXCEEDED`
   (`carrier.predictedExcursionHours > sku.maxExcursionHours`),
   `SHELF_LIFE_EXPIRED`, and `BUDGET_INSUFFICIENT` (`minCoalitionFloorCost > maxBudgetUsd`);
-  capacity shortfalls surface as `CAPACITY_INSUFFICIENT`.
+  `INVALID_RESERVE_FLOOR`, `INVALID_CARRIER_QUOTE`, `INPUT_LIMIT_EXCEEDED`,
+  `INVALID_WEIGHTS`, `TRANSIT_EXCEEDED`, and `CAPACITY_INSUFFICIENT` cover the
+  remaining fail-closed cases.
 - **Strict machine-readable IDs.** Lot, hub, leg, SKU, and temperature-band IDs
   use `^[A-Za-z0-9_-][A-Za-z0-9._:-]{0,63}$`; solver and receipt validation
   enforce it for the entity fields they consume, and the desk runner, sanitizer,
@@ -170,8 +184,10 @@ call returns the 4D non-dominated frontier plus the Nash-optimal winner.
   budget, shelf-life, and preference weights; it is not a cryptographic SHA-256
   hash, so peer write schemas describe it as a deterministic mandate hash. The
   receipt's `digestHex` is a real SHA-256 digest of the canonical receipt payload.
-  The ephemeral ECDSA seal is local tamper evidence, not a peer countersignature
-  or proof of peer acceptance.
+  The ephemeral ECDSA seal is self-signed local integrity (the public JWK travels
+  inside the receipt); anyone with state access can replace the payload and re-sign
+  with a fresh key so verification still passes. It is not an authenticity proof, a
+  peer countersignature, or proof of peer acceptance.
 
 ## Verified preset integration numbers
 
@@ -194,9 +210,10 @@ both points are non-dominated.
 
 - **Hits:** the ColdRelay buyer workbench (`apps/coldrelay-desk`) consumes `SolverResult` and
   `SignedReceipt`; `packages/multi-arbiter/tests/solver.test.ts` asserts the fixture
-  outcomes plus receipt tamper, algorithm, expiry, malformed-base64, and malformed-JWK
-  verification failures, sub-cent list ceilings, cross-hub duplicate lot IDs, and
-  250 seeded randomized settlement and receipt cases.
+  outcomes plus receipt tamper, re-sign self-signed limitation, algorithm, expiry,
+  malformed-base64, malformed-JWK verification failures, carrier slots/kind gates,
+  complexity limits, small-split enumeration, sub-cent list ceilings, cross-hub
+  duplicate lot IDs, and seeded randomized settlement and receipt cases.
 - **Does not hit:** `scripts/origins.mjs`, which is unrelated to coalition math.
 - **External consumers:** none.
 

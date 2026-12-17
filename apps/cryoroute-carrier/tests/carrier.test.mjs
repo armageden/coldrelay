@@ -900,3 +900,35 @@ test('sealed route quotes stay off the homepage but remain available to partner 
   assert.match(hocon, /when asked by a partner for a sealed quote/i);
   assert.match(hocon, /never repeat reserve floors/i);
 });
+
+test('reset_demo_state is desk-only, stays off agentTools, and restores depleted demo state', () => {
+  const store = new CarrierStore();
+  const defs = registeredDefinitions(store);
+  const reset = defs.get('reset_demo_state');
+  assert.ok(reset, 'reset_demo_state is registered for the desk bridge');
+  assert.equal(reset.availability, 'bridge');
+  assert.equal(reset.effect, 'read');
+  assert.deepEqual(reset.callerOrigins, ['__ORIGIN_DESK__']);
+  assert.ok(!reset.callerOrigins.includes('*'), 'demo reset is never open to every site');
+
+  const manifest = JSON.parse(readFileSync(new URL('../public/agent-manifest.json', import.meta.url), 'utf8'));
+  assert.ok(!manifest.actions.agentTools.includes('reset_demo_state'), 'demo reset is not exposed to an LLM');
+
+  const leg = store.getState().legs.find((candidate) => candidate.legId === 'CR-NORDIC-28');
+  const dispatch = store.bookColdDispatch({
+    legId: leg.legId,
+    agreedFreightUsd: leg.freightListUsd,
+    mandateHash: 'reset-test',
+    expectedVersion: 1,
+    expectedTotalUsd: leg.freightListUsd,
+  });
+  assert.equal(dispatch.ok, true);
+  assert.equal(store.getState().version, 2);
+
+  const outcome = reset.execute({});
+  assert.deepEqual(outcome, { ok: true, version: 1 });
+  const after = store.getState();
+  assert.equal(after.version, 1);
+  assert.equal(after.dispatches.length, 0);
+  assert.equal(after.legs.find((candidate) => candidate.legId === leg.legId).slotsAvailable, leg.slotsAvailable);
+});
