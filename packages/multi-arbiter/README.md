@@ -4,8 +4,10 @@ A zero-dependency, browser-native library for **multi-party, multi-issue
 coalition arbitration**. Given a buyer mandate, supplier lots, and carrier
 route quotes, it enumerates solo and split-lot coalitions, applies fail-closed
 hard gates, settles prices with a cost-weighted **`(2·wCost):1` bilateral
-split**, then applies a **1:1 equal-power Nash coalition ranking** across 1- and
-2-hub candidates.
+split**, then applies a **1:1 aggregate buyer-vs-coalition Nash score** across
+1- and 2-hub candidates. The score is the buyer utility times the coalition's
+equal-share surplus, not a multi-party Nash product over every supplier and
+carrier party.
 It returns a **4D Pareto frontier** plus a tamper-evident **WebCrypto** receipt.
 
 Everything in `packages/multi-arbiter/src/` is browser-safe ESM — no Node-only imports — so the same
@@ -51,8 +53,12 @@ if (result.feasible) {
   as `TRANSIT_EXCEEDED` instead of disappearing silently.
 - The price split is bilateral and cost-weighted `(2·wCost):1`: for positive
   spread, it settles at `maxSurplus / (1 + 2 * wCost)`. This is distinct from
-  coalition ranking, which uses 1:1 equal aggregate bargaining power for the
-  buyer and coalition across 1- and 2-hub candidates.
+  coalition ranking, which scores the buyer against the aggregate coalition with
+  1:1 bargaining power across 1- and 2-hub candidates; `partyUtilities` are equal
+  and `betaK` is an internal equal-share indicator, not a factor in the score.
+- Lot, hub, leg, SKU, and temperature-band IDs use
+  `^[A-Za-z0-9_-][A-Za-z0-9._:-]{0,63}$` across the solver and receipt paths;
+  invalid IDs are rejected or skipped before allocation.
 - Supplier bundles sharing a `pickupHub` contribute merged offers; duplicate
   lot IDs use the offer from the highest bundle `version`.
 - Split allocations search 10% unit steps, cumulative lot-cap boundaries across
@@ -99,6 +105,9 @@ Buyer mandate fields are treated as private inputs and are not emitted in solver
 public summaries. Supplier `floorUnitPrice` and carrier `freightFloorUsd` are
 sealed reserves supplied as solver inputs; `publicSummary` and every signed receipt
 are strictly floor-free.
+The settled price still reveals the buyer's cost weight to the peer whose price
+was chosen, and when `maxBudgetUsd` binds below the coalition list total it also
+reveals the budget cap; the solver does not use cryptography to hide either.
 The library does not provide confidentiality from the host browser, a local user
 inspecting memory, or any LLM provider that the host application sends tool data to.
 

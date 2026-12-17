@@ -15,6 +15,13 @@ Each of the four origins is its own Cloudflare Pages project, built from its own
 `apps/<dir>/dist`. The deploy build targets production explicitly, because
 `scripts/build-all.mjs` defaults to `local`.
 
+> **Redeploy required.** The live Pages projects still serve the older bundle.
+> In particular, `coldrelay-desk.pages.dev` serves the old privacy sentence and
+> predates the current CSP/HSTS/Permissions-Policy headers, strict ID validation,
+> peer payload caps, and sanitizer/consent fail-closed behavior. Rebuild with
+> `--target prod` and redeploy all four projects before treating any live check as
+> evidence for the current tree.
+
 ## Contents
 
 - [Build for production](#build-for-production)
@@ -57,17 +64,20 @@ npx wrangler pages deploy apps/coldrelay-desk/dist --project-name=coldrelay-desk
 Each project serves its `dist` as-is. Pages honors `dist/_headers`
 (`scripts/origins.mjs`, `buildHeadersFile`) for all static paths because each peer's
 route map (`apps/nordic-biovault/public/_routes.json` and its peers') includes
-`["/api/*", "/mcp*"]` for its edge worker (`apps/nordic-biovault/public/_worker.js`
-and its peers'):
-the public agent JSONs get `Access-Control-Allow-Origin: *`, `/bridge/*` stays
-framable with CORS and no `X-Frame-Options`, `/runtime/sandbox-worker.js` keeps
+`["/api/*", "/mcp*", "/_worker.js"]` for its edge worker (`apps/nordic-biovault/public/_worker.js`
+and its peers'), so the worker also answers `/_worker.js` with a secured JSON `404`:
+the public agent JSONs get `Access-Control-Allow-Origin: *`, each peer's `/bridge/*`
+stays framable with CORS and no `X-Frame-Options`, `/runtime/sandbox-worker.js` keeps
 its blob-only worker CSP, `/api/sealed-offers` and `/api/sealed-routes` stay
 same-origin edge-only (403 cross-origin), and `POST /mcp` is a stateless,
 read-only JSON-RPC endpoint (no SSE) serving public catalogs/lanes with CORS `*`
-and zero reserve floors. The global HTML rule denies objects, base-URI changes,
-and framing. Never add an
-`X-Frame-Options` or `frame-ancestors` header in the dashboard: it would block
-the cross-origin action bridge.
+and zero reserve floors. The global page rule emits `nosniff`, `no-referrer`,
+`X-Frame-Options: DENY`, HSTS, Permissions-Policy, and a real CSP
+(`default-src 'self'; script-src 'self'; …`, with `frame-ancestors 'none'`);
+`coldrelay-desk` passes `framableBridge: false`, so its `/bridge/*`
+keeps the global anti-framing headers instead of the peer bridge exception.
+Never add a dashboard `X-Frame-Options` or `frame-ancestors` override on a peer:
+it would block the cross-origin action bridge.
 
 ## When a slug differs
 

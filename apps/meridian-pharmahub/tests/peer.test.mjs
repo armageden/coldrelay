@@ -187,6 +187,49 @@ test('place_lot_hold fails closed and only mutates state on a valid hold', () =>
   assert.equal(reset.holds.length, 0);
 });
 
+test('identical holds are idempotent, floors are never persisted, and malformed holds are dropped', () => {
+  const storage = {
+    value: null,
+    getItem() { return this.value; },
+    setItem(_key, value) { this.value = value; },
+  };
+  const store = new HubStore(storage);
+  const before = store.getState();
+  const args = {
+    lotId: 'MP-INS-01',
+    units: 40,
+    agreedUnitPrice: 8.5,
+    mandateHash: 'salt-meridian',
+    expectedVersion: before.version,
+    expectedTotalUsd: 340,
+  };
+  const first = store.placeLotHold(args);
+  assert.equal(first.ok, true);
+  const afterFirst = store.getState();
+  const remaining = afterFirst.lots.find((lot) => lot.lotId === 'MP-INS-01').unitsAvailable;
+
+  const retry = store.placeLotHold({ ...args, expectedVersion: before.version });
+  assert.equal(retry.ok, true);
+  assert.equal(retry.idempotent, true);
+  assert.equal(retry.holdCode, first.holdCode);
+  assert.equal(store.getState().version, afterFirst.version);
+  assert.equal(store.getState().lots.find((lot) => lot.lotId === 'MP-INS-01').unitsAvailable, remaining);
+
+  const persisted = JSON.parse(storage.value);
+  assert.ok(persisted.lots.every((lot) => lot.floorUnitPrice === null), 'reserve floors are never persisted');
+  assert.deepEqual(
+    new HubStore(storage).getState().lots.map((lot) => lot.floorUnitPrice),
+    INITIAL_LOTS.map((lot) => lot.floorUnitPrice),
+  );
+
+  storage.setItem(STORAGE_KEY, JSON.stringify({
+    version: afterFirst.version,
+    lots: persisted.lots,
+    holds: [{ holdCode: 'ok', lotId: 'MP-INS-01', units: 1, agreedUnitPrice: 8.5, totalUsd: 8.5, mandateHash: 'm', version: 2 }, { junk: true }],
+  }));
+  assert.equal(new HubStore(storage).getState().holds.length, 1, 'malformed hold rows are dropped');
+});
+
 test('place_lot_hold fails closed on a non-finite or negative price and total', () => {
   const store = new HubStore();
   const before = store.getState();
@@ -494,11 +537,17 @@ test('place_lot_hold enforces reserve floors, mandateHash bounds, and currentVer
   const prodStore = new HubStore();
   const prodState = prodStore.getState();
   prodState.lots.find((candidate) => candidate.lotId === 'MP-INS-01').floorUnitPrice = null;
-  prodStore.save(prodState);
-
-  const missingFloor = prodStore.placeLotHold(baseArgs);
-  assert.equal(missingFloor.ok, false);
-  assert.match(missingFloor.reason, /unavailable/i);
+  // Simulate a production bundle where the initial fixture itself carries no floor.
+  const originalFloors = INITIAL_LOTS.map((lot) => lot.floorUnitPrice);
+  for (const lot of INITIAL_LOTS) lot.floorUnitPrice = null;
+  try {
+    prodStore.save(prodState);
+    const missingFloor = prodStore.placeLotHold(baseArgs);
+    assert.equal(missingFloor.ok, false);
+    assert.match(missingFloor.reason, /unavailable/i);
+  } finally {
+    INITIAL_LOTS.forEach((lot, index) => { lot.floorUnitPrice = originalFloors[index]; });
+  }
 
   const belowHydrated = prodStore.placeLotHold({ ...baseArgs, agreedUnitPrice: 0, expectedTotalUsd: 0, resolvedFloor: 6.6 });
   assert.equal(belowHydrated.ok, false);
@@ -594,6 +643,28 @@ test('MCP 2025-06-18 hardening, /mcp/ routing, 413 limit, and /api/sealed-offers
     body: JSON.stringify({ jsonrpc: '2.0', id: 70, method: 'ping' }),
   }));
   assert.equal(legacyVersionPing.status, 200, 'the supported 2025-03-26 version remains accepted');
+
+  for (const [requested, expected] of [['2025-03-26', '2025-03-26'], ['2025-06-18', '2025-06-18'], ['2099-99-99', '2025-06-18']]) {
+    const init = await handleRequest(new Request('https://meridian-pharmahub.pages.dev/mcp', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 73, method: 'initialize', params: { protocolVersion: requested } }),
+    }));
+    assert.equal((await init.json()).result?.protocolVersion, expected, `initialize echoes ${requested} when supported`);
+  }
+
+  const badNotification = await handleRequest(new Request('https://meridian-pharmahub.pages.dev/mcp', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized', params: 'bad' }),
+  }));
+  assert.equal(badNotification.status, 400, 'a malformed notification is a 400, never a 200 id:null error');
+
+  for (const unmatched of ['/api/sealed-offers/', '/api/unknown', '/mcp2']) {
+    const notFound = await handleRequest(new Request(`https://meridian-pharmahub.pages.dev${unmatched}`));
+    assert.equal(notFound.status, 404, `${unmatched} must be a secured JSON 404`);
+    assert.match(notFound.headers.get('Content-Type') ?? '', /application\/json/);
+  }
 
   const plainText = await handleRequest(new Request('https://meridian-pharmahub.pages.dev/mcp', {
     method: 'POST',

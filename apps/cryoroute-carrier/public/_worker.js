@@ -11,7 +11,7 @@
 const CARRIER_ID = 'cryoroute-carrier';
 const PROTOCOL_VERSION = '2025-06-18';
 
-const PUBLIC_LEGS = [
+export const PUBLIC_LEGS = [
   { legId: 'CR-NORDIC-28', hubsCovered: ['nordic'], kind: 'single', freightListUsd: 700, transitHours: 20, tempBandSupported: ['2-8C'], predictedExcursionHours: 2.5, slotsAvailable: 5 },
   { legId: 'CR-MERIDIAN-28', hubsCovered: ['meridian'], kind: 'single', freightListUsd: 750, transitHours: 24, tempBandSupported: ['2-8C'], predictedExcursionHours: 3.0, slotsAvailable: 5 },
   { legId: 'CR-MILKRUN-28', hubsCovered: ['nordic', 'meridian'], kind: 'consolidated', freightListUsd: 740, transitHours: 18, tempBandSupported: ['2-8C'], predictedExcursionHours: 1.5, slotsAvailable: 5 },
@@ -22,7 +22,7 @@ const PUBLIC_LEGS = [
 ];
 
 // Authoritative sealed freight reserve floors: edge-only in production, stripped from client JS.
-const SEALED_FLOORS = Object.freeze({
+export const SEALED_FLOORS = Object.freeze({
   'CR-NORDIC-28': 600,
   'CR-MERIDIAN-28': 650,
   'CR-MILKRUN-28': 640,
@@ -222,18 +222,17 @@ async function handleMcp(request) {
     );
   }
 
-  if (body.params !== undefined && !isPlainObject(body.params)) {
-    return json(
-      { jsonrpc: '2.0', id: Object.hasOwn(body, 'id') ? body.id : null, error: { code: -32602, message: 'Invalid params' } },
-      200,
-      MCP_HEADERS,
-    );
-  }
-
   if (!Object.hasOwn(body, 'id')) {
     if (body.method !== 'notifications/initialized' && body.method !== 'notifications/cancelled') {
       return json(
         { jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Invalid Request' } },
+        400,
+        MCP_HEADERS,
+      );
+    }
+    if (body.params !== undefined && !isPlainObject(body.params)) {
+      return json(
+        { jsonrpc: '2.0', id: null, error: { code: -32602, message: 'Invalid params' } },
         400,
         MCP_HEADERS,
       );
@@ -249,14 +248,26 @@ async function handleMcp(request) {
       MCP_HEADERS,
     );
   }
+
+  if (body.params !== undefined && !isPlainObject(body.params)) {
+    return json(
+      { jsonrpc: '2.0', id, error: { code: -32602, message: 'Invalid params' } },
+      200,
+      MCP_HEADERS,
+    );
+  }
   const method = body.method;
 
   if (method === 'initialize') {
+    const requestedProtocol = isPlainObject(body.params)
+      && (body.params.protocolVersion === '2025-06-18' || body.params.protocolVersion === '2025-03-26')
+      ? body.params.protocolVersion
+      : PROTOCOL_VERSION;
     return json({
       jsonrpc: '2.0',
       id,
       result: {
-        protocolVersion: PROTOCOL_VERSION,
+        protocolVersion: requestedProtocol,
         capabilities: { tools: {} },
         serverInfo: { name: CARRIER_ID, version: '1.0.0' },
       },
@@ -320,7 +331,9 @@ export async function handleRequest(request, env = null) {
   const url = new URL(request.url);
   if (url.pathname === '/api/sealed-routes') return handleSealedRoutes(request, url);
   if (url.pathname === '/mcp') return handleMcp(request);
-  if (url.pathname.startsWith('/mcp/')) return json({ ok: false, reason: 'Not found.' }, 404, MCP_HEADERS);
+  if (url.pathname.startsWith('/api/')) return json({ ok: false, reason: 'Not found.' }, 404, SEALED_HEADERS);
+  if (url.pathname.startsWith('/mcp')) return json({ ok: false, reason: 'Not found.' }, 404, MCP_HEADERS);
+  if (url.pathname === '/_worker.js') return json({ ok: false, reason: 'Not found.' }, 404, SEALED_HEADERS);
   if (env?.ASSETS) return env.ASSETS.fetch(request);
   return json({ ok: false, reason: 'Not found.' }, 404);
 }

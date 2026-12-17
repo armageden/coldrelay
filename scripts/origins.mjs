@@ -32,7 +32,7 @@ const TARGETS = Object.freeze({ local: LOCAL_ORIGINS, prod: PROD_ORIGINS });
  * Fail-closed validation: every role needs an http(s) URL and no two roles may
  * resolve to the same origin (host + port + scheme).
  */
-function assertDistinctHttpOrigins(origins) {
+function assertDistinctHttpOrigins(origins, target) {
   const seen = new Map();
   for (const role of ORIGIN_ROLES) {
     const value = origins[role];
@@ -48,6 +48,11 @@ function assertDistinctHttpOrigins(origins) {
     if (url.protocol !== 'http:' && url.protocol !== 'https:') {
       throw new Error(
         `resolveOrigins: origin for role "${role}" must use http: or https: (got "${value}")`,
+      );
+    }
+    if (target === 'prod' && url.protocol !== 'https:') {
+      throw new Error(
+        `resolveOrigins: production origin for role "${role}" must use https: (got "${value}")`,
       );
     }
     const previous = seen.get(url.origin);
@@ -93,7 +98,10 @@ export function resolveOrigins(target, envOverride = process.env.COLDRELAY_ORIGI
   for (const role of ORIGIN_ROLES) {
     result[role] = merged[role];
   }
-  assertDistinctHttpOrigins(result);
+  assertDistinctHttpOrigins(result, target);
+  for (const role of ORIGIN_ROLES) {
+    result[role] = new URL(result[role]).origin;
+  }
   return result;
 }
 
@@ -111,9 +119,10 @@ const PUBLIC_CORS_PATHS = Object.freeze(['/agent-manifest.json', '/links.json', 
  * @param {string[]} [allowedPeers] Origins permitted to frame `/bridge/*`.
  * @param {string} [protocolName] Well-known protocol slug (default `nsdeploy`).
  * @param {string} [networkJsonPath] Extra public JSON path (e.g. `/<network>.network.json`).
+ * @param {boolean} [framableBridge] Keep `/bridge/*` framable for cross-origin callers (default true).
  * @returns {string}
  */
-export function buildHeadersFile(allowedPeers = [], protocolName = 'nsdeploy', networkJsonPath = '') {
+export function buildHeadersFile(allowedPeers = [], protocolName = 'nsdeploy', networkJsonPath = '', framableBridge = true) {
   // `allowedPeers` is retained for call-site compatibility; bridge reads are
   // open to `callerOrigins: ["*"]`, so the block itself is origin-agnostic.
   void allowedPeers;
@@ -123,7 +132,13 @@ export function buildHeadersFile(allowedPeers = [], protocolName = 'nsdeploy', n
   lines.push('  X-Content-Type-Options: nosniff');
   lines.push('  Referrer-Policy: no-referrer');
   lines.push('  X-Frame-Options: DENY');
-  lines.push("  Content-Security-Policy: object-src 'none'; base-uri 'self'; frame-ancestors 'none'");
+  lines.push('  Strict-Transport-Security: max-age=31536000; includeSubDomains');
+  lines.push('  Permissions-Policy: camera=(), microphone=(), geolocation=()');
+  lines.push(
+    "  Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+    + "img-src 'self' data:; font-src 'self'; connect-src 'self' https: http:; "
+    + "frame-src 'self' https: http:; worker-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'",
+  );
   lines.push('');
 
   const corsPaths = [
@@ -140,16 +155,22 @@ export function buildHeadersFile(allowedPeers = [], protocolName = 'nsdeploy', n
     lines.push('');
   }
 
-  // Read-only bridges are framed cross-origin by external callers
-  // (`callerOrigins: ["*"]`), so this block must stay framable. Cloudflare Pages
-  // combines every matching `_headers` rule in file order, so the broad anti-framing
-  // headers above must be detached here before re-emitting a non-framing CSP.
-  lines.push('/bridge/*');
-  lines.push('  ! X-Frame-Options');
-  lines.push('  ! Content-Security-Policy');
-  lines.push("  Content-Security-Policy: default-src 'self'; object-src 'none'; base-uri 'none'");
-  lines.push('  Access-Control-Allow-Origin: *');
-  lines.push('');
+  // Peers accept bridge reads from external callers (`callerOrigins: ["*"]`), so their
+  // `/bridge/*` block must stay framable. Cloudflare Pages combines every matching
+  // `_headers` rule in file order, so the broad anti-framing headers above are detached
+  // here before re-emitting a non-framing CSP. A desk with no cross-origin bridge
+  // actions passes `framableBridge: false` and stays anti-framed on every path.
+  if (framableBridge) {
+    lines.push('/bridge/*');
+    lines.push('  ! X-Frame-Options');
+    lines.push('  ! Content-Security-Policy');
+    lines.push(
+      "  Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+      + "connect-src 'self'; frame-src 'none'; object-src 'none'; base-uri 'none'",
+    );
+    lines.push('  Access-Control-Allow-Origin: *');
+    lines.push('');
+  }
 
   lines.push('/runtime/sandbox-worker.js');
   lines.push('  ! Content-Security-Policy');

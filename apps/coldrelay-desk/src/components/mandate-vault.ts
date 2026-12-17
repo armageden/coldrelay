@@ -50,6 +50,41 @@ function select(id: string, options: string[], value: string, onChange: (value: 
   return node;
 }
 
+/** Parse a vault numeric field; `null` means the input reverts to its prior value. */
+export function parseVaultNumber(
+  raw: string,
+  min: number,
+  integer = false,
+): number | null {
+  if (raw.trim() === '') return null;
+  const parsed = Number(raw);
+  if (!Number.isFinite(parsed) || parsed < min || (integer && !Number.isInteger(parsed))) return null;
+  return parsed;
+}
+
+/**
+ * Apply one `change` on a numeric vault field.
+ *
+ * The field keeps its previous value unless the new one is a finite number that
+ * clears `min` (and is an integer when `integer` is true), matching the peer
+ * schemas that reject fractional transit or shelf-life days.
+ */
+export function applyVaultNumberInput(
+  node: { value: string },
+  current: number,
+  min: number,
+  integer: boolean,
+  onChange: (value: number) => void,
+): boolean {
+  const parsed = parseVaultNumber(node.value, min, integer);
+  if (parsed === null) {
+    node.value = String(current);
+    return false;
+  }
+  onChange(parsed);
+  return true;
+}
+
 function number(
   id: string,
   value: number,
@@ -65,16 +100,7 @@ function number(
   node.min = String(min);
   node.step = String(step);
   node.addEventListener('change', () => {
-    if (node.value.trim() === '') {
-      node.value = String(value);
-      return;
-    }
-    const parsed = Number(node.value);
-    if (!Number.isFinite(parsed) || parsed < min || (integer && !Number.isInteger(parsed))) {
-      node.value = String(value);
-      return;
-    }
-    onChange(parsed);
+    applyVaultNumberInput(node, value, min, integer, onChange);
   });
   return node;
 }
@@ -97,7 +123,7 @@ function fdaSignalElement(fdaSignal: FdaSignal): HTMLElement {
   head.className = 'fda-signal-head';
   const pill = document.createElement('span');
   pill.className = `badge ${fdaSignal.source === 'openFDA live' ? 'verified' : 'selected'}`;
-  pill.textContent = fdaSignal.source === 'openFDA live' ? '● openFDA Live' : 'FDA Baseline';
+  pill.textContent = fdaSignal.source === 'openFDA live' ? '● openFDA Live' : 'FDA baseline (offline)';
   const link = document.createElement('a');
   link.href = fdaSignal.sourceUrl;
   link.target = '_blank';
@@ -112,7 +138,11 @@ function fdaSignalElement(fdaSignal: FdaSignal): HTMLElement {
   const meta = document.createElement('p');
   meta.className = 'fda-signal-meta';
   meta.textContent = `${fdaSignal.detail} · ${fdaSignal.updated}`;
-  fda.append(head, prod, meta);
+
+  const note = document.createElement('p');
+  note.className = 'fda-signal-note';
+  note.textContent = 'Demo inventory & openFDA informational signal — not clinical guidance.';
+  fda.append(head, prod, meta, note);
   return fda;
 }
 
@@ -165,11 +195,11 @@ export function renderMandateVault(
   grid.className = 'vault-grid';
   grid.append(
     field('SKU', select('vault-sku', SKUS, mandate.sku, (v) => commit(skuMandatePatch(v, catalog)))),
-    field('Units', number('vault-requiredUnits', mandate.requiredUnits, 1, 10, (v) => commit({ requiredUnits: v }), true)),
+    field('Units', number('vault-requiredUnits', mandate.requiredUnits, 1, 1, (v) => commit({ requiredUnits: v }), true)),
     field('Temp band', select('vault-requiredTempBand', BANDS, mandate.requiredTempBand, (v) => commit({ requiredTempBand: v }))),
-    field('Budget USD', number('vault-maxBudgetUsd', mandate.maxBudgetUsd, 1, 100, (v) => commit({ maxBudgetUsd: v }))),
-    field('Min shelf-life (d)', number('vault-minRemainingShelfLifeDays', mandate.minRemainingShelfLifeDays, 0, 1, (v) => commit({ minRemainingShelfLifeDays: v }))),
-    field('Max transit (h)', number('vault-maxTransitHours', mandate.maxTransitHours, 1, 1, (v) => commit({ maxTransitHours: v }))),
+    field('Budget USD', number('vault-maxBudgetUsd', mandate.maxBudgetUsd, 1, 1, (v) => commit({ maxBudgetUsd: v }))),
+    field('Min shelf-life (d)', number('vault-minRemainingShelfLifeDays', mandate.minRemainingShelfLifeDays, 0, 1, (v) => commit({ minRemainingShelfLifeDays: v }), true)),
+    field('Max transit (h)', number('vault-maxTransitHours', mandate.maxTransitHours, 1, 1, (v) => commit({ maxTransitHours: v }), true)),
     field(
       'Patient cohort note (sly_data only)',
       text('vault-patientCohortNote', cohortNote, 'Optional clinic note (stays local)', (v) => {

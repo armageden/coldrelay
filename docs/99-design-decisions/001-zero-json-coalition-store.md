@@ -54,12 +54,17 @@ confidentiality from the provider. See `README.md` for the full boundary.
 - `solve_coalition` takes **no arguments**. Its action runs `solveCoalitions`
   over the mandate vault and the stored bundles, then returns only a floor-free
   `publicSummary`, the Pareto count, and the winner's contacts/cost.
-- `get_desk_state` exposes the SKU, temperature band, transit ceiling, and
-  version, but not `requiredUnits`; `buildSanitizedPeerRequest` also omits unit
-  counts and mandate secrets. Every peer query is `< 140` characters.
+- The local `get_desk_state` tool exposes the SKU, required units, temperature
+  band, transit ceiling, and version to the same-origin assistant; the bridge
+  action's sanitized `execute` omits `requiredUnits`, and
+  `buildSanitizedPeerRequest` also omits unit counts and mandate secrets. Every
+  peer query is `< 140` characters.
 - Both `set_mandate` and `commit_coalition_hold` declare `effect: 'irreversible'`.
   The former edits the private mandate; the latter is guarded by read-only
   `checkCommit`, rejects dominated candidates, and seals a WebCrypto receipt.
+  `requiredUnits`, `minRemainingShelfLifeDays`, and `maxTransitHours` must be
+  integers (matching the peer schemas), and the Mandate Vault reverts fractional
+  transit or shelf-life entries instead of staling the whole solve.
   Receipt allocation identity is `(hubId, lotId)`: matching IDs in different
   hubs are distinct, while duplicates within one hub are invalid.
 - `peerWritesFor` emits exactly one `place_lot_hold` per allocation row — the

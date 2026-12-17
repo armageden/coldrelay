@@ -230,6 +230,25 @@ function renderPeerWritesBlock(
         paintWriteMismatch(card?.querySelector<HTMLElement>('.badge'), card);
         return;
       }
+      // A long-open page can outlive the 30m TTL or a later mutation: re-verify now.
+      const badgeEl = card?.querySelector<HTMLElement>('.badge');
+      if (isReceiptExpired(receipt)) {
+        paintVerificationBadge(badgeEl as HTMLElement, { valid: false, reason: 'receipt expired' }, card ?? undefined);
+        return;
+      }
+      try {
+        const liveVerification = await verifyCoalitionReceipt(receipt);
+        if (!liveVerification.valid) {
+          paintVerificationBadge(badgeEl as HTMLElement, liveVerification, card ?? undefined);
+          return;
+        }
+      } catch (error) {
+        paintVerificationBadge(badgeEl as HTMLElement, {
+          valid: false,
+          reason: error instanceof Error ? error.message : 'verification failed',
+        }, card ?? undefined);
+        return;
+      }
       const wasInFlight = hasInFlightWrites();
       inFlightWrites.add(key);
       button.disabled = true;

@@ -273,6 +273,49 @@ test('a valid dispatch decrements slots, bumps the version, and records a dispat
   assert.equal(reset.dispatches.length, 0);
 });
 
+test('identical dispatches are idempotent, floors are never persisted, and malformed dispatches are dropped', () => {
+  const storage = {
+    value: null,
+    getItem() { return this.value; },
+    setItem(_key, value) { this.value = value; },
+  };
+  const store = new CarrierStore(storage);
+  const before = store.getState();
+  const args = {
+    legId: 'CR-NORDIC-28',
+    agreedFreightUsd: 620,
+    mandateHash: 'salt-carrier',
+    expectedVersion: before.version,
+    expectedTotalUsd: 620,
+  };
+  const first = store.bookColdDispatch(args);
+  assert.equal(first.ok, true);
+  const afterFirst = store.getState();
+  const slots = afterFirst.legs.find((leg) => leg.legId === 'CR-NORDIC-28').slotsAvailable;
+
+  const retry = store.bookColdDispatch({ ...args, expectedVersion: before.version });
+  assert.equal(retry.ok, true);
+  assert.equal(retry.idempotent, true);
+  assert.equal(retry.dispatchCode, first.dispatchCode);
+  assert.equal(store.getState().version, afterFirst.version);
+  assert.equal(store.getState().legs.find((leg) => leg.legId === 'CR-NORDIC-28').slotsAvailable, slots,
+    'a retry never consumes a second slot');
+
+  const persisted = JSON.parse(storage.value);
+  assert.ok(persisted.legs.every((leg) => leg.freightFloorUsd === null), 'reserve floors are never persisted');
+  assert.deepEqual(
+    new CarrierStore(storage).getState().legs.map((leg) => leg.freightFloorUsd),
+    INITIAL_LEGS.map((leg) => leg.freightFloorUsd),
+  );
+
+  storage.setItem(STORAGE_KEY, JSON.stringify({
+    version: afterFirst.version,
+    legs: persisted.legs,
+    dispatches: [{ dispatchCode: 'DISPATCH-CR-OK', legId: 'CR-NORDIC-28', agreedFreightUsd: 620, mandateHash: 'm', version: 2 }, { junk: true }],
+  }));
+  assert.equal(new CarrierStore(storage).getState().dispatches.length, 1, 'malformed dispatch rows are dropped');
+});
+
 test('bridge lane read is public but sealed reserves and the dispatch write are desk-only', () => {
   const defs = registeredDefinitions(new CarrierStore());
   const lanes = defs.get('get_carrier_lanes');
@@ -501,11 +544,17 @@ test('book_cold_dispatch enforces reserve floors, mandateHash bounds, and curren
   const prodStore = new CarrierStore();
   const prodState = prodStore.getState();
   prodState.legs.find((candidate) => candidate.legId === 'CR-MILKRUN-28').freightFloorUsd = null;
-  prodStore.save(prodState);
-
-  const missingFloor = prodStore.bookColdDispatch(baseArgs);
-  assert.equal(missingFloor.ok, false);
-  assert.match(missingFloor.reason, /unavailable/i);
+  // Simulate a production bundle where the initial fixture itself carries no floor.
+  const originalFloors = INITIAL_LEGS.map((leg) => leg.freightFloorUsd);
+  for (const leg of INITIAL_LEGS) leg.freightFloorUsd = null;
+  try {
+    prodStore.save(prodState);
+    const missingFloor = prodStore.bookColdDispatch(baseArgs);
+    assert.equal(missingFloor.ok, false);
+    assert.match(missingFloor.reason, /unavailable/i);
+  } finally {
+    INITIAL_LEGS.forEach((leg, index) => { leg.freightFloorUsd = originalFloors[index]; });
+  }
 
   const belowHydrated = prodStore.bookColdDispatch({ ...baseArgs, agreedFreightUsd: 0, expectedTotalUsd: 0, resolvedFloor: 640 });
   assert.equal(belowHydrated.ok, false);
@@ -601,6 +650,28 @@ test('MCP 2025-06-18 hardening, /mcp/ routing, 413 limit, and /api/sealed-routes
     body: JSON.stringify({ jsonrpc: '2.0', id: 70, method: 'ping' }),
   }));
   assert.equal(legacyVersionPing.status, 200, 'the supported 2025-03-26 version remains accepted');
+
+  for (const [requested, expected] of [['2025-03-26', '2025-03-26'], ['2025-06-18', '2025-06-18'], ['2099-99-99', '2025-06-18']]) {
+    const init = await handleRequest(new Request('https://cryoroute-carrier.pages.dev/mcp', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 73, method: 'initialize', params: { protocolVersion: requested } }),
+    }));
+    assert.equal((await init.json()).result?.protocolVersion, expected, `initialize echoes ${requested} when supported`);
+  }
+
+  const badNotification = await handleRequest(new Request('https://cryoroute-carrier.pages.dev/mcp', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized', params: 'bad' }),
+  }));
+  assert.equal(badNotification.status, 400, 'a malformed notification is a 400, never a 200 id:null error');
+
+  for (const unmatched of ['/api/sealed-routes/', '/api/unknown', '/mcp2']) {
+    const notFound = await handleRequest(new Request(`https://cryoroute-carrier.pages.dev${unmatched}`));
+    assert.equal(notFound.status, 404, `${unmatched} must be a secured JSON 404`);
+    assert.match(notFound.headers.get('Content-Type') ?? '', /application\/json/);
+  }
 
   const plainText = await handleRequest(new Request('https://cryoroute-carrier.pages.dev/mcp', {
     method: 'POST',

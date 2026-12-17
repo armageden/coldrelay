@@ -18,6 +18,12 @@ import {
 } from '../vendor/multi-arbiter/index.js';
 
 const STORAGE_KEY = 'coldrelay.desk.v1';
+const MAX_PEER_ITEMS = 200;
+const SAFE_ID_PATTERN = /^[A-Za-z0-9_-][A-Za-z0-9._:-]{0,63}$/;
+
+function safeId(value) {
+  return typeof value === 'string' && SAFE_ID_PATTERN.test(value);
+}
 
 /** The three clinical scenarios the workbench ships with. */
 export const SCENARIO_PRESETS = {
@@ -45,9 +51,10 @@ const WEIGHT_KEYS = ['wCost', 'wFreshness', 'wSpeed', 'wThermal'];
  * so it cannot change the solver's input or invalidate a quoted solve.
  */
 const DISPLAY_ONLY_MANDATE_KEYS = new Set(['patientCohortNote']);
-const POSITIVE_INTEGER_KEYS = new Set(['requiredUnits']);
-const POSITIVE_NUMBER_KEYS = new Set(['maxBudgetUsd', 'maxTransitHours']);
-const NON_NEGATIVE_NUMBER_KEYS = new Set(['minRemainingShelfLifeDays', ...WEIGHT_KEYS]);
+const POSITIVE_INTEGER_KEYS = new Set(['requiredUnits', 'maxTransitHours']);
+const POSITIVE_NUMBER_KEYS = new Set(['maxBudgetUsd']);
+const NON_NEGATIVE_INTEGER_KEYS = new Set(['minRemainingShelfLifeDays']);
+const NON_NEGATIVE_NUMBER_KEYS = new Set(WEIGHT_KEYS);
 const NON_EMPTY_STRING_KEYS = new Set(['sku', 'requiredTempBand']);
 
 function sanitizeMandatePatch(partial) {
@@ -63,6 +70,9 @@ function sanitizeMandatePatch(partial) {
     } else if (POSITIVE_NUMBER_KEYS.has(key)) {
       if (typeof value === 'number' && Number.isFinite(value) && value > 0) valid[key] = value;
       else invalidKeys.push(key);
+    } else if (NON_NEGATIVE_INTEGER_KEYS.has(key)) {
+      if (typeof value === 'number' && Number.isInteger(value) && value >= 0) valid[key] = value;
+      else invalidKeys.push(key);
     } else if (NON_NEGATIVE_NUMBER_KEYS.has(key)) {
       if (typeof value === 'number' && Number.isFinite(value) && value >= 0) valid[key] = value;
       else invalidKeys.push(key);
@@ -72,6 +82,8 @@ function sanitizeMandatePatch(partial) {
     } else if (DISPLAY_ONLY_MANDATE_KEYS.has(key)) {
       if (typeof value === 'string') valid[key] = value;
       else invalidKeys.push(key);
+    } else {
+      invalidKeys.push(key);
     }
   }
   return { valid, invalidKeys };
@@ -80,6 +92,18 @@ function sanitizeMandatePatch(partial) {
 /** Round a USD amount to whole cents. */
 export function round2(value) {
   return Math.round((Number(value) + Number.EPSILON) * 100) / 100;
+}
+
+/** A fresh per-solve salt; WebCrypto UUID when available, otherwise entropy from time and Math.random. */
+function solveSalt() {
+  try {
+    if (globalThis.crypto && typeof globalThis.crypto.randomUUID === 'function') {
+      return globalThis.crypto.randomUUID();
+    }
+  } catch {
+    // Fall through to the non-crypto salt.
+  }
+  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`;
 }
 
 /** Clamp each weight to >= 0 and rescale the four to sum to exactly 1. */
@@ -151,7 +175,12 @@ export class CoalitionStore {
 
   /** Store one hub's sealed-offer bundle (kept whole; floors never leave the solver). */
   ingestSupplierBundle(bundle) {
-    if (!bundle || typeof bundle.hubId !== 'string' || !Array.isArray(bundle.offers)) return false;
+    if (!bundle || typeof bundle !== 'object' || Array.isArray(bundle)) return false;
+    if (!safeId(bundle.hubId) || !safeId(bundle.pickupHub) || !Array.isArray(bundle.offers)) return false;
+    if (bundle.offers.length > MAX_PEER_ITEMS) return false;
+    if (!bundle.offers.every((offer) => offer && typeof offer === 'object' && !Array.isArray(offer)
+      && safeId(offer.lotId) && safeId(offer.sku) && safeId(offer.tempBand)
+      && offer.pickupHub === bundle.pickupHub)) return false;
     this.suppliers.set(bundle.hubId, {
       hubId: bundle.hubId,
       pickupHub: bundle.pickupHub,
@@ -163,7 +192,11 @@ export class CoalitionStore {
 
   /** Store carrier quotes, keyed by leg so a re-quote replaces the old leg. */
   ingestCarrierQuotes(quotes) {
-    if (!Array.isArray(quotes) || quotes.length === 0) return false;
+    if (!Array.isArray(quotes) || quotes.length === 0 || quotes.length > MAX_PEER_ITEMS) return false;
+    if (!quotes.every((quote) => quote && typeof quote === 'object' && !Array.isArray(quote)
+      && safeId(quote.legId)
+      && Array.isArray(quote.hubsCovered) && quote.hubsCovered.every((hub) => safeId(hub))
+      && Array.isArray(quote.tempBandSupported) && quote.tempBandSupported.every((band) => safeId(band)))) return false;
     for (const quote of quotes) {
       if (quote && typeof quote.legId === 'string') this.carriers.set(quote.legId, { ...quote });
     }
@@ -245,6 +278,7 @@ export class ColdRelayDesk {
     this.receipts = [];
     this.peerWrites = [];
     this.knownPeerVersions = {};
+    this._commitInFlight = false;
     this._load();
   }
 
@@ -293,10 +327,17 @@ export class ColdRelayDesk {
         requiredUnits: mandate.requiredUnits,
       };
     }
+    const before = this.mandate();
     this.mandateStore.set(valid);
+    const identityChanged =
+      (Object.hasOwn(valid, 'sku') && valid.sku !== before.sku)
+      || (Object.hasOwn(valid, 'requiredTempBand') && valid.requiredTempBand !== before.requiredTempBand);
     const solverAffecting = Object.keys(valid)
       .some((key) => !DISPLAY_ONLY_MANDATE_KEYS.has(key));
     if (solverAffecting) this.version += 1;
+    // A new SKU or storage band invalidates every packed peer offer, including a
+    // simulated rogue bundle, so no stale CoalitionStore entry can be solved again.
+    if (identityChanged) this.clearCoalition();
     this._persist();
     const mandate = this.mandate();
     return { ok: true, version: this.version, sku: mandate.sku, requiredUnits: mandate.requiredUnits };
@@ -325,11 +366,16 @@ export class ColdRelayDesk {
 
   /** Run the arbiter over the mandate and the packed peer data. */
   solve() {
-    this.lastResult = solveCoalitions(
-      this.mandate(),
+    const mandate = this.mandate();
+    const result = solveCoalitions(
+      mandate,
       this.coalitionStore.supplierBundles(),
       this.coalitionStore.carrierQuotes(),
     );
+    // A per-solve salt keeps the 32-bit correlation hash from leaking the public
+    // mandate fields to peers by brute force and makes every solve's hash fresh.
+    result.mandateHash = hashMandate(mandate, solveSalt());
+    this.lastResult = result;
     this.solvedVersion = this.version;
     return this.lastResult;
   }
@@ -437,6 +483,9 @@ export class ColdRelayDesk {
     const target = this.peerWrites.find((candidate) => candidate === write);
     const hasNewVersion = Number.isInteger(result?.newVersion) && result.newVersion >= 0;
     const hasCurrentVersion = Number.isInteger(result?.currentVersion) && result.currentVersion >= 0;
+    // An ambiguous disconnect means the peer may already have committed the write;
+    // retrying with a rewritten version could silently double-hold. Keep it as-is.
+    const outcomeUnknown = typeof result?.reason === 'string' && /outcome unknown/i.test(result.reason);
     if (!target) {
       const version = hasNewVersion ? result.newVersion : hasCurrentVersion ? result.currentVersion : undefined;
       if (typeof write?.peerRole === 'string' && version !== undefined) {
@@ -455,7 +504,7 @@ export class ColdRelayDesk {
       target.status = 'confirmed';
       target.reference = result.reference;
       delete target.error;
-      if (hasNewVersion && typeof target.peerRole === 'string') {
+      if (hasNewVersion && !outcomeUnknown && typeof target.peerRole === 'string') {
         this.knownPeerVersions[target.peerRole] = result.newVersion;
         for (const sibling of this.peerWrites) {
           if (
@@ -477,8 +526,9 @@ export class ColdRelayDesk {
         : 'No confirmation';
       if (hasCurrentVersion && typeof target.peerRole === 'string') {
         this.knownPeerVersions[target.peerRole] = result.currentVersion;
-        if (target.args) target.args.expectedVersion = result.currentVersion;
+        if (!outcomeUnknown && target.args) target.args.expectedVersion = result.currentVersion;
         for (const sibling of this.peerWrites) {
+          if (outcomeUnknown) break;
           if (
             sibling !== target
             && sibling.peerRole === target.peerRole
@@ -502,49 +552,70 @@ export class ColdRelayDesk {
    * seals a WebCrypto receipt, verifies it, persists it, and exposes peer write buttons.
    */
   async commitCoalitionHold({ coalitionId, expectedVersion, expectedTotalUsd } = {}) {
-    const check = this.checkCommit({ coalitionId, expectedVersion, expectedTotalUsd });
-    if (!check.ok) return { ok: false, reason: check.reason };
-    const candidate = check.candidate;
-    const mandateHash = this.lastResult.mandateHash;
-    const payload = {
-      mandateHash,
-      coalitionPlan: {
-        coalitionId: candidate.coalitionId,
-        hubs: [...candidate.hubs],
-        legId: candidate.legId,
-        allocations: candidate.allocations.map((a) => ({
-          lotId: a.lotId,
-          hubId: a.hubId,
-          units: a.units,
-          agreedUnitPrice: a.agreedUnitPrice,
-        })),
-      },
-      exactPrices: { totalCostUsd: candidate.totalCostUsd, agreedFreightUsd: candidate.agreedFreightUsd },
-      expectedVersion,
-      totalCostUsd: candidate.totalCostUsd,
-      expiresAt: new Date(Date.now() + 30 * 60 * 1000).toISOString(),
-    };
-
-    let receipt;
-    try {
-      receipt = await sealCoalitionReceipt(payload);
-      const verification = await verifyCoalitionReceipt(receipt);
-      if (!verification.valid) {
-        return { ok: false, reason: `Receipt failed verification: ${verification.reason ?? 'unknown'}` };
-      }
-    } catch (error) {
-      return { ok: false, reason: error instanceof Error ? error.message : String(error) };
+    if (this._commitInFlight) {
+      return { ok: false, reason: 'A commit is already in progress. Wait for it to finish.' };
     }
+    this._commitInFlight = true;
+    try {
+      const check = this.checkCommit({ coalitionId, expectedVersion, expectedTotalUsd });
+      if (!check.ok) return { ok: false, reason: check.reason };
+      const candidate = check.candidate;
+      const resultSnapshot = this.lastResult;
+      const mandateHash = resultSnapshot.mandateHash;
+      const payload = {
+        mandateHash,
+        coalitionPlan: {
+          coalitionId: candidate.coalitionId,
+          hubs: [...candidate.hubs],
+          legId: candidate.legId,
+          allocations: candidate.allocations.map((a) => ({
+            lotId: a.lotId,
+            hubId: a.hubId,
+            units: a.units,
+            agreedUnitPrice: a.agreedUnitPrice,
+          })),
+        },
+        exactPrices: { totalCostUsd: candidate.totalCostUsd, agreedFreightUsd: candidate.agreedFreightUsd },
+        expectedVersion,
+        totalCostUsd: candidate.totalCostUsd,
+        expiresAt: new Date(Date.now() + 30 * 60 * 1000).toISOString(),
+      };
 
-    this.version += 1;
-    this.receipts.push(receipt);
-    const newWrites = this.peerWritesFor(candidate, mandateHash).map((write) => ({
-      ...write,
-      receiptDigest: receipt.digestHex,
-    }));
-    this.peerWrites = [...this.peerWrites, ...newWrites];
-    this._persist();
-    return { ok: true, receipt, newVersion: this.version, peerWrites: newWrites };
+      let receipt;
+      try {
+        receipt = await sealCoalitionReceipt(payload);
+        const verification = await verifyCoalitionReceipt(receipt);
+        if (!verification.valid) {
+          return { ok: false, reason: `Receipt failed verification: ${verification.reason ?? 'unknown'}` };
+        }
+      } catch (error) {
+        return { ok: false, reason: error instanceof Error ? error.message : String(error) };
+      }
+
+      // Re-check after the async seal/verify: a new solve, mandate edit, reset, or peer
+      // read may have moved the desk without going through the commit path.
+      const finalCheck = this.checkCommit({ coalitionId, expectedVersion, expectedTotalUsd });
+      if (!finalCheck.ok || this.lastResult !== resultSnapshot) {
+        return {
+          ok: false,
+          reason: finalCheck.ok
+            ? 'The latest solve changed while sealing the receipt. Re-run the arbiter before committing.'
+            : finalCheck.reason,
+        };
+      }
+
+      this.version += 1;
+      this.receipts.push(receipt);
+      const newWrites = this.peerWritesFor(candidate, mandateHash).map((write) => ({
+        ...write,
+        receiptDigest: receipt.digestHex,
+      }));
+      this.peerWrites = [...this.peerWrites, ...newWrites];
+      this._persist();
+      return { ok: true, receipt, newVersion: this.version, peerWrites: newWrites };
+    } finally {
+      this._commitInFlight = false;
+    }
   }
 
   /** Restore the default mandate, drop packed peer data and receipts, reset the version. */
@@ -569,7 +640,13 @@ export class ColdRelayDesk {
   // --- persistence -----------------------------------------------------------
 
   _load() {
-    const raw = this.storage ? this.storage.getItem(STORAGE_KEY) : null;
+    let raw = null;
+    try {
+      raw = this.storage ? this.storage.getItem(STORAGE_KEY) : null;
+    } catch {
+      // Strict privacy contexts can throw SecurityError on storage access.
+      return;
+    }
     if (!raw) return;
     try {
       const parsed = JSON.parse(raw);
@@ -615,10 +692,14 @@ export class ColdRelayDesk {
 
 /** Build a desk backed by localStorage when available, else memory. */
 export function createDesk() {
-  const storage = typeof globalThis !== 'undefined' && globalThis.localStorage
-    && typeof globalThis.localStorage.getItem === 'function'
-    ? globalThis.localStorage
-    : null;
+  let storage = null;
+  try {
+    const candidate = typeof globalThis !== 'undefined' ? globalThis.localStorage : null;
+    if (candidate && typeof candidate.getItem === 'function') storage = candidate;
+  } catch {
+    // Accessing localStorage itself can throw in strict privacy contexts.
+    storage = null;
+  }
   return new ColdRelayDesk(storage);
 }
 

@@ -22,6 +22,14 @@ last_verified: 2026-12-16
 Three scripts turn each `apps/<dir>/agentic.config.json` into a deployable
 Cloudflare Pages site and check it against the Open Agentic Web profile.
 
+## Contents
+
+- [Commands](#commands)
+- [Behavior](#behavior)
+- [Edge and browser entry points](#edge-and-browser-entry-points)
+- [Change Impact](#change-impact)
+- [See](#see)
+
 ## Commands
 
 - **Build all origins:** `npm run build:all` (or `node scripts/build-all.mjs --target local`).
@@ -37,10 +45,18 @@ Cloudflare Pages site and check it against the Open Agentic Web profile.
   vendors `vendor/agentic-web/runtime/` verbatim, renders `__ORIGIN_*__` tokens
   outside runtime subtrees (`renderTokensInTree` skips those directories),
   strips numeric sealed reserve floors from peer client stores (`stripClientReserves`)
-  when `--target prod` so production static bundles do not embed them; the Cloudflare
-  edge supplies them at runtime only to same-origin bridge fetches. This does not hide
+  when `--target prod` so production static bundles do not embed them; the matcher
+  covers decimal, exponent, and `Infinity` forms, and it rewrites every peer `.js`
+  file under `dist` except `runtime`, `vendor`, and `node_modules`. The Cloudflare
+  edge supplies floors at runtime only to same-origin bridge fetches. This does not hide
   them from the desk browser after a sealed read returns. The build also writes
-  `_headers` and runs the upstream `vendor/agentic-web/scripts/build_network.mjs`.
+  `_headers` (including a real `default-src 'self'; script-src 'self'; …` CSP plus
+  HSTS and Permissions-Policy) and runs the upstream
+  `vendor/agentic-web/scripts/build_network.mjs`.
+  `buildHeadersFile` receives `framableBridge: app.config.role !== 'desk'`, so the
+  three peer origins keep their cross-origin-framable `/bridge/*` block while
+  `coldrelay-desk` (which exposes zero bridge actions) stays anti-framed on
+  `/bridge/*` too.
   With no configured apps it logs `No apps configured yet` and exits `0`
   (unless `--strict-apps`).
 - `scripts/verify-spec.mjs` runs `build_network.mjs --check`, fails on any
@@ -71,8 +87,9 @@ Cloudflare Pages site and check it against the Open Agentic Web profile.
 - Cloudflare Pages edge gate, one pair per peer: `apps/nordic-biovault/public/_worker.js`,
   `apps/nordic-biovault/public/_routes.json`, `apps/meridian-pharmahub/public/_worker.js`,
   `apps/meridian-pharmahub/public/_routes.json`, `apps/cryoroute-carrier/public/_worker.js`,
-  and `apps/cryoroute-carrier/public/_routes.json`. They serve sealed reserves only to
-  same-origin bridge reads.
+  and `apps/cryoroute-carrier/public/_routes.json`. Each route map includes
+  `"/_worker.js"` so the worker also answers that path with a secured JSON `404`.
+  They serve sealed reserves only to same-origin bridge reads.
 - Browser scripts: `apps/nordic-biovault/public/site.js`, `apps/meridian-pharmahub/public/site.js`,
   `apps/cryoroute-carrier/public/site.js`, and the desk copy `apps/coldrelay-desk/public/site.js`,
   which exports `AssistantMount` with `stripSealedReserves`.

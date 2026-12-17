@@ -1,5 +1,5 @@
 ---
-description: How the 4D Pareto frontier, weighted bilateral price split, 1:1 equal-power Nash ranking, hard gates, and WebCrypto receipts work.
+description: How the 4D Pareto frontier, weighted bilateral price split, 1:1 aggregate buyer-vs-coalition Nash score, hard gates, and WebCrypto receipts work.
 universe: live
 covers:
   - packages/multi-arbiter/src/**
@@ -19,8 +19,12 @@ last_verified: 2026-12-16
 `solveCoalitions(mandate, suppliers, carriers)` enumerates single-hub and
 split-lot coalitions, rejects infeasible ones, settles prices with a cost-weighted
 `(2·wCost):1` bilateral split, and ranks the Pareto candidates with a `1:1`
-equal-power Nash coalition product across 1- and 2-hub deals. It returns the 4D
-non-dominated frontier plus the Nash-optimal winner.
+aggregate buyer-vs-coalition Nash score across 1- and 2-hub deals. The score is
+`buyerUtility^alpha * surplus` with `alpha = 1`; `partyUtilities` are equal and
+`betaK = 1 / activeCoalitionParties` is an internal equal-share indicator that is
+not multiplied into the score. It is a two-party buyer-vs-aggregate-coalition
+score, not a multi-party Nash product over every supplier and carrier party. The
+call returns the 4D non-dominated frontier plus the Nash-optimal winner.
 
 ## Contents
 
@@ -85,6 +89,10 @@ non-dominated frontier plus the Nash-optimal winner.
 - **Cost-aware lot plans.** The solver explores reserve, midpoint, settled-price,
   list-price, and freshness orderings; the settled-price ordering uses
   `wCost`, and lexical lot-id tie-breaking makes equivalent plans deterministic.
+  Split allocations are drawn from a bounded heuristic candidate set: 10% unit
+  steps, cumulative lot-cap boundaries, and exact budget boundaries. The Pareto
+  frontier is non-dominated within that set; it is not an exhaustive or global
+  optimum.
 - **Cent-consistent settlement.** Unit and freight prices round independently to
   cents and are clamped between the cent-ceiled reserve floor and the cent-floored
   list ceiling; `totalCostUsd` is their exact integer-cent line sum. If that
@@ -96,6 +104,12 @@ non-dominated frontier plus the Nash-optimal winner.
   `validLotPrices`, and `validCarrierPrices` reject overflow and the candidate
   fails closed (`BUDGET_INSUFFICIENT` or `INVALID_RESERVE_FLOOR`) instead of
   returning `feasible: true` with unsafe integer cents.
+- **Hardened edges.** `requiredUnits` and `unitsAvailable` must be safe integers;
+  an offer whose `pickupHub` differs from its bundle is dropped; the positive-spread
+  branch keys off exact `centSpread` (list cents minus reserve cents), so a
+  sub-cent floor uses the zero-spread branch; rejection diagnostics read only
+  failing plans; and canonical JSON/exact-key checks reject non-enumerable or
+  symbol keys. Receipt verification checks the digest and signature before expiry.
 - **Freshness normalization.** `maxShelf` is invariant to dominated candidates,
   because a strictly highest-shelf candidate cannot be dominated. Adding a
   non-winning Pareto candidate can still change this scale; this is not full Nash
@@ -104,14 +118,31 @@ non-dominated frontier plus the Nash-optimal winner.
   (`carrier.predictedExcursionHours > sku.maxExcursionHours`),
   `SHELF_LIFE_EXPIRED`, and `BUDGET_INSUFFICIENT` (`minCoalitionFloorCost > maxBudgetUsd`);
   capacity shortfalls surface as `CAPACITY_INSUFFICIENT`.
+- **Strict machine-readable IDs.** Lot, hub, leg, SKU, and temperature-band IDs
+  use `^[A-Za-z0-9_-][A-Za-z0-9._:-]{0,63}$`; solver and receipt validation
+  enforce it for the entity fields they consume, and the desk runner, sanitizer,
+  and peer-ingest paths enforce it on the peer data they accept. The forbidden
+  prototype names above remain rejected on top of this pattern.
 - **Equal bargaining power in coalition ranking.** `alpha = 1` and each party's
-  `betaK = 1 / activeCoalitionParties` (suppliers + carrier), so a 2-supplier
-  split is not diluted against a 1-supplier deal.
+  `betaK = 1 / activeCoalitionParties` (suppliers + carrier); `partyUtilities` are
+  equal. `betaK` is an internal equal-share indicator and is not multiplied into
+  `nashProduct`, which is `buyerUtility * surplus`. This is a two-party
+  buyer-vs-aggregate-coalition score, so a 2-supplier split is not diluted
+  against a 1-supplier deal, but it does not implement a multi-party Nash product
+  over every party.
 - **Sealed floors.** `floorUnitPrice` / `freightFloorUsd` are consumed by the solver
   only; `publicSummary` and signed receipts are floor-free. The desk browser's JS
   heap still holds values needed for solving and can be inspected with DevTools;
   `AssistantMount.wrapExecute` strips these fields from Flow 2 receipts before
   returning them to the LLM runner or TraceBus.
+- **wCost and budget side-channel.** The settled price is a deterministic function
+  of the peer's own floor/list range and the buyer's `wCost`, so that peer can
+  recover `wCost` algebraically from the agreed price. When `maxBudgetUsd` binds
+  below the coalition list total, settlement is
+  `floorTotal + (maxBudgetUsd - floorTotal)/(1 + 2*wCost)`, so the peer can also
+  recover `maxBudgetUsd`. The desk salts `hashMandate` per solve to keep
+  `requiredUnits`/`maxTransitHours` out of the 32-bit correlation id, but the salt
+  hides neither the accepted price nor the cost weight and budget behind it.
 - **Receipt arithmetic and verification.** Before signing,
   `sealCoalitionReceipt` rejects an invalid payload, duplicate `(hubId, lotId)`
   allocations (while allowing the same lot ID at distinct hubs), duplicate

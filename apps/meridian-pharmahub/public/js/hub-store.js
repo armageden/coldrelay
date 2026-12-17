@@ -38,6 +38,29 @@ function validLot(lot) {
     && lot.pickupHub === PICKUP_HUB);
 }
 
+/** A persisted hold is display/audit data only; malformed rows are dropped on load. */
+export function validHold(hold) {
+  return Boolean(hold && typeof hold === 'object' && !Array.isArray(hold)
+    && typeof hold.holdCode === 'string'
+    && typeof hold.lotId === 'string'
+    && Number.isInteger(hold.units) && hold.units > 0
+    && Number.isFinite(hold.agreedUnitPrice) && hold.agreedUnitPrice >= 0
+    && Number.isFinite(hold.totalUsd) && hold.totalUsd >= 0
+    && typeof hold.mandateHash === 'string'
+    && Number.isInteger(hold.version) && hold.version >= 0);
+}
+
+/** Hydrate persisted lots with the local initial reserves; prod bundles keep them null. */
+function hydrateLots(lots) {
+  return lots.map((lot) => {
+    const initial = INITIAL_LOTS.find((candidate) => candidate.lotId === lot.lotId);
+    const floor = Number.isFinite(lot.floorUnitPrice)
+      ? lot.floorUnitPrice
+      : (initial && Number.isFinite(initial.floorUnitPrice) ? initial.floorUnitPrice : null);
+    return { ...lot, floorUnitPrice: floor };
+  });
+}
+
 /** Round a USD amount to whole cents. */
 export function round2(value) {
   return Math.round((Number(value) + Number.EPSILON) * 100) / 100;
@@ -88,7 +111,11 @@ export class HubStore {
           && parsed.lots.every(validLot)
           && Array.isArray(parsed.holds)
         ) {
-          return parsed;
+          return {
+            ...parsed,
+            lots: hydrateLots(parsed.lots),
+            holds: parsed.holds.filter(validHold),
+          };
         }
       } catch {
         // A corrupt or foreign value is replaced by a fresh demo state below.
@@ -108,9 +135,13 @@ export class HubStore {
     return state;
   }
 
-  /** Persist a state object. */
+  /** Persist a state object. Sealed reserve floors are never written to storage. */
   save(state) {
-    const raw = JSON.stringify(state);
+    const persisted = {
+      ...state,
+      lots: state.lots.map((lot) => ({ ...lot, floorUnitPrice: null })),
+    };
+    const raw = JSON.stringify(persisted);
     this.memory = raw;
     if (this.storage) {
       try {
@@ -203,6 +234,22 @@ export class HubStore {
    * leaves the store exactly as it was.
    */
   placeLotHold({ lotId, units, agreedUnitPrice, mandateHash, expectedVersion, expectedTotalUsd, resolvedFloor } = {}) {
+    // An identical retry is idempotent: return the existing hold without a second deduction.
+    const currentState = this.getState();
+    const existing = currentState.holds.find((hold) =>
+      hold.mandateHash === mandateHash
+      && hold.lotId === lotId
+      && hold.units === units
+      && hold.agreedUnitPrice === agreedUnitPrice);
+    if (existing) {
+      return {
+        ok: true,
+        holdCode: existing.holdCode,
+        mandateHash: existing.mandateHash,
+        newVersion: currentState.version,
+        idempotent: true,
+      };
+    }
     const check = this.checkLotHold({ lotId, units, agreedUnitPrice, mandateHash, expectedVersion, expectedTotalUsd, resolvedFloor });
     if (!check.ok) {
       return check.currentVersion !== undefined

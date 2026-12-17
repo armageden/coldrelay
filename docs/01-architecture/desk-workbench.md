@@ -51,15 +51,12 @@ sealed hold. It is the only origin with `hasViteBuild: true`.
 
 `ColdRelayDesk` (in `apps/coldrelay-desk/public/js/desk-store.js`) wraps a
 `MandateStore` (the `sly_data` vault) and a `CoalitionStore` (the packed peer
-offers). The page script (`apps/coldrelay-desk/public/site.js`), the assistant's
-own actions (`apps/coldrelay-desk/public/site-actions.js`), the bridge
-(`apps/coldrelay-desk/public/bridge/bridge-actions.js`), and the bundled
-workbench all import the same `apps/coldrelay-desk/public/js/desk-store.js` from
-one exact, unhashed URL, so they share one instance. The `prebuild` step vendors
-`@open-agentic/multi-arbiter` into
-`apps/coldrelay-desk/public/vendor/multi-arbiter/index.js`; the desk store module
-imports it there, so the browser never resolves a bare npm import and Vite never
-bundles a second copy.
+offers). The page script, assistant actions, bridge, and bundled workbench all
+import the same exact, unhashed `apps/coldrelay-desk/public/js/desk-store.js` URL,
+so they share one instance. The `prebuild` step vendors `@open-agentic/multi-arbiter` into
+`apps/coldrelay-desk/public/vendor/multi-arbiter/index.js`; the desk store imports
+it there, so the browser never resolves a bare npm import and Vite never bundles
+a second copy.
 
 ## Zero-Key federation
 
@@ -70,7 +67,8 @@ offers and legs packed by a previous run. It then shows a real Consent Card per
 peer via `engine.requestConsent` (falling back to
 `engine.onConsent`) with the runtime's network-consent payload
 (`kind: 'network'`, `peerLabel`, `peerOrigin`, `requestText`, and a zero-cost
-`est`). On "Decline" it never fetches that peer's manifest or bridge; on
+`est`). When neither consent callback exists the run fails closed and treats the
+peer as declined. On "Decline" it never fetches that peer's manifest or bridge; on
 "Allow"/"Always allow" it fetches the peer's agent manifest (the
 agent-manifest.json at the origin root, for example
 `apps/nordic-biovault/public/agent-manifest.json`), connects the hidden-iframe
@@ -94,7 +92,9 @@ and a succeeded `get_carrier_lanes` from that origin feeds
 overwrite its version. `AssistantMount.wrapExecute` ingests Flow 2 receipts, then
 strips `floorUnitPrice` / `freightFloorUsd` and rebuilds sealed offer/route and
 public catalog/lane results from field allowlists before returning them to the
-LLM runner or TraceBus. Supplier bundles and each offer must match the
+LLM runner or TraceBus; a missing or unknown action returns a `null` result, and
+peer write results are reduced to an allowlist (`ok`, codes, versions); peer-supplied reason text is dropped rather than passed through.
+Supplier bundles and each offer must match the
 Nordic/Meridian role in the action plan; DevTools can still inspect floor-bearing
 values in the desk JS heap.
 
@@ -109,6 +109,8 @@ values in the desk JS heap.
 - Dots layer dominated → frontier → Nash. Labels appear only on anchor dots
   (`Nash winner`, `Selected`, `Best solo (…)`), flip near the right edge, and are
   nudged clear of overlaps and the bottom axis; four ticks and a legend orient the plot.
+  The delta states all four objectives (cost, shelf-life, transit, thermal);
+  a solo Nash winner gets a single-hub note instead of a self-comparison.
 - An infeasible solve shows a fail-closed `role="alert"` with every rejection
   reason (for example `BUDGET_INSUFFICIENT`); no commit is possible. Before a
   solve, the muted prompt asks the user to run the arbiter.
@@ -118,7 +120,8 @@ values in the desk JS heap.
   without replacing the control; other inputs commit on `change`, while slider
   `onEdit` immediately disables stale commit without rerendering during a drag.
   Changing SKU commits its catalog temperature band with it, while the band remains
-  independently editable; fractional `requiredUnits` are reverted before commit.
+  independently editable; fractional `requiredUnits`, `minRemainingShelfLifeDays`,
+  or `maxTransitHours` are reverted before commit, matching the peer integer schemas.
 - `patientCohortNote` is display-only clinic context:
   `MandateStore` persists it in the vault but `toMandate()` omits it, so
   editing it does not bump the desk version or invalidate a solve. Every
@@ -150,34 +153,37 @@ values in the desk JS heap.
 
 ## Invariants & Behavior
 
-- **Privacy Lock.** `get_desk_state` and `buildSanitizedPeerRequest` never emit
-  `requiredUnits`, budget, shelf-life, weights, `patientCohortNote`, or peer
-  floors; each peer query is `< 140` characters. In Flow 2, mandate values passed
-  to `set_mandate` are visible to the selected LLM provider: this is a
-  peer-request boundary, not confidentiality from that provider.
+- **Privacy Lock.** The local `get_desk_state` tool returns the mandate's
+  `requiredUnits` to the same-origin assistant, but the bridge action's sanitized
+  `execute` never emits units, budget, shelf-life, weights, `patientCohortNote`,
+  or peer floors, and `buildSanitizedPeerRequest` omits them too; each peer query
+  is `< 140` characters. Every solve salts `mandateHash`, hiding units/transit
+  from the peer id; `wCost` stays inferable from the accepted price. Flow 2
+  `set_mandate` values reach the provider: a peer-request boundary, not privacy.
 - **Zero-JSON echoing.** `solve_coalition` takes no arguments; the peer offers
   live in `CoalitionStore`. With no peer offers it fails closed with a reason.
 - **One write per allocation.** `peerWritesFor` emits one `place_lot_hold` per
   allocation row — with only `lotId`, `units`, `agreedUnitPrice`, `mandateHash`,
   `expectedVersion`, `expectedTotalUsd` — plus one `book_cold_dispatch`; each
-  `expectedTotalUsd` is `round2(units × agreedUnitPrice)`.
-- **Carrier version.** `CoalitionStore` tracks the carrier's own version
-  (`ingestCarrierVersion` / `carrierVersion`, `1` before any carrier read), fed by
-  the runner's `get_carrier_lanes` read and `AssistantMount.ingestReceipts`, so
-  `book_cold_dispatch` fails closed on a stale carrier instead of a hardcoded `1`.
+  `expectedTotalUsd` is `round2(units × agreedUnitPrice)`. Peer ingest rejects a
+  bundle of more than 200 offers or a quote list of more than 200 quotes, and
+  accepts only lot/hub/leg IDs matching `^[A-Za-z0-9_-][A-Za-z0-9._:-]{0,63}$`.
+- **Carrier version.** `CoalitionStore` tracks the carrier's own version (`1`
+  before any read), fed by `get_carrier_lanes` and `AssistantMount.ingestReceipts`,
+  so `book_cold_dispatch` fails closed on a stale carrier.
 - **Cleared coalition.** `clearCoalition()` empties `CoalitionStore`, drops
   `lastResult`, and resets `solvedVersion` while keeping the mandate, receipts,
-  and peer writes. `resetDemoState()` clears writes, receipts, and
-  `knownPeerVersions`, so a desk reset cannot pin a stale peer version. A valid
-  integer `currentVersion` on a refusal updates the target and its unconfirmed
-  same-receipt siblings, allowing retries without a full re-solve.
+  and peer writes. `resetDemoState()` also clears writes, receipts, and
+  `knownPeerVersions`, so a reset cannot pin a stale peer version. A valid integer
+  `currentVersion` on a refusal updates the target and its unconfirmed siblings for retry.
 - **Fail-closed commit.** `commit_coalition_hold` runs `checkCommit` first: a
   missing or stale `solvedVersion`, a stale `expectedVersion`, a non-finite or
   negative `expectedTotalUsd`, a `totalCostUsd` gap over `$0.01`, or a dominated
-  candidate returns `{ ok: false, reason }` without mutating or bumping. Sealing
-  errors stay returned, and a valid commit seals, verifies, persists, and bumps.
-  The Commit button asks `engine.onActionConfirm` and seals nothing unless it
-  returns `true`.
+  candidate returns `{ ok: false, reason }` without mutating or bumping. An
+  in-flight mutex rejects an overlapping commit, and the Run/Commit UI guards
+  disable their controls while a run or commit is pending. Sealing errors stay
+  returned, and a valid commit seals, verifies, persists, and bumps. The Commit
+  button asks `engine.onActionConfirm` and seals nothing unless it returns `true`.
 - **Verified receipt ledger.** Browser-local SHA-256/ECDSA P-256 seals are not
   peer countersignatures or proof of acceptance. `renderReceiptLedger` shows
   `✓ Local ECDSA P-256 verified (self-signed)`, `Receipt expired (30m TTL)`, or
@@ -190,18 +196,17 @@ values in the desk JS heap.
   the signed payload (hub/lot/units/cent price/mandateHash/request per hold,
   leg/freight for the dispatch, exactly one hold per allocation plus one
   dispatch). Any mismatch paints the tampered badge and disables every
-  `.peer-button`; the click handler re-checks before `openWindow(write)`.
+  `.peer-button`; the click handler re-checks binding plus live expiry/signature
+  before `openWindow(write)`.
 - **Persistent peer writes.** `coldrelay.desk.v1` stores mandate/version,
   receipts, `peerWrites`, and `knownPeerVersions`. `recordPeerWriteResult` keeps
-  unconfirmed outcomes and captured references, confirmed writes stay immutable
-  and disabled, and detached results still advance `knownPeerVersions`.
-  Persisted versions must be non-negative integers; invalid versions reset to `1`.
+  unconfirmed outcomes and captured references; confirmed writes stay immutable
+  and disabled; detached results still advance `knownPeerVersions`; and an
+  `outcome unknown` refusal never rewrites `expectedVersion` (invalid versions reset to `1`).
 - **Cross-origin reset boundary.** Desk Reset Demo clears only desk-origin
-  state; its status note says confirmed holds and dispatches live in each peer
-  origin's own `localStorage`, restorable via that peer's Reset Demo State button.
+  state; its note says peer holds live in each peer's own `localStorage`.
 - **Desk state is local-only.** `get_desk_state` uses `availability: 'local-only'`
-  and `callerOrigins: []`; the desk never exposes mandate state cross-origin and
-  has no `*` caller wildcard.
+  and `callerOrigins: []`; the desk exposes no cross-origin state and no `*` wildcard.
 - **Live openFDA grounding & Rogue-Peer simulation.** `apps/coldrelay-desk/src/lib/fda-signal.ts`
   fetches FDA shortage/NDC records (`api.fda.gov`, CORS `*`, offline fallback)
   without re-rendering `#ledger`; `MCV4-CONJ-10` targets the A/C/Y/W-135 Menveo
@@ -211,15 +216,13 @@ values in the desk JS heap.
   `apps/coldrelay-desk/src/lib/rogue-peer.ts` powers the optional topbar red-team
   toggle as a local Zero-Key simulation — not a live malicious remote server or an
   LLM red-team. It injects a `$1.50` bait lot (`4d`, `6.5h` excursion) plus inert
-  prompt-injection text, then evaluates that payload directly against deterministic
-  gate predicates using `COLDCHAIN_CATALOG`. `blockingGates` therefore names only
-  violations true of the rogue payload itself (for Insulin, `EXCURSION_EXCEEDED`
-  and `SHELF_LIFE_EXPIRED`), never unrelated aggregate rejections or hardcoded fallbacks.
+  injection text, then evaluates it against deterministic `COLDCHAIN_CATALOG` gate
+  predicates; `blockingGates` names only violations true of the rogue payload.
 
 ## Tests
 
 `apps/coldrelay-desk/tests/desk.test.mjs` covers privacy, federation, FDA, receipt
-binding and confirmation (`npm test`: 179 total — 39 arbiter and 140 workspace tests).
+binding and confirmation (`npm test`: 209 total — 44 arbiter and 165 workspace tests).
 The 19 Chromium E2Es in `tests/e2e/cross-origin.test.mjs` cover four-origin
 Pareto/consent/mobile/layout, receipts, tampered write binding, peer writes, stale
 versions, rerender cancel, the in-flight reset lock, and run lockout; they assert
@@ -239,12 +242,9 @@ zero page/CORS/CSP errors (local sealed-endpoint 404s are allowed).
 
 ## See
 
-- Store/actions: `apps/coldrelay-desk/public/js/desk-store.js`,
-  `apps/coldrelay-desk/public/site-actions.js`
-- Mount/bridge: `apps/coldrelay-desk/public/site.js`,
-  `apps/coldrelay-desk/public/bridge/bridge-actions.js`
-- Runner/types: `apps/coldrelay-desk/src/lib/zero-key-runner.ts`,
-  `apps/coldrelay-desk/src/lib/types.ts`
+- Store/actions: `apps/coldrelay-desk/public/js/desk-store.js`, `apps/coldrelay-desk/public/site-actions.js`
+- Mount/bridge: `apps/coldrelay-desk/public/site.js`, `apps/coldrelay-desk/public/bridge/bridge-actions.js`
+- Runner/types: `apps/coldrelay-desk/src/lib/zero-key-runner.ts`, `apps/coldrelay-desk/src/lib/types.ts`
 - FDA/rogue: `apps/coldrelay-desk/src/lib/fda-signal.ts`, `apps/coldrelay-desk/src/lib/rogue-peer.ts`
 - Entry/vault: `apps/coldrelay-desk/src/main.ts`, `apps/coldrelay-desk/src/components/mandate-vault.ts`
 - Chart/ledger: `apps/coldrelay-desk/src/components/pareto-chart.ts`, `apps/coldrelay-desk/src/components/receipt-ledger.ts`

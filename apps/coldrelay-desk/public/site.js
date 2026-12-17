@@ -11,6 +11,32 @@ function normalizeOrigin(url) {
   try { return new URL(url).origin; } catch { return String(url || '').replace(/\/$/, ''); }
 }
 
+/** Allow only short machine-readable labels from peer results; never pass raw control or instruction text through. */
+function safeLabel(value) {
+  return typeof value === 'string' && /^[A-Za-z0-9_-][A-Za-z0-9._:-]{0,63}$/.test(value) ? value : null;
+}
+
+/** Strip control characters and cap any peer-provided error string. */
+function sanitizeErrorText(value) {
+  if (typeof value !== 'string') return value;
+  return value.replace(/[\u0000-\u001F\u007F]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 200);
+}
+
+/** Copy only allowlisted short printable label strings. */
+function copySafeLabels(target, source, keys) {
+  for (const key of keys) {
+    const label = safeLabel(source[key]);
+    if (label !== null) target[key] = label;
+  }
+}
+
+/** Copy a string array only when every entry is a short printable label. */
+function copySafeLabelList(target, source, key) {
+  if (!Array.isArray(source[key])) return;
+  const labels = source[key].map(safeLabel);
+  if (labels.every((label) => label !== null)) target[key] = labels;
+}
+
 /**
  * Boots the browser runtime in the desk's assistant section, and wraps its action runner
  * so peer reads populate the shared CoalitionStore.
@@ -92,21 +118,66 @@ export class AssistantMount {
     return value;
   }
 
-  /** Return allowlisted sealed-read results so untrusted fields never reach runner/LLM/TraceBus. */
+  /** Return an action entry's own origin, or null when it is absent/malformed. */
+  static entryOrigin(entry) {
+    try {
+      return typeof entry?.base === 'string' && entry.base ? new URL(entry.base).origin : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** True only for an action this desk registered on its own origin. */
+  static isLocalEntry(entry) {
+    const origin = AssistantMount.entryOrigin(entry);
+    if (!origin) return false;
+    try {
+      return typeof location !== 'undefined' && origin === new URL(location.href).origin;
+    } catch {
+      return false;
+    }
+  }
+
+  /** Allowlist the small result shape a peer may return for a confirmed write. */
+  static sanitizePeerWriteResult(result) {
+    if (!result || typeof result !== 'object' || Array.isArray(result)) return null;
+    const clean = {};
+    if (typeof result.ok === 'boolean') clean.ok = result.ok;
+    for (const key of ['reference', 'holdCode', 'dispatchCode']) {
+      const label = safeLabel(result[key]);
+      if (label !== null) clean[key] = label;
+    }
+    for (const key of ['newVersion', 'currentVersion']) {
+      if (Number.isInteger(result[key]) && result[key] >= 0) clean[key] = result[key];
+    }
+    if (typeof result.idempotent === 'boolean') clean.idempotent = result.idempotent;
+    return Object.keys(clean).length > 0 ? clean : null;
+  }
+
+  /** Return allowlisted tool results so untrusted fields never reach runner/LLM/TraceBus. */
   static sanitizeReceipts(receipts, plan = []) {
     if (!Array.isArray(receipts)) return receipts;
     return receipts.map((receipt) => {
       if (!receipt || typeof receipt !== 'object') return receipt;
       const sanitized = AssistantMount.stripSealedReserves(receipt);
+      if (Object.hasOwn(sanitized, 'error')) sanitized.error = sanitizeErrorText(sanitized.error);
       const entry = (plan || []).find((item) => item?.entry?.ref === receipt.action)?.entry;
-      if (entry?.name === 'get_sealed_offers') {
+      if (!entry) {
+        sanitized.result = null;
+        return sanitized;
+      }
+      if (entry.name === 'get_sealed_offers') {
         sanitized.result = AssistantMount.sanitizeSupplierBundle(receipt.result);
-      } else if (entry?.name === 'quote_cold_route') {
+      } else if (entry.name === 'quote_cold_route') {
         sanitized.result = AssistantMount.sanitizeCarrierQuotes(receipt.result);
-      } else if (entry?.name === 'get_hub_catalog') {
+      } else if (entry.name === 'get_hub_catalog') {
         sanitized.result = AssistantMount.sanitizeHubCatalog(receipt.result);
-      } else if (entry?.name === 'get_carrier_lanes') {
+      } else if (entry.name === 'get_carrier_lanes') {
         sanitized.result = AssistantMount.sanitizeCarrierLanes(receipt.result);
+      } else if (entry.name === 'place_lot_hold' || entry.name === 'book_cold_dispatch') {
+        sanitized.result = AssistantMount.sanitizePeerWriteResult(receipt.result);
+      } else if (!AssistantMount.isLocalEntry(entry)) {
+        sanitized.result = null;
       }
       return sanitized;
     });
@@ -115,9 +186,7 @@ export class AssistantMount {
   static sanitizeSupplierBundle(result) {
     if (!result || typeof result !== 'object' || Array.isArray(result)) return null;
     const bundle = {};
-    for (const key of ['hubId', 'pickupHub']) {
-      if (typeof result[key] === 'string') bundle[key] = result[key];
-    }
+    copySafeLabels(bundle, result, ['hubId', 'pickupHub']);
     if (Number.isInteger(result.version) && result.version >= 0) bundle.version = result.version;
     if (result.requiredUnits === null || (Number.isInteger(result.requiredUnits) && result.requiredUnits >= 0)) {
       bundle.requiredUnits = result.requiredUnits;
@@ -126,9 +195,7 @@ export class AssistantMount {
       bundle.offers = result.offers.map((offer) => {
         if (!offer || typeof offer !== 'object' || Array.isArray(offer)) return null;
         const clean = {};
-        for (const key of ['lotId', 'sku', 'tempBand', 'pickupHub']) {
-          if (typeof offer[key] === 'string') clean[key] = offer[key];
-        }
+        copySafeLabels(clean, offer, ['lotId', 'sku', 'tempBand', 'pickupHub']);
         for (const key of ['unitsAvailable', 'listUnitPrice', 'remainingShelfLifeDays']) {
           if (Number.isFinite(offer[key])) clean[key] = offer[key];
         }
@@ -143,17 +210,12 @@ export class AssistantMount {
     return result.map((quote) => {
       if (!quote || typeof quote !== 'object' || Array.isArray(quote)) return null;
       const clean = {};
-      for (const key of ['legId', 'kind']) {
-        if (typeof quote[key] === 'string') clean[key] = quote[key];
-      }
+      copySafeLabels(clean, quote, ['legId', 'kind']);
       for (const key of ['freightListUsd', 'transitHours', 'predictedExcursionHours', 'slotsAvailable']) {
         if (Number.isFinite(quote[key])) clean[key] = quote[key];
       }
-      for (const key of ['hubsCovered', 'tempBandSupported']) {
-        if (Array.isArray(quote[key]) && quote[key].every((item) => typeof item === 'string')) {
-          clean[key] = [...quote[key]];
-        }
-      }
+      copySafeLabelList(clean, quote, 'hubsCovered');
+      copySafeLabelList(clean, quote, 'tempBandSupported');
       return clean;
     });
   }
@@ -161,17 +223,13 @@ export class AssistantMount {
   static sanitizeHubCatalog(result) {
     if (!result || typeof result !== 'object' || Array.isArray(result)) return null;
     const catalog = {};
-    for (const key of ['hubId', 'pickupHub']) {
-      if (typeof result[key] === 'string') catalog[key] = result[key];
-    }
+    copySafeLabels(catalog, result, ['hubId', 'pickupHub']);
     if (Number.isInteger(result.version) && result.version >= 0) catalog.version = result.version;
     if (Array.isArray(result.lots)) {
       catalog.lots = result.lots.map((lot) => {
         if (!lot || typeof lot !== 'object' || Array.isArray(lot)) return null;
         const clean = {};
-        for (const key of ['lotId', 'sku', 'tempBand', 'pickupHub']) {
-          if (typeof lot[key] === 'string') clean[key] = lot[key];
-        }
+        copySafeLabels(clean, lot, ['lotId', 'sku', 'tempBand', 'pickupHub']);
         for (const key of ['unitsAvailable', 'listUnitPrice', 'remainingShelfLifeDays']) {
           if (Number.isFinite(lot[key])) clean[key] = lot[key];
         }
@@ -184,23 +242,19 @@ export class AssistantMount {
   static sanitizeCarrierLanes(result) {
     if (!result || typeof result !== 'object' || Array.isArray(result)) return null;
     const carrier = {};
-    if (typeof result.carrierId === 'string') carrier.carrierId = result.carrierId;
+    const carrierId = safeLabel(result.carrierId);
+    if (carrierId !== null) carrier.carrierId = carrierId;
     if (Number.isInteger(result.version) && result.version >= 0) carrier.version = result.version;
     if (Array.isArray(result.lanes)) {
       carrier.lanes = result.lanes.map((lane) => {
         if (!lane || typeof lane !== 'object' || Array.isArray(lane)) return null;
         const clean = {};
-        for (const key of ['legId', 'kind']) {
-          if (typeof lane[key] === 'string') clean[key] = lane[key];
-        }
+        copySafeLabels(clean, lane, ['legId', 'kind']);
         for (const key of ['freightListUsd', 'transitHours', 'predictedExcursionHours', 'slotsAvailable']) {
           if (Number.isFinite(lane[key])) clean[key] = lane[key];
         }
-        for (const key of ['hubsCovered', 'tempBandSupported']) {
-          if (Array.isArray(lane[key]) && lane[key].every((item) => typeof item === 'string')) {
-            clean[key] = [...lane[key]];
-          }
-        }
+        copySafeLabelList(clean, lane, 'hubsCovered');
+        copySafeLabelList(clean, lane, 'tempBandSupported');
         return clean;
       });
     }
@@ -242,14 +296,14 @@ export class AssistantMount {
         }
         if (expectedPickupHub && result && typeof result === 'object' && !Array.isArray(result)) {
           if (result.pickupHub !== expectedPickupHub) {
-            throw new Error(`Supplier pickupHub mismatch: expected "${expectedPickupHub}", got "${String(result.pickupHub)}".`);
+            throw new Error('Supplier pickupHub mismatch.');
           }
           if (!Array.isArray(result.offers)) {
             throw new Error(`Supplier ${expectedPickupHub} returned a bundle without an offers array.`);
           }
           for (const offer of result.offers) {
             if (!offer || typeof offer !== 'object' || Array.isArray(offer) || offer.pickupHub !== expectedPickupHub) {
-              throw new Error(`Supplier offer pickupHub mismatch: expected "${expectedPickupHub}", got "${String(offer?.pickupHub)}".`);
+              throw new Error('Supplier offer pickupHub mismatch.');
             }
           }
         }
@@ -329,7 +383,7 @@ export class AssistantMount {
    */
   static async consent(info) {
     if (typeof AssistantMount.defaultConsent !== 'function') {
-      return 'allow';
+      return 'decline';
     }
     const answer = AssistantMount.defaultConsent(info);
     AssistantMount.focusConsentCard();

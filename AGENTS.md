@@ -5,7 +5,7 @@ Nearest source of truth for agents working here. In a monorepo, nested
 
 ## Project snapshot
 
-- **Stack / tooling:** Node.js `>= 22` (npm workspaces), TypeScript, `node:test`, Python 3 (`scripts/docs-check.py`)
+- **Stack / tooling:** Node.js `>= 22.18.0` (npm workspaces), TypeScript, `node:test`, Python 3 (`scripts/docs-check.py`)
 - **Setup:** `npm install` · **Run:** `npm test`
 - **Verify:** `npm test` · `npm run docs:check` · `npm run docs:diff`
 

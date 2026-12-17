@@ -3,8 +3,11 @@ import { COLDCHAIN_CATALOG, isCatalogSku } from './catalog.js';
 export const NASH_ALPHA = 1;
 const WEIGHT_TOLERANCE = 1e-6;
 const FORBIDDEN_ENTITY_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+// Identifier fields are displayed in receipts and may be shown to an LLM. Keep them
+// machine-readable so peer data cannot smuggle instruction text through an id.
+const ENTITY_ID_PATTERN = /^[A-Za-z0-9_-][A-Za-z0-9._:-]{0,63}$/;
 function validEntityId(value) {
-    return typeof value === 'string' && value.length > 0 && !FORBIDDEN_ENTITY_KEYS.has(value);
+    return typeof value === 'string' && ENTITY_ID_PATTERN.test(value) && !FORBIDDEN_ENTITY_KEYS.has(value);
 }
 function compareStrings(a, b) {
     return a < b ? -1 : a > b ? 1 : 0;
@@ -130,7 +133,7 @@ function planUnitsWithOrder(offers, sku, band, minLotShelfDays, units, compare) 
     const invalidPriceLots = skuBandLots.length - validPriceLots.length;
     const shelfEligible = validPriceLots.filter((lot) => Number.isFinite(lot.remainingShelfLifeDays) && lot.remainingShelfLifeDays >= minLotShelfDays);
     const allocatable = shelfEligible
-        .filter((lot) => Number.isInteger(lot.unitsAvailable) && lot.unitsAvailable > 0)
+        .filter((lot) => Number.isSafeInteger(lot.unitsAvailable) && lot.unitsAvailable > 0)
         .sort((a, b) => compare(a, b) || compareLotIds(a, b));
     const allocations = [];
     let remaining = units;
@@ -174,7 +177,7 @@ function orderedAllocatableLots(offers, sku, band, minLotShelfDays, compare) {
         validLotPrices(lot) &&
         Number.isFinite(lot.remainingShelfLifeDays) &&
         lot.remainingShelfLifeDays >= minLotShelfDays &&
-        Number.isInteger(lot.unitsAvailable) &&
+        Number.isSafeInteger(lot.unitsAvailable) &&
         lot.unitsAvailable > 0)
         .sort((a, b) => compare(a, b) || compareLotIds(a, b));
 }
@@ -267,7 +270,7 @@ function buildRawCoalitions(mandate, suppliers, carriers) {
         const supplierVersion = Number.isInteger(supplier.version) && supplier.version >= 0 ? supplier.version : 0;
         const offersById = new Map();
         for (const offer of supplier.offers) {
-            if (!offer || !validEntityId(offer.lotId) || !validEntityId(offer.pickupHub))
+            if (!offer || !validEntityId(offer.lotId) || !validEntityId(offer.pickupHub) || offer.pickupHub !== supplier.pickupHub)
                 continue;
             const identity = `${offer.pickupHub}\u0000${offer.lotId}`;
             if (!offersById.has(identity))
@@ -373,7 +376,7 @@ function coalitionId(raw) {
     return `${raw.leg.legId}|${raw.hubs.slice().sort(compareStrings).join('+')}|${lots}`;
 }
 /** The cent-representable reserve total below which no settled price may go. */
-function centFloorTotal(raw) {
+function centFloorCents(raw) {
     let totalCents = ceilCents(raw.leg.freightFloorUsd);
     if (!Number.isSafeInteger(totalCents))
         return Infinity;
@@ -383,7 +386,23 @@ function centFloorTotal(raw) {
             return Infinity;
         totalCents += lineCents;
     }
-    return totalCents / 100;
+    return totalCents;
+}
+function centFloorTotal(raw) {
+    return centFloorCents(raw) / 100;
+}
+/** The cent-representable list ceiling for the same coalition. */
+function centListCents(raw) {
+    let totalCents = floorCents(raw.leg.freightListUsd);
+    if (!Number.isSafeInteger(totalCents))
+        return Infinity;
+    for (const allocation of raw.allocations) {
+        const lineCents = floorCents(allocation.lot.listUnitPrice) * allocation.units;
+        if (!Number.isSafeInteger(lineCents) || !Number.isSafeInteger(totalCents + lineCents))
+            return Infinity;
+        totalCents += lineCents;
+    }
+    return totalCents;
 }
 /**
  * Solve the buyer mandate against supplier offers and carrier quotes.
@@ -395,7 +414,7 @@ function centFloorTotal(raw) {
  */
 export function solveCoalitions(mandate, suppliers, carriers) {
     const mandateHash = hashMandate(mandate);
-    if (!Number.isInteger(mandate.requiredUnits) || mandate.requiredUnits <= 0) {
+    if (!Number.isSafeInteger(mandate.requiredUnits) || mandate.requiredUnits <= 0) {
         return infeasibleResult(mandateHash, ['CAPACITY_INSUFFICIENT']);
     }
     if (!Number.isFinite(mandate.maxBudgetUsd) || mandate.maxBudgetUsd <= 0) {
@@ -429,11 +448,14 @@ export function solveCoalitions(mandate, suppliers, carriers) {
     const cores = [];
     for (const raw of built.raws) {
         if (!raw.plans.every((plan) => plan.ok)) {
-            const anySku = raw.plans.some((plan) => plan.skuLots > 0);
-            const anySkuBand = raw.plans.some((plan) => plan.skuBandLots > 0);
-            const anyInvalidPrice = raw.plans.some((plan) => plan.invalidPriceLots > 0);
-            const anyValidPrice = raw.plans.some((plan) => plan.validPriceLots > 0);
-            const anyEligible = raw.plans.some((plan) => plan.eligibleLots > 0);
+            // Diagnose only the failing plans: a valid Hub A plan must not mask Hub B's
+            // shelf-life or thermal-band rejection as a generic capacity shortfall.
+            const failing = raw.plans.filter((plan) => !plan.ok);
+            const anySku = failing.some((plan) => plan.skuLots > 0);
+            const anySkuBand = failing.some((plan) => plan.skuBandLots > 0);
+            const anyInvalidPrice = failing.some((plan) => plan.invalidPriceLots > 0);
+            const anyValidPrice = failing.some((plan) => plan.validPriceLots > 0);
+            const anyEligible = failing.some((plan) => plan.eligibleLots > 0);
             if (anyInvalidPrice && !anyValidPrice) {
                 addRejection('INVALID_RESERVE_FLOOR');
             }
@@ -475,6 +497,11 @@ export function solveCoalitions(mandate, suppliers, carriers) {
         }
         const listTotal = raw.allocations.reduce((sum, a) => sum + a.lot.listUnitPrice * a.units, 0) +
             raw.leg.freightListUsd;
+        const centSpread = centListCents(raw) - centFloorCents(raw);
+        if (!Number.isSafeInteger(centSpread) || centSpread < 0) {
+            addRejection('INVALID_RESERVE_FLOOR');
+            continue;
+        }
         cores.push({
             hubs: raw.hubs,
             leg: raw.leg,
@@ -482,6 +509,7 @@ export function solveCoalitions(mandate, suppliers, carriers) {
             coalitionId: coalitionId(raw),
             floorTotal,
             listTotal,
+            centSpread,
             effectiveShelfLifeDays,
             transitHours,
             thermalSafetyMarginHours: Math.round((sku.maxExcursionHours - raw.leg.predictedExcursionHours) * 100) / 100,
@@ -517,7 +545,7 @@ export function solveCoalitions(mandate, suppliers, carriers) {
         if (nashWinner === null ||
             candidate.nashProduct > nashWinner.nashProduct ||
             (candidate.nashProduct === nashWinner.nashProduct &&
-                candidate.coalitionId.localeCompare(nashWinner.coalitionId) < 0)) {
+                compareStrings(candidate.coalitionId, nashWinner.coalitionId) < 0)) {
             nashWinner = candidate;
         }
     }
@@ -612,7 +640,7 @@ function settle(mandate, sku, core, maxShelf, denom) {
         : 1;
     const fixedUtility = mandate.wFreshness * uFresh + mandate.wSpeed * uSpeed + mandate.wThermal * uThermal;
     let targetSurplus = 0;
-    if (spread > 0) {
+    if (core.centSpread > 0) {
         const maxSurplus = core.listTotal > mandate.maxBudgetUsd
             ? clamp((mandate.maxBudgetUsd - core.floorTotal) / spread, 0, 1)
             : 1;
@@ -627,7 +655,7 @@ function settle(mandate, sku, core, maxShelf, denom) {
     const uCost = clamp((mandate.maxBudgetUsd - totalCostUsd) / denom, 0, 1);
     const buyerUtility = fixedUtility + mandate.wCost * uCost;
     // Keep the zero-spread party utility within the cost-weighted Nash split.
-    const surplus = spread > 0
+    const surplus = core.centSpread > 0
         ? Math.min(targetSurplus, clamp((totalCostUsd - core.floorTotal) / spread, 0, 1))
         : Math.min(uCost, 1 / (1 + 2 * mandate.wCost));
     const partyUtilities = new Array(activeCoalitionParties).fill(surplus);

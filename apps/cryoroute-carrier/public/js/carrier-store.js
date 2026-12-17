@@ -45,6 +45,27 @@ function validLeg(leg) {
     && Number.isInteger(leg.slotsAvailable) && leg.slotsAvailable >= 0);
 }
 
+/** A persisted dispatch is display/audit data only; malformed rows are dropped on load. */
+export function validDispatch(dispatch) {
+  return Boolean(dispatch && typeof dispatch === 'object' && !Array.isArray(dispatch)
+    && typeof dispatch.dispatchCode === 'string'
+    && typeof dispatch.legId === 'string'
+    && Number.isFinite(dispatch.agreedFreightUsd) && dispatch.agreedFreightUsd >= 0
+    && typeof dispatch.mandateHash === 'string'
+    && Number.isInteger(dispatch.version) && dispatch.version >= 0);
+}
+
+/** Hydrate persisted legs with the local initial reserves; prod bundles keep them null. */
+function hydrateLegs(legs) {
+  return legs.map((leg) => {
+    const initial = INITIAL_LEGS.find((candidate) => candidate.legId === leg.legId);
+    const floor = Number.isFinite(leg.freightFloorUsd)
+      ? leg.freightFloorUsd
+      : (initial && Number.isFinite(initial.freightFloorUsd) ? initial.freightFloorUsd : null);
+    return { ...leg, freightFloorUsd: floor };
+  });
+}
+
 /** Round a USD amount to whole cents. */
 export function round2(value) {
   return Math.round((Number(value) + Number.EPSILON) * 100) / 100;
@@ -95,7 +116,11 @@ export class CarrierStore {
           && parsed.legs.every(validLeg)
           && Array.isArray(parsed.dispatches)
         ) {
-          return parsed;
+          return {
+            ...parsed,
+            legs: hydrateLegs(parsed.legs),
+            dispatches: parsed.dispatches.filter(validDispatch),
+          };
         }
       } catch {
         // A corrupt or foreign value is replaced by a fresh demo state below.
@@ -115,9 +140,13 @@ export class CarrierStore {
     return state;
   }
 
-  /** Persist a state object. */
+  /** Persist a state object. Sealed reserve floors are never written to storage. */
   save(state) {
-    const raw = JSON.stringify(state);
+    const persisted = {
+      ...state,
+      legs: state.legs.map((leg) => ({ ...leg, freightFloorUsd: null })),
+    };
+    const raw = JSON.stringify(persisted);
     this.memory = raw;
     if (this.storage) {
       try {
@@ -212,6 +241,21 @@ export class CarrierStore {
    * leaves the store exactly as it was.
    */
   bookColdDispatch({ legId, agreedFreightUsd, mandateHash, expectedVersion, expectedTotalUsd, resolvedFloor } = {}) {
+    // An identical retry is idempotent: return the existing dispatch without consuming another slot.
+    const currentState = this.getState();
+    const existing = currentState.dispatches.find((dispatch) =>
+      dispatch.mandateHash === mandateHash
+      && dispatch.legId === legId
+      && dispatch.agreedFreightUsd === agreedFreightUsd);
+    if (existing) {
+      return {
+        ok: true,
+        dispatchCode: existing.dispatchCode,
+        mandateHash: existing.mandateHash,
+        newVersion: currentState.version,
+        idempotent: true,
+      };
+    }
     const check = this.checkDispatch({ legId, agreedFreightUsd, mandateHash, expectedVersion, expectedTotalUsd, resolvedFloor });
     if (!check.ok) {
       return check.currentVersion !== undefined

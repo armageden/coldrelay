@@ -54,7 +54,7 @@ const SKU_QUERIES: Record<string, SkuQuery> = {
       genericName: 'Rabies Immune Globulin (Human)',
       detail: 'NDC 13533-318 · 2h max excursion',
       company: 'Manufacturer not specified',
-      updated: 'Verified NDC',
+      updated: 'offline fixture',
     },
   },
   'MRNA-RESP-20': {
@@ -65,7 +65,7 @@ const SKU_QUERIES: Record<string, SkuQuery> = {
       genericName: 'COVID-19 Vaccine, mRNA',
       detail: 'NDC 0069-2631 · -20°C frozen storage',
       company: 'Manufacturer not specified',
-      updated: 'Verified NDC',
+      updated: 'offline fixture',
     },
   },
 };

@@ -95,17 +95,26 @@ function run(command, args, cwd) {
 
 /** Strip sealed reserve numbers from browser-served peer stores in prod builds. */
 export function stripClientReserves(text) {
-  return text.replace(/\b(floorUnitPrice|freightFloorUsd)\s*:\s*-?\d+(?:\.\d+)?/g, '$1: null');
+  const numeric = String.raw`[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?|Infinity`;
+  return text.replace(new RegExp(`\\b(floorUnitPrice|freightFloorUsd)\\s*:\\s*(?:${numeric})\\b`, 'g'), '$1: null');
 }
 
 function stripReservesInPeerDist(dist) {
-  for (const rel of ['js/hub-store.js', 'js/carrier-store.js']) {
-    const file = join(dist, rel);
-    if (!existsSync(file)) continue;
-    const before = readFileSync(file, 'utf8');
-    const after = stripClientReserves(before);
-    if (after !== before) writeFileSync(file, after);
-  }
+  const walk = (dir) => {
+    for (const name of readdirSync(dir)) {
+      const path = join(dir, name);
+      if (statSync(path).isDirectory()) {
+        if (name === 'runtime' || name === 'vendor' || name === 'node_modules') continue;
+        walk(path);
+        continue;
+      }
+      if (!name.endsWith('.js')) continue;
+      const before = readFileSync(path, 'utf8');
+      const after = stripClientReserves(before);
+      if (after !== before) writeFileSync(path, after);
+    }
+  };
+  walk(dist);
 }
 
 /** Build one app into its `dist/` directory. */
@@ -134,7 +143,7 @@ export function buildApp(app, origins, rootDir = process.cwd(), target = 'local'
   const networkJsonPath = `/${app.config.network}.network.json`;
   writeFileSync(
     join(dist, '_headers'),
-    buildHeadersFile(peerOrigins, app.config.protocolName, networkJsonPath),
+    buildHeadersFile(peerOrigins, app.config.protocolName, networkJsonPath, app.config.role !== 'desk'),
   );
 
   run('node', [

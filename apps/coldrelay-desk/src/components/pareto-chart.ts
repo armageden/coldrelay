@@ -33,6 +33,53 @@ function bestSolo(result: SolverResult): Candidate | null {
   return solos.reduce<Candidate | null>((best, c) => (best === null || c.totalCostUsd < best.totalCostUsd ? c : best), null);
 }
 
+function signedCents(delta: number): string {
+  if (delta === 0) return '$0.00 landed cost';
+  return `${delta > 0 ? '−' : '+'}$${Math.abs(delta).toFixed(2)} landed cost`;
+}
+
+function signedDays(delta: number): string {
+  if (delta === 0) return '0 d shelf-life';
+  return `${delta > 0 ? '+' : ''}${delta} d shelf-life`;
+}
+
+function signedHours(delta: number): string {
+  if (delta === 0) return '0 h transit';
+  return `${delta < 0 ? '−' : '+'}${Number(Math.abs(delta))} h transit`;
+}
+
+function signedThermal(delta: number): string {
+  if (delta === 0) return '0.0 h thermal margin';
+  return `${delta > 0 ? '+' : '−'}${Math.abs(delta).toFixed(1)} h thermal margin`;
+}
+
+/**
+ * The "Why Coalition Wins" note for the Nash winner, or a single-hub note when the
+ * winner is already the best solo deal. Four objective deltas are always stated so a
+ * newer transit/thermal advantage is never hidden by a cost-only comparison.
+ */
+export function coalitionDelta(
+  winner: Candidate,
+  solo: Candidate | null,
+): { title: string; line: string } | null {
+  if (!solo) return null;
+  if (winner.coalitionId === solo.coalitionId) {
+    return {
+      title: 'Why this single hub wins',
+      line: `Best solo (${solo.hubs.join('+')}) already maximizes the Nash score for this mandate.`,
+    };
+  }
+  const costDelta = solo.totalCostUsd - winner.totalCostUsd;
+  const shelfDelta = winner.effectiveShelfLifeDays - solo.effectiveShelfLifeDays;
+  const transitDelta = winner.transitHours - solo.transitHours;
+  const thermalDelta = winner.thermalSafetyMarginHours - solo.thermalSafetyMarginHours;
+  return {
+    title: 'Why the coalition wins',
+    line: `vs best solo (${solo.hubs.join('+')}): ${signedCents(costDelta)}, ${signedDays(shelfDelta)}, `
+      + `${signedHours(transitDelta)}, ${signedThermal(thermalDelta)}.`,
+  };
+}
+
 /** The selected coalition, when it is one the solver actually returned. */
 function selectedOf(result: SolverResult, selectedId?: string | null): Candidate | null {
   if (!selectedId) return null;
@@ -381,17 +428,16 @@ export function renderParetoChart(
     root.append(panel);
   }
 
-  // The "Why Coalition Wins" delta always argues for the Nash recommendation.
+  // The "Why Coalition Wins" delta always argues for the Nash recommendation; a solo
+  // winner gets a single-hub note instead of a meaningless self-comparison.
   if (winner) {
-    const solo = bestSolo(result);
-    if (solo) {
+    const note = coalitionDelta(winner, bestSolo(result));
+    if (note) {
       const delta = document.createElement('div');
       delta.className = 'delta';
-      const costDelta = solo.totalCostUsd - winner.totalCostUsd;
-      const shelfDelta = winner.effectiveShelfLifeDays - solo.effectiveShelfLifeDays;
       delta.append(
-        text('Why the coalition wins', 'delta-title'),
-        text(`vs best solo (${solo.hubs.join('+')}): ${costDelta >= 0 ? '−' : '+'}$${Math.abs(costDelta).toFixed(2)} landed cost, ${shelfDelta >= 0 ? '+' : ''}${shelfDelta} d shelf-life.`, 'delta-line'),
+        text(note.title, 'delta-title'),
+        text(note.line, 'delta-line'),
       );
       root.append(delta);
     }

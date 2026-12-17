@@ -3,6 +3,7 @@ const RECEIPT_ALGORITHM = 'ECDSA-P256-SHA256';
 const ISO_TIMESTAMP_PATTERN = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d+)?(?:Z|([+-])(\d{2}):(\d{2}))$/;
 const BASE64_PATTERN = /^[A-Za-z0-9+/]+={0,2}$/;
 const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+const ENTITY_ID_PATTERN = /^[A-Za-z0-9_-][A-Za-z0-9._:-]{0,63}$/;
 /** Deterministic JSON: object keys sorted recursively so hashing is stable. */
 export function canonicalJson(value) {
     return JSON.stringify(sortValue(value, new WeakSet()));
@@ -46,6 +47,10 @@ function sortValue(value, seen) {
             throw new Error('non-plain object in canonical JSON');
         }
         const source = value;
+        const ownKeys = Reflect.ownKeys(source);
+        if (ownKeys.some((key) => typeof key !== 'string' || Object.getOwnPropertyDescriptor(source, key)?.enumerable !== true)) {
+            throw new Error('non-enumerable or symbol key in canonical JSON');
+        }
         const sorted = Object.create(null);
         for (const key of Object.keys(source).sort()) {
             if (FORBIDDEN_KEYS.has(key)) {
@@ -66,7 +71,13 @@ function sortValue(value, seen) {
 }
 function hasExactKeys(value, allowed) {
     const keys = Reflect.ownKeys(value);
-    return keys.length === allowed.length && keys.every((key) => typeof key === 'string' && allowed.includes(key));
+    return keys.length === allowed.length
+        && keys.every((key) => typeof key === 'string'
+            && allowed.includes(key)
+            && Object.getOwnPropertyDescriptor(value, key)?.enumerable === true);
+}
+function isSafeEntityId(value) {
+    return typeof value === 'string' && ENTITY_ID_PATTERN.test(value) && !FORBIDDEN_KEYS.has(value);
 }
 function isValidIsoCalendarTimestamp(timestamp) {
     const match = ISO_TIMESTAMP_PATTERN.exec(timestamp);
@@ -99,7 +110,7 @@ function hasValidPayloadShape(payload) {
         return false;
     if (typeof payload.mandateHash !== 'string' || payload.mandateHash.length === 0)
         return false;
-    if (!Number.isInteger(payload.expectedVersion) || payload.expectedVersion < 0)
+    if (!Number.isSafeInteger(payload.expectedVersion) || payload.expectedVersion < 0)
         return false;
     if (typeof payload.totalCostUsd !== 'number' ||
         !Number.isFinite(payload.totalCostUsd) ||
@@ -134,11 +145,11 @@ function hasValidPayloadShape(payload) {
         return false;
     if (typeof plan.coalitionId !== 'string' || plan.coalitionId.length === 0)
         return false;
-    if (typeof plan.legId !== 'string' || plan.legId.length === 0)
+    if (!isSafeEntityId(plan.legId))
         return false;
     if (!Array.isArray(plan.hubs) || plan.hubs.length === 0)
         return false;
-    if (plan.hubs.some((hub) => typeof hub !== 'string' || hub.length === 0))
+    if (plan.hubs.some((hub) => !isSafeEntityId(hub)))
         return false;
     const planHubs = new Set(plan.hubs);
     if (planHubs.size !== plan.hubs.length)
@@ -152,11 +163,11 @@ function hasValidPayloadShape(payload) {
             return false;
         if (!hasExactKeys(allocation, ['lotId', 'hubId', 'units', 'agreedUnitPrice']))
             return false;
-        if (typeof allocation.lotId !== 'string' || allocation.lotId.length === 0)
+        if (!isSafeEntityId(allocation.lotId))
             return false;
-        if (typeof allocation.hubId !== 'string' || allocation.hubId.length === 0)
+        if (!isSafeEntityId(allocation.hubId))
             return false;
-        if (!Number.isInteger(allocation.units) || allocation.units <= 0)
+        if (!Number.isSafeInteger(allocation.units) || allocation.units <= 0)
             return false;
         if (typeof allocation.agreedUnitPrice !== 'number' ||
             !Number.isFinite(allocation.agreedUnitPrice) ||
@@ -241,8 +252,11 @@ export async function sealCoalitionReceipt(payload) {
     const keyPair = await globalThis.crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign', 'verify']);
     const signature = await globalThis.crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, keyPair.privateKey, encoder.encode(canonical));
     const publicKeyJwk = await globalThis.crypto.subtle.exportKey('jwk', keyPair.publicKey);
+    // Return a deep clone from the canonical bytes so a caller mutating its input
+    // after sealing cannot corrupt the receipt it holds.
+    const cloned = JSON.parse(canonical);
     return {
-        payload,
+        payload: cloned,
         digestHex,
         signatureBase64: bytesToBase64(new Uint8Array(signature)),
         publicKeyJwk,
@@ -298,9 +312,8 @@ export async function verifyCoalitionReceipt(receipt, options = {}) {
     if (!Number.isFinite(nowMs)) {
         return invalid('invalid verification clock');
     }
-    if (opts.requireUnexpired !== false && expiresAtMs <= nowMs) {
-        return invalid('receipt expired');
-    }
+    // Authenticity is checked before expiry: a tampered expiresAt must surface as a
+    // digest/signature mismatch, not as a benign "receipt expired".
     let canonical;
     let digestHex;
     try {
@@ -347,6 +360,9 @@ export async function verifyCoalitionReceipt(receipt, options = {}) {
     }
     catch {
         return invalid('receipt payload failed consistency validation');
+    }
+    if (opts.requireUnexpired !== false && expiresAtMs <= nowMs) {
+        return invalid('receipt expired');
     }
     return { valid: true };
 }

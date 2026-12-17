@@ -105,17 +105,14 @@ Registered by `BridgeActions.registerActions` in each hub's
   owns these window-confirmed writes.
   Each peer HOCON tells its partner agent to use the corresponding `website_*`
   tool for sealed quotes and never repeat reserve floors.
-- **One shared store.** The hub page script, `apps/nordic-biovault/public/site-actions.js`,
-  and `apps/nordic-biovault/public/bridge/bridge-actions.js` all import the same
-  `apps/nordic-biovault/public/js/hub-store.js` module URL (with the Meridian twins
-  under `apps/meridian-pharmahub/public/`), so the assistant, the visible table and
-  the bridge read one mutable `HubStore`. The module exports one `store` singleton
-  shared with `apps/nordic-biovault/public/site-actions.js` and the app entry.
+- **One shared store.** The hub page script, its `apps/nordic-biovault/public/site-actions.js`,
+  and its `apps/nordic-biovault/public/bridge/bridge-actions.js` all import the same
+  `apps/nordic-biovault/public/js/hub-store.js` module URL (Meridian twins under
+  `apps/meridian-pharmahub/public/`), so the assistant, the visible table and the
+  bridge read one mutable `HubStore`, whose `store` singleton the app entry shares.
 - **Persisted state validation.** `getState()` falls back to the tuned initial
-  inventory/lanes when persisted lot or leg records have an invalid shape;
-  `getSealedOffers()` omits depleted lots (`unitsAvailable <= 0`).
-- **Node-safe storage.** `createStore` uses `localStorage` when present and falls
-  back to an in-memory store otherwise, so the peer unit tests run under Node.
+  inventory/lanes on invalid lot/leg shapes; `getSealedOffers()` omits depleted lots.
+- **Node-safe storage.** `createStore` uses `localStorage` when present and falls back to an in-memory store under Node.
 - **Contained mobile tables.** Each peer's wide inventory/lane table sits inside
   `.table-scroll` (`overflow-x: auto; max-width: 100%`), and `main`/`section`
   have `min-width: 0`; the table may scroll inside its card but the page itself
@@ -126,21 +123,22 @@ Registered by `BridgeActions.registerActions` in each hub's
   `apps/meridian-pharmahub/public/js/hub-store.js`, `apps/cryoroute-carrier/public/js/carrier-store.js`); the
   desk's `stripSealedReserves` (`apps/coldrelay-desk/public/site.js:76-98`) omits
   those keys entirely rather than rewriting them to `null`. Each peer's route map (for example `apps/nordic-biovault/public/_routes.json`)
-  includes `["/api/*", "/mcp*"]` for its edge worker
+  includes `["/api/*", "/mcp*", "/_worker.js"]` for its edge worker
   (`apps/nordic-biovault/public/_worker.js`, `apps/meridian-pharmahub/public/_worker.js`,
-  `apps/cryoroute-carrier/public/_worker.js`). `GET /api/sealed-offers` (hubs) and
+  `apps/cryoroute-carrier/public/_worker.js`), and `/_worker.js` answers a secured
+  JSON `404` instead of the SPA fallback. `GET /api/sealed-offers` (hubs) and
   `GET /api/sealed-routes` (carrier) answer only when `X-ColdRelay-Bridge: 1` and
   `Sec-Fetch-Site: same-origin` are both present (`isSameOriginBridgeRequest`, for
   example `apps/nordic-biovault/public/_worker.js:65-79`). A present `Origin` or
   `Referer` must match the worker's origin; a missing one is accepted. Cross-site
   requests and missing fetch metadata get `403`, and sealed responses set no
-  `Access-Control-Allow-Origin`.
-- **Fail-closed floor hydration.** Each peer's `WriteWindow.resolveFloor()` first
-  queries its same-origin `/api/sealed-offers` or `/api/sealed-routes` endpoint in
-  HTTP(S) contexts; a finite local floor is used only when that endpoint returns
-  `404` in local development. Other non-2xx, malformed, missing-floor, and network
-  failures fail closed, so stale `localStorage` cannot override an edge floor.
-  Non-HTTP unit-test contexts use the finite local floor directly.
+  `Access-Control-Allow-Origin`. The static `_headers` for every origin also emit
+  `default-src 'self'; script-src 'self'; …` CSP, HSTS, and Permissions-Policy.
+- **Fail-closed floor hydration.** `WriteWindow.resolveFloor()` queries its
+  same-origin `/api/sealed-offers`/`/api/sealed-routes` in HTTP(S) contexts; a
+  finite local floor is used only after a local-dev `404`. Other failures fail
+  closed, and persisted state never stores a numeric floor, so stale
+  `localStorage` cannot override an edge floor. Non-HTTP tests use the local floor.
 - **Public read-only `/mcp`.** `POST /mcp` is a stateless JSON-RPC facade (no
   SSE) over `get_hub_catalog` or `get_carrier_lanes`, with CORS `*`, no reserve
   floors and no browser-local holds. POST requires case-insensitive
@@ -149,17 +147,20 @@ Registered by `BridgeActions.registerActions` in each hub's
   framing and `default-src 'none'; frame-ancestors 'none'`. Bodies over 32 KB,
   `id: null`, empty-string IDs and unknown id-less methods are rejected; only
   `notifications/initialized` and `notifications/cancelled` are allowed id-less.
-  `GET /mcp` returns `405` (`Allow: POST, OPTIONS`); `/mcp/` subpaths return
-  secured JSON `404`, not the SPA fallback. Any present `params` must be a plain
-  object (`undefined` or `{...}`); a string, `null`, or array returns
-  `-32602 Invalid params` before dispatch. `tools/call` accepts omitted args or a
-  plain object of optional string `sku`/`tempBand` fields; anything else is `-32602`.
-- **Deterministic mandate ids.** The write-window schemas describe `mandateHash`
-  as a deterministic mandate hash, not SHA-256: the solver's synchronous djb2
-  stable id is only an anti-stale correlation value, while the receipt payload's
-  separate `digestHex` is the real SHA-256 digest.
+  `GET /mcp` is `405` (`Allow: POST, OPTIONS`); any unmatched `/mcp*` or
+  `/api/*` path returns secured JSON `404`, not the SPA fallback. Notification and
+  `id` validity are checked before `params`: a malformed notification is `400`, and
+  a present non-object `params` is `-32602`. `initialize` echoes a requested
+  `2025-06-18`/`2025-03-26` and defaults otherwise. `tools/call` accepts omitted
+  args or an optional-string `sku`/`tempBand` object; anything else is `-32602`.
+- **Deterministic mandate ids.** `mandateHash` is the solver's djb2 correlation
+  id, not SHA-256; the desk salts it per solve so units/transit stay off the peer
+  id, while a peer can still infer `wCost` from the accepted price, and
+  `maxBudgetUsd` too when the cap binds below the coalition list total. The
+  receipt's separate `digestHex` is the real SHA-256 digest.
 - **Fail-closed holds.** `checkLotHold` and `placeLotHold` run every check
-  before any mutation. Both refuse a non-finite or negative `agreedUnitPrice`,
+  before any mutation; an identical `(mandateHash, lotId, units, price)` retry
+  returns the existing hold idempotently without a second deduction. Both refuse a non-finite or negative `agreedUnitPrice`,
   an `agreedUnitPrice` above the lot's `listUnitPrice`, and a non-finite or
   negative `expectedTotalUsd`, before they compare totals —
   so `NaN`, `undefined`, and `Infinity` can never slip past the `$0.01` gap
@@ -167,8 +168,7 @@ Registered by `BridgeActions.registerActions` in each hub's
   `$0.01`, or `units > unitsAvailable` is refused the same way. Every refusal
   returns `{ ok: false, reason }` and changes nothing; a valid hold decrements
   the lot, bumps `version`, and records a `holdCode`.
-- **Reset.** `resetDemoState()` restores `INITIAL_LOTS`, clears holds, and resets
-  the version; the page exposes it through the Reset Demo State button.
+- **Reset.** `resetDemoState()` restores `INITIAL_LOTS`, clears holds, and resets the version.
 - **Confirmation popup.** `WriteWindow.showForm()` adds a viewport meta tag when
   absent, replaces the body with only its header and form, and cancels an unfinished
   write on `pagehide`. `.panel p` wraps long mandate hashes.

@@ -6,7 +6,7 @@ covers:
 symbols:
   - resolveOrigins
   - buildHeadersFile
-last_verified: 2026-12-14
+last_verified: 2026-12-16
 ---
 
 **Back:** [00-overview](./00-overview.md)
@@ -53,7 +53,9 @@ four hostnames stay distinct, so cookie/localStorage isolation is preserved.
   (no `frame-ancestors`), and sets `Access-Control-Allow-Origin: *`. The result has
   **no** `X-Frame-Options` and **no** `frame-ancestors`, so public read-only peer
   bridges (`callerOrigins: ["*"]` on the hub catalogs, never on the desk) stay
-  framable by external callers. The splat covers
+  framable by external callers. `coldrelay-desk` builds with
+  `framableBridge: false` as the fourth `buildHeadersFile` argument, so it emits
+  no `/bridge/*` override and stays anti-framed on every path, including `/bridge/*`. The splat covers
   both `/bridge/action-bridge.html` and Cloudflare's pretty-URL target
   `/bridge/action-bridge`.
 - `/runtime/sandbox-worker.js` first detaches the global anti-framing CSP and

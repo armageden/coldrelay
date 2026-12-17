@@ -12,6 +12,7 @@
   --ns-bg: #ffffff;
   --ns-fg: #0f172a;
   --ns-border: #e2e8f0;
+  --ns-primary: #0f766e;
   --ns-accent: #0f766e;
   --ns-muted: #475569;
 }
@@ -125,6 +126,12 @@ body {
   margin: 0.1rem 0 0;
   color: var(--muted);
   overflow-wrap: anywhere;
+}
+
+.fda-signal-note {
+  margin: 0.35rem 0 0;
+  color: var(--muted);
+  font-size: 0.72rem;
 }
 
 .rogue-defense {
@@ -256,7 +263,7 @@ h2 {
   font: inherit;
   color: var(--ink);
   padding: 0.35rem 0.45rem;
-  border: 1px solid var(--line);
+  border: 1px solid #94a3b8;
   border-radius: 6px;
 }
 
@@ -346,7 +353,7 @@ h2 {
   pointer-events: none;
 }
 
-.dot.dominated { fill: #94a3b8; }
+.dot.dominated { fill: #64748b; }
 .dot.frontier { fill: var(--teal); }
 .dot.winner { fill: var(--amber); stroke: var(--ink); }
 .dot.is-selected { stroke: var(--ink); stroke-width: 2.5; }
@@ -386,7 +393,7 @@ h2 {
 
 .pareto-legend .swatch.winner { background: var(--amber); }
 .pareto-legend .swatch.frontier { background: var(--teal); }
-.pareto-legend .swatch.dominated { background: #94a3b8; }
+.pareto-legend .swatch.dominated { background: #64748b; }
 
 .pareto-inspect {
   display: flex;

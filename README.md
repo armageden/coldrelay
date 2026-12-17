@@ -81,7 +81,12 @@ marks the receipt tampered and disables every confirmation button.
 `@open-agentic/multi-arbiter` (`packages/multi-arbiter`) is a zero-dependency
 library: a 4D Pareto frontier over landed cost, delivered shelf-life, transit
 time, and thermal margin; a cost-weighted `(2·wCost):1` bilateral price split;
-and a `1:1` equal-power Nash coalition ranking across 1- and 2-hub coalitions.
+and a `1:1` aggregate buyer-vs-coalition Nash score across 1- and 2-hub
+coalitions (buyer utility times the coalition's equal-share surplus, not a
+multi-party Nash product over every supplier and carrier party). The frontier is
+extracted from a bounded heuristic candidate set (10% unit steps, lot caps, and
+budget boundaries), not an exhaustive search, so it is not a guaranteed global
+optimum.
 It also applies four hard fail-closed catalog gates (`THERMAL_BAND_MISMATCH`, `EXCURSION_EXCEEDED`,
 `SHELF_LIFE_EXPIRED`, `BUDGET_INSUFFICIENT`) plus `TRANSIT_EXCEEDED` reporting,
 `INVALID_RESERVE_FLOOR` and `INVALID_WEIGHTS` validation, and `CAPACITY_INSUFFICIENT`
@@ -107,6 +112,16 @@ stripped from browser-served client JS. Each peer's edge worker
 fetches carrying the bridge header and `Sec-Fetch-Site: same-origin`; a cross-site
 `Origin` or missing browser fetch metadata receives `403`. Floors never enter public
 `/mcp`, signed settlement receipts, or rendered UI.
+
+**wCost side-channel.** The settled unit/freight price is a deterministic function
+of the peer's own floor/list range and the buyer's `wCost`, so a peer that knows its
+own quote can algebraically recover the cost weight from the accepted price (and
+compare settlements across runs). When `maxBudgetUsd` binds below the coalition list
+total, the settled total is `floorTotal + (maxBudgetUsd - floorTotal)/(1 + 2*wCost)`,
+so the same peer can also recover the buyer's budget cap from the accepted price.
+The per-solve salt keeps `requiredUnits` and `maxTransitHours` out of the 32-bit
+`mandateHash`, but it cannot hide `wCost` or a budget-bound `maxBudgetUsd` from the
+peer whose price was chosen.
 
 The browser-enforced boundary is narrow and explicitly not a secrecy guarantee. The
 `Sec-Fetch-Site: same-origin` and `X-ColdRelay-Bridge: 1` checks stop cross-site
@@ -148,8 +163,8 @@ npm run test:e2e           # 4-origin Playwright Chromium E2E; starts dev-cluste
 npm run docs:check         # self-maintaining docs gate
 ```
 
-Latest local verification: `npm test` passed 179/179 tests (39 multi-arbiter,
-140 workspace); `npm run test:e2e` passed 19/19 four-origin Chromium tests.
+Latest local verification: `npm test` passed 209/209 tests (44 multi-arbiter,
+165 workspace); `npm run test:e2e` passed 19/19 four-origin Chromium tests.
 
 To keep a local cluster running in its own foreground terminal, run:
 

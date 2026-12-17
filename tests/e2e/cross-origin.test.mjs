@@ -105,19 +105,22 @@ before(async () => {
 });
 
 after(async () => {
-  for (const [index, signals] of allPageSignals.entries()) {
-    assert.deepEqual(
-      signals.consoleErrors.filter((error) => !isExpectedLocalDevCluster404(error)),
-      [],
-      `desk page ${index + 1} has no unexpected console errors`,
-    );
-  }
-  if (browser) await browser.close();
-  if (cluster) {
-    try {
-      process.kill(-cluster.pid, 'SIGTERM'); // the group: dev-cluster + its 4 servers
-    } catch {
-      cluster.kill('SIGTERM');
+  try {
+    for (const [index, signals] of allPageSignals.entries()) {
+      assert.deepEqual(
+        signals.consoleErrors.filter((error) => !isExpectedLocalDevCluster404(error)),
+        [],
+        `desk page ${index + 1} has no unexpected console errors`,
+      );
+    }
+  } finally {
+    if (browser) await browser.close();
+    if (cluster) {
+      try {
+        process.kill(-cluster.pid, 'SIGTERM'); // the group: dev-cluster + its 4 servers
+      } catch {
+        cluster.kill('SIGTERM');
+      }
     }
   }
 });
@@ -686,7 +689,8 @@ describe('ColdRelay 4-origin E2E (local cluster)', () => {
       await waitForNordicStatus(page, /^✓ HOLD-NB-/);
       await popup.close().catch(() => {});
 
-      // Expired receipt shows distinct 30m TTL badge and disables peer write buttons.
+      // A tampered expiry is an authenticity failure (digest mismatch), not a
+      // benign expired receipt: verification checks the seal before the TTL.
       await page.evaluate(() => {
         const desk = globalThis.coldrelayDesk;
         const origExpires = desk.receipts[0].payload.expiresAt;
@@ -694,14 +698,14 @@ describe('ColdRelay 4-origin E2E (local cluster)', () => {
         desk.receipts[0].payload.expiresAt = '2020-01-01T00:00:00.000Z';
         globalThis.dispatchEvent(new Event('coldrelay:update'));
       });
-      await page.waitForSelector('#ledger .badge.expired', { timeout: 30000 });
+      await page.waitForSelector('#ledger .badge.invalid', { timeout: 30000 });
       assert.match(
-        (await page.locator('#ledger .badge.expired').textContent()) ?? '',
-        /Receipt expired \(30m TTL\)/,
+        (await page.locator('#ledger .badge.invalid').textContent()) ?? '',
+        /✕ Receipt tampered: digest mismatch/,
       );
       assert.ok(
         await page.locator('#ledger .peer-button').first().isDisabled(),
-        'peer write buttons are disabled for expired receipts',
+        'peer write buttons are disabled for a tampered expiry',
       );
 
       // Later in-memory tampering is detected by the ledger's real asynchronous

@@ -138,7 +138,7 @@ function syncCommitButton(): void {
   // Zero-Key button and the assistant's own `solve_coalition` set it.
   const stale = state.solvedVersion == null || state.solvedVersion !== state.version;
   const dominatedSelected = Boolean(result && selectedCoalitionId && !selectedCandidate());
-  commitButton.disabled = commitRunning || !(result && result.nashWinner) || stale || dominatedSelected;
+  commitButton.disabled = commitRunning || arbiterRunning || !(result && result.nashWinner) || stale || dominatedSelected;
   commitButton.title = dominatedSelected
     ? 'Only Pareto-frontier options can be committed — select a frontier dot or the Nash winner.'
     : selectedCandidate()
@@ -259,6 +259,10 @@ function engineOrNull(): ColdRelayEngine | null {
 
 async function runArbiter(): Promise<void> {
   if (arbiterRunning) return;
+  if (commitRunning) {
+    setStatus('Finish or cancel the commit dialog before running the arbiter again.');
+    return;
+  }
   const engine = engineOrNull();
   if (!engine) {
     setStatus('The assistant engine is still booting. Try again in a moment.');
@@ -271,6 +275,7 @@ async function runArbiter(): Promise<void> {
   syncRogueButton();
   syncResetButton();
   syncVaultInputs();
+  syncCommitButton();
   try {
     setStatus('Collecting peer quotes with your consent…');
     const result = await runZeroKeyFederation(
@@ -312,11 +317,16 @@ async function runArbiter(): Promise<void> {
     syncRogueButton();
     syncResetButton();
     syncVaultInputs();
+    syncCommitButton();
   }
 }
 
 async function commitHold(): Promise<void> {
   if (commitRunning) return;
+  if (arbiterRunning) {
+    setStatus('Wait for the arbiter run to finish before committing.');
+    return;
+  }
   const result = desk.getLastResult();
   if (!result || !result.nashWinner) {
     setStatus('Run the arbiter first.');
@@ -403,7 +413,11 @@ async function init(): Promise<void> {
   document.getElementById('rogue-toggle')?.addEventListener('click', () => {
     if (arbiterRunning) return;
     roguePeerEnabled = !roguePeerEnabled;
-    if (!roguePeerEnabled) lastRogueReport = null;
+    if (!roguePeerEnabled) {
+      lastRogueReport = null;
+      // Drop any rogue bundle that was packed into the CoalitionStore this session.
+      desk.clearCoalition();
+    }
     syncRogueButton();
     setStatus(
       roguePeerEnabled

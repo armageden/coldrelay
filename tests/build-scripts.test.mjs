@@ -256,6 +256,14 @@ test('stripClientReserves replaces numeric reserve floors with null for prod bun
   assert.ok(stripped.includes('floorUnitPrice: null'), 'unit floor stripped');
   assert.ok(stripped.includes('freightFloorUsd: null'), 'freight floor stripped');
   assert.ok(!/\b(floorUnitPrice|freightFloorUsd)\s*:\s*\d/.test(stripped));
+
+  const variants = '{ floorUnitPrice: 1e3, freightFloorUsd: -6.2, floorUnitPrice: Infinity }';
+  const variantStripped = stripClientReserves(variants);
+  assert.equal(
+    variantStripped,
+    '{ floorUnitPrice: null, freightFloorUsd: null, floorUnitPrice: null }',
+    'exponent, negative, and Infinity literals are stripped too',
+  );
 });
 
 test('peer manifests advertise the scoped edge MCP facade', () => {

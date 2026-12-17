@@ -1,7 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 
 import { resolveOrigins, buildHeadersFile } from '../scripts/origins.mjs';
+import { handleRequest as nordicWorker } from '../apps/nordic-biovault/public/_worker.js';
+import { handleRequest as meridianWorker } from '../apps/meridian-pharmahub/public/_worker.js';
+import { handleRequest as carrierWorker } from '../apps/cryoroute-carrier/public/_worker.js';
 
 /**
  * Return the indented header lines belonging to the first rule block whose
@@ -149,6 +153,32 @@ test('resolveOrigins throws when an override origin is not http/https', () => {
   assert.throws(() => resolveOrigins('prod', override), /http|scheme|protocol/i);
 });
 
+test('resolveOrigins strips trailing slashes from overrides', () => {
+  const override = JSON.stringify({
+    desk: 'https://custom-desk.pages.dev/',
+    nordic: 'https://custom-n.pages.dev/',
+    meridian: 'https://custom-m.pages.dev/',
+    cryoroute: 'https://custom-c.pages.dev/',
+  });
+  assert.deepEqual(resolveOrigins('prod', override), {
+    desk: 'https://custom-desk.pages.dev',
+    nordic: 'https://custom-n.pages.dev',
+    meridian: 'https://custom-m.pages.dev',
+    cryoroute: 'https://custom-c.pages.dev',
+  });
+});
+
+test('resolveOrigins requires https for the prod target', () => {
+  const override = JSON.stringify({
+    desk: 'http://insecure.pages.dev',
+    nordic: 'https://custom-n.pages.dev',
+    meridian: 'https://custom-m.pages.dev',
+    cryoroute: 'https://custom-c.pages.dev',
+  });
+  assert.throws(() => resolveOrigins('prod', override), /https/i);
+  assert.equal(resolveOrigins('local', override).desk, 'http://insecure.pages.dev');
+});
+
 test('buildHeadersFile sets CORS on public JSON artifacts and sandbox CSP', () => {
   const output = buildHeadersFile(['https://nordic-biovault.pages.dev'], 'nsdeploy');
 
@@ -188,7 +218,7 @@ test('buildHeadersFile sets CORS on public JSON artifacts and sandbox CSP', () =
     '/bridge/* must not set a frame-ancestors directive so external callers can frame it',
   );
   assert.ok(
-    bridgeBlock.includes("Content-Security-Policy: default-src 'self'; object-src 'none'; base-uri 'none'"),
+    bridgeBlock.includes("Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; frame-src 'none'; object-src 'none'; base-uri 'none'"),
     '/bridge/* must re-emit a non-framing CSP after detaching the global frame-ancestors rule',
   );
 });
@@ -199,8 +229,18 @@ test('buildHeadersFile anti-frames pages while preserving bridge framing and wor
   for (const path of ['/', '/index.html']) {
     assert.deepEqual(headerValues(output, path, 'X-Frame-Options'), ['DENY'], `${path} must deny framing`);
     assert.deepEqual(
+      headerValues(output, path, 'Strict-Transport-Security'),
+      ['max-age=31536000; includeSubDomains'],
+      `${path} must set HSTS`,
+    );
+    assert.deepEqual(
+      headerValues(output, path, 'Permissions-Policy'),
+      ['camera=(), microphone=(), geolocation=()'],
+      `${path} must restrict unused device permissions`,
+    );
+    assert.deepEqual(
       headerValues(output, path, 'Content-Security-Policy'),
-      ["object-src 'none'; base-uri 'self'; frame-ancestors 'none'"],
+      ["default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' https: http:; frame-src 'self' https: http:; worker-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"],
       `${path} must deny framing and prevent embedded objects/base-uri rewriting`,
     );
   }
@@ -209,7 +249,7 @@ test('buildHeadersFile anti-frames pages while preserving bridge framing and wor
     assert.deepEqual(headerValues(output, path, 'X-Frame-Options'), [], `${path} must not carry X-Frame-Options`);
     assert.deepEqual(
       headerValues(output, path, 'Content-Security-Policy'),
-      ["default-src 'self'; object-src 'none'; base-uri 'none'"],
+      ["default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; frame-src 'none'; object-src 'none'; base-uri 'none'"],
       `${path} must carry a non-framing CSP after detaching the broad frame-ancestors rule`,
     );
     assert.deepEqual(
@@ -226,9 +266,47 @@ test('buildHeadersFile anti-frames pages while preserving bridge framing and wor
   );
 });
 
+test('buildHeadersFile keeps the desk anti-framed on /bridge/* when framableBridge is false', () => {
+  const output = buildHeadersFile([], 'nsdeploy', '/coldrelay_desk.network.json', false);
+
+  assert.equal(blockFor(output, '/bridge/*'), null, 'the desk emits no framable /bridge/* block');
+  for (const path of ['/bridge/action-bridge', '/bridge/action-bridge.html', '/bridge/anything']) {
+    assert.deepEqual(headerValues(output, path, 'X-Frame-Options'), ['DENY'], `${path} stays anti-framed`);
+    assert.deepEqual(
+      headerValues(output, path, 'Content-Security-Policy'),
+      ["default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' https: http:; frame-src 'self' https: http:; worker-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"],
+      `${path} keeps the global anti-framing CSP`,
+    );
+  }
+  assert.deepEqual(
+    headerValues(output, '/runtime/sandbox-worker.js', 'Content-Security-Policy'),
+    ["default-src 'none'; script-src blob:; connect-src 'none'; worker-src 'none'"],
+    'the sandbox worker CSP is unaffected',
+  );
+});
+
 test('buildHeadersFile adds CORS for an optional network.json path', () => {
   const output = buildHeadersFile([], 'nsdeploy', '/coldrelay_desk.network.json');
   const block = blockFor(output, '/coldrelay_desk.network.json');
   assert.ok(block, 'missing network.json rule block');
   assert.ok(block.includes('Access-Control-Allow-Origin: *'));
+});
+
+test('peer workers return secured 404 JSON for /_worker.js and route maps include it', async () => {
+  const peers = [
+    ['nordic-biovault', nordicWorker],
+    ['meridian-pharmahub', meridianWorker],
+    ['cryoroute-carrier', carrierWorker],
+  ];
+  for (const [name, worker] of peers) {
+    const response = await worker(new Request('https://example.test/_worker.js'));
+    assert.equal(response.status, 404, `${name} /_worker.js must not fall through to SPA HTML`);
+    assert.match(response.headers.get('content-type') ?? '', /application\/json/);
+    assert.equal(response.headers.get('x-frame-options'), 'DENY');
+    const body = await response.json();
+    assert.equal(body.ok, false);
+
+    const routes = JSON.parse(readFileSync(new URL(`../apps/${name}/public/_routes.json`, import.meta.url), 'utf8'));
+    assert.ok(routes.include.includes('/_worker.js'), `${name} route map must route /_worker.js to the worker`);
+  }
 });

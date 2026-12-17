@@ -109,7 +109,7 @@ async function askConsent(engine: ConsentEngine, peer: Peer, requestText: string
   };
   if (typeof engine?.requestConsent === 'function') return engine.requestConsent(info);
   if (typeof engine?.onConsent === 'function') return engine.onConsent(info);
-  return 'allow';
+  return 'decline';
 }
 
 /**
@@ -147,12 +147,20 @@ export function scrollConsentCardIntoView(peer: Peer): () => void {
   return () => observer?.disconnect();
 }
 
+const MAX_OFFERS_PER_BUNDLE = 200;
+const MAX_CARRIER_QUOTES = 200;
+const SAFE_ID_PATTERN = /^[A-Za-z0-9_-][A-Za-z0-9._:-]{0,63}$/;
+
+function safeId(value: unknown): value is string {
+  return typeof value === 'string' && SAFE_ID_PATTERN.test(value);
+}
+
 function validateSupplierBundle(result: unknown, peer: Peer): void {
   if (!result || typeof result !== 'object' || Array.isArray(result)) {
     throw new Error(`${peer.label} returned an invalid supplier bundle.`);
   }
   const bundle = result as Record<string, unknown>;
-  if (typeof bundle.hubId !== 'string' || bundle.hubId.length === 0) {
+  if (!safeId(bundle.hubId)) {
     throw new Error(`${peer.label} returned a bundle without a valid hubId.`);
   }
   if (bundle.pickupHub !== peer.role) {
@@ -161,12 +169,19 @@ function validateSupplierBundle(result: unknown, peer: Peer): void {
   if (!Array.isArray(bundle.offers)) {
     throw new Error(`${peer.label} returned a bundle without an offers array.`);
   }
+  if (bundle.offers.length > MAX_OFFERS_PER_BUNDLE) {
+    throw new Error(`${peer.label} returned too many offers.`);
+  }
   for (const offer of bundle.offers) {
     if (!offer || typeof offer !== 'object' || Array.isArray(offer)) {
       throw new Error(`${peer.label} returned a malformed lot offer.`);
     }
-    if ((offer as Record<string, unknown>).pickupHub !== peer.role) {
-      throw new Error(`${peer.label} offer pickupHub mismatch: expected "${peer.role}", got "${String((offer as Record<string, unknown>).pickupHub)}".`);
+    const lot = offer as Record<string, unknown>;
+    if (lot.pickupHub !== peer.role) {
+      throw new Error(`${peer.label} offer pickupHub mismatch: expected "${peer.role}", got "${String(lot.pickupHub)}".`);
+    }
+    if (!safeId(lot.lotId) || !safeId(lot.sku) || !safeId(lot.tempBand)) {
+      throw new Error(`${peer.label} returned a lot with an unsafe identifier.`);
     }
   }
 }
@@ -175,9 +190,28 @@ function validateCarrierQuotes(result: unknown, peer: Peer): void {
   if (!Array.isArray(result)) {
     throw new Error(`${peer.label} returned an invalid carrier quote list.`);
   }
+  if (result.length > MAX_CARRIER_QUOTES) {
+    throw new Error(`${peer.label} returned too many carrier quotes.`);
+  }
   for (const quote of result) {
-    if (!quote || typeof quote !== 'object' || Array.isArray(quote) || typeof (quote as Record<string, unknown>).legId !== 'string' || (quote as Record<string, unknown>).legId === '') {
+    if (!quote || typeof quote !== 'object' || Array.isArray(quote)) {
       throw new Error(`${peer.label} returned a malformed carrier quote.`);
+    }
+    const leg = quote as Record<string, unknown>;
+    if (!safeId(leg.legId)) {
+      throw new Error(`${peer.label} returned a malformed carrier quote.`);
+    }
+    if (!Array.isArray(leg.hubsCovered)
+      || leg.hubsCovered.length < 1
+      || leg.hubsCovered.length > 2
+      || leg.hubsCovered.some((hub) => !safeId(hub))) {
+      throw new Error(`${peer.label} returned a carrier quote with unsafe hubs.`);
+    }
+    if (!Array.isArray(leg.tempBandSupported)
+      || leg.tempBandSupported.length < 1
+      || leg.tempBandSupported.length > 2
+      || leg.tempBandSupported.some((band) => !safeId(band))) {
+      throw new Error(`${peer.label} returned a carrier quote with unsafe temperature bands.`);
     }
   }
 }
