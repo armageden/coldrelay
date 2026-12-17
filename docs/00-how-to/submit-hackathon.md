@@ -41,11 +41,9 @@ were recaptured against that deployment, and the production checks below were
 rerun. A silent production screen walkthrough is recorded at
 `assets/demo/coldrelay-demo.mp4`; the challenge still requires a human-narrated
 YouTube video, so the recorded asset is a review/reference cut, not the final
-narrated upload. Remaining human steps:
+narrated upload. Remaining human step:
 - Record/human-narrate and upload the public YouTube demo video, then replace
   `[YOUTUBE_DEMO_URL]` with its public link.
-- Confirm the official DevPost team name and replace `[DEVPOST_TEAM_NAME]` in
-  the upstream agentic-websites row.
 
 Unverified: the live Flow 2 Token Harbor pass is only a reported earlier result,
 not one re-run for this page, because it spends a provider key. The paste-ready
@@ -148,23 +146,21 @@ yourself.
 - The numbers are those of the Insulin preset with the default mandate; a judge who repeats the run after Reset Demo sees the same: `$4,199.06` winner, `$4,099.06` economy point, and `$1,388.92` vs-solo delta.
 - Click Reset Demo first, and let the FDA box reach `● openFDA Live` before recording; it reads `FDA baseline (offline)` until `api.fda.gov` answers.
 - The consent card is the runtime's: the peer window opens only after its own Open prompt, a second click at 1:12.
-- After upload, replace `[YOUTUBE_DEMO_URL]` in the Devpost copy; replace
-  `[DEVPOST_TEAM_NAME]` in the proposed upstream row with the confirmed team name.
+- After upload, replace `[YOUTUBE_DEMO_URL]` in the Devpost copy.
 
 ## Upstream agentic-websites row
 
 ColdRelay Desk is already listed. [PR #185](https://github.com/cognizant-ai-labs/agentic-web/pull/185)
 added the row to [docs/agentic_websites.md](https://github.com/cognizant-ai-labs/agentic-web/blob/main/docs/agentic_websites.md)
 and was merged on 2026-12-10, so do not append a second row. Its URL and agent
-link match HEAD. The **DevPost Team** cell is the remaining human fill-in: replace
-`[DEVPOST_TEAM_NAME]` in the proposed row with the entrant's confirmed team name.
-The merged row carries `farhantanvir277`, the value PR #185 submitted. Its shorter marketing
-description predates the clarified rogue-simulation and receipt-boundary language.
-If you open a follow-up PR for the team cell, update the row to this accurate form
-at the same time:
+link match HEAD. The merged row carries `farhantanvir277`, the solo entrant value
+submitted in PR #185; use it in the proposed row unless the DevPost account name
+differs. Its shorter marketing description predates the clarified rogue-simulation
+and receipt-boundary language. If you open a follow-up PR, update the row to this
+accurate form at the same time:
 
 ```text
-|https://coldrelay-desk.pages.dev/|ColdRelay Desk| Four-origin Open Agentic Web (MVP Profile 0.3) Multi-Party, Multi-Issue Coalition Arbiter for medical cold-chain procurement (zero-key workbench + optional Otari/BYOK assistant): grounds SKUs against U.S. FDA Drug Shortages & NDC records (`api.fda.gov`), keeps clinic budget caps, shelf-life floors, weights, and patient cohort notes out of peer requests in `sly_data`, calls three peer origins after `<140`-char consent cards (`https://nordic-biovault.pages.dev/`, `https://meridian-pharmahub.pages.dev/`, `https://cryoroute-carrier.pages.dev/` — each serving sealed reserves only through same-origin Cloudflare Pages edge Worker bridge fetches and exposing public read-only stateless POST JSON-RPC `/mcp`, no SSE), rewrites Flow 2 peer consent/session request text to the same sanitized line, solves 4D Pareto trade-offs with a cost-weighted `(2·wCost):1` bilateral price split and a 1:1 aggregate buyer-vs-coalition Nash score across 1- and 2-hub coalitions behind fail-closed bounded search and ten rejection reasons, includes a 1-click local Zero-Key rogue-peer simulation whose injected prompt text stays inert data, seals browser-local WebCrypto SHA-256 + ephemeral self-signed ECDSA P-256 integrity receipts (not peer-countersigned or an authenticity proof), and confirms each hold/dispatch in a window on that peer's own origin. Ships `@open-agentic/multi-arbiter` (zero-dependency TypeScript/ESM). Open source (MIT): https://github.com/armageden/coldrelay | [DEVPOST_TEAM_NAME] | [Link](https://coldrelay-desk.pages.dev/coldrelay_desk.network.json) |
+|https://coldrelay-desk.pages.dev/|ColdRelay Desk| Four-origin Open Agentic Web (MVP Profile 0.3) Multi-Party, Multi-Issue Coalition Arbiter for medical cold-chain procurement (zero-key workbench + optional Otari/BYOK assistant): grounds SKUs against U.S. FDA Drug Shortages & NDC records (`api.fda.gov`), keeps clinic budget caps, shelf-life floors, weights, and patient cohort notes out of peer requests in `sly_data`, calls three peer origins after `<140`-char consent cards (`https://nordic-biovault.pages.dev/`, `https://meridian-pharmahub.pages.dev/`, `https://cryoroute-carrier.pages.dev/` — each serving sealed reserves only through same-origin Cloudflare Pages edge Worker bridge fetches and exposing public read-only stateless POST JSON-RPC `/mcp`, no SSE), rewrites Flow 2 peer consent/session request text to the same sanitized line, solves 4D Pareto trade-offs with a cost-weighted `(2·wCost):1` bilateral price split and a 1:1 aggregate buyer-vs-coalition Nash score across 1- and 2-hub coalitions behind fail-closed bounded search and ten rejection reasons, includes a 1-click local Zero-Key rogue-peer simulation whose injected prompt text stays inert data, seals browser-local WebCrypto SHA-256 + ephemeral self-signed ECDSA P-256 integrity receipts (not peer-countersigned or an authenticity proof), and confirms each hold/dispatch in a window on that peer's own origin. Ships `@open-agentic/multi-arbiter` (zero-dependency TypeScript/ESM). Open source (MIT): https://github.com/armageden/coldrelay | farhantanvir277 | [Link](https://coldrelay-desk.pages.dev/coldrelay_desk.network.json) |
 ```
 
 Then open a one-line follow-up PR. Skip the first two lines if the fork is still
@@ -176,7 +172,7 @@ cd agentic-web
 git fetch https://github.com/cognizant-ai-labs/agentic-web.git main
 git checkout -B update-coldrelay-team FETCH_HEAD
 # Replace the one existing ColdRelay row in docs/agentic_websites.md with the row
-# above, replacing [DEVPOST_TEAM_NAME] with the confirmed team name. Exactly one line may change.
+# above (the merged row already carries farhantanvir277). Exactly one line may change.
 git diff --stat
 git commit -am "Update the ColdRelay Desk row"
 git push -u origin update-coldrelay-team
