@@ -15,12 +15,11 @@ Each of the four origins is its own Cloudflare Pages project, built from its own
 `apps/<dir>/dist`. The deploy build targets production explicitly, because
 `scripts/build-all.mjs` defaults to `local`.
 
-> **Redeploy required.** The live Pages projects still serve the older bundle.
-> In particular, `coldrelay-desk.pages.dev` serves the old privacy sentence and
-> predates the current CSP/HSTS/Permissions-Policy headers, strict ID validation,
-> peer payload caps, and sanitizer/consent fail-closed behavior. Rebuild with
-> `--target prod` and redeploy all four projects before treating any live check as
-> evidence for the current tree.
+> **Current deployment.** All four Pages projects were rebuilt and deployed
+> from commit `8169d80`; `coldrelay-desk.pages.dev` now serves the corrected
+> privacy sentence, CSP/HSTS/Permissions-Policy headers, strict ID validation,
+> peer payload caps, and sanitizer/consent fail-closed behavior. The live
+> checks in `submit-hackathon.md` were rerun against that deployment.
 
 ## Contents
 
