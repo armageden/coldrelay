@@ -82,6 +82,12 @@ bridge action, restoring all four browser-local demo origins.
 
 ![Receipt Ledger with a browser-local verified ECDSA P-256 receipt and the three peer confirmation buttons](assets/screenshots/03-peer-write-window.png)
 
+## Demo video
+
+[Silent production walkthrough (49s, 1440×900)](assets/demo/coldrelay-demo.mp4) — a
+real browser screen recording with captions. It has no human narration yet; the
+hackathon requires a human-narrated public YouTube upload before submission.
+
 ## The arbiter
 
 `@open-agentic/multi-arbiter` (`packages/multi-arbiter`) is a zero-dependency

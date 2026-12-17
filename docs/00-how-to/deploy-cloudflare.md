@@ -16,13 +16,13 @@ Each of the four origins is its own Cloudflare Pages project, built from its own
 `scripts/build-all.mjs` defaults to `local`.
 
 > **Current deployment.** All four Pages projects were rebuilt and deployed
-> from commit `8169d80`; `coldrelay-desk.pages.dev` serves that build. Local
-> remediation changes after `8169d80` (four-origin Reset Demo, Flow 2 request
-> guards, solver input limits, exact-peer `frame-src`, the static not-found page
-> (`apps/coldrelay-desk/public/404.html`), and
-> receipt/binding wording) still require `node scripts/build-all.mjs --target prod`,
-> `verify-spec --target prod`, a four-project deploy, and a rerun of the live checks
-> in `submit-hackathon.md` before production claims cover them.
+> from commit `68ab78f` (branch `fix/brutal-audit-remediation`), including the
+> four-origin Reset Demo, Flow 2 request guards, solver input limits, exact-peer
+> `frame-src`, the static not-found page
+> (`apps/coldrelay-desk/public/404.html`), and receipt/binding updates.
+> Post-deploy live checks were rerun: root headers and 404 pages on all four
+> origins, partner checks, `/mcp`, `/_worker.js`, cross-origin sealed-endpoint
+> 403s, and a production Chromium confirm-all → Reset Demo → repeat-run flow.
 
 ## Contents
 

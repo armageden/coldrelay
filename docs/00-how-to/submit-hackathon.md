@@ -36,12 +36,14 @@ fresh production deployment or live recheck are marked `Unverified:`.
 Paste the block as written after completing the remaining human steps:
 
 The four Cloudflare Pages projects were rebuilt and redeployed from commit
-`8169d80`, and the four gallery screenshots were recaptured against that
-deployment. Local remediation changes after `8169d80` (four-origin reset,
-Flow 2 request guards, solver limits, receipt/binding wording, 404/CSP updates)
-must be rebuilt, verified, and redeployed before production claims cover them.
-Remaining human steps:
-- Upload the demo video and replace `[YOUTUBE_DEMO_URL]` with its public link.
+`68ab78f` (branch `fix/brutal-audit-remediation`), the four gallery screenshots
+were recaptured against that deployment, and the production checks below were
+rerun. A silent production screen walkthrough is recorded at
+`assets/demo/coldrelay-demo.mp4`; the challenge still requires a human-narrated
+YouTube video, so the recorded asset is a review/reference cut, not the final
+narrated upload. Remaining human steps:
+- Record/human-narrate and upload the public YouTube demo video, then replace
+  `[YOUTUBE_DEMO_URL]` with its public link.
 - Confirm the official DevPost team name and replace `[DEVPOST_TEAM_NAME]` in
   the upstream agentic-websites row.
 
@@ -86,7 +88,7 @@ the settled price is `floorTotal + (maxBudgetUsd - floorTotal)/(1 + 2*wCost)`, s
 the same peer can also recover the budget cap. The per-solve mandate-hash salt
 does not hide either value.
 
-**Verified counts.** `npm test` passed 228/228 tests (48 `@open-agentic/multi-arbiter` + 180 workspace tests), `npm run test:e2e` passed 19/19 local four-origin Chromium tests (including confirm-all peer writes → Reset Demo → repeat-run restoration), and `verify-spec: 4 app(s) OK`. The live checks below describe the `8169d80` deployment; local remediation after that commit still needs a fresh build, verify, deploy, and post-deploy rerun. Live checks on `8169d80` confirmed that the desk bridge exposes no actions to a foreign origin (`catalog: []`, `get_desk_state` rejected with `Action is not exposed to this caller.`), that tampering a persisted peer write renders `✕ Receipt tampered: peer write does not match signed receipt` and disables all `.peer-button`s, that non-object `/mcp` params return JSON-RPC `-32602`, and that the deployed headers carry the new CSP, HSTS, and Permissions-Policy. Flow 2 Token Harbor remains Unverified because it requires a provider key.
+**Verified counts.** `npm test` passed 228/228 tests (48 `@open-agentic/multi-arbiter` + 180 workspace tests), `npm run test:e2e` passed 19/19 local four-origin Chromium tests (including confirm-all peer writes → Reset Demo → repeat-run restoration), and `verify-spec: 4 app(s) OK`. The live checks below were rerun against the `68ab78f` deployment during the release pass: the desk bridge exposes no actions to a foreign origin (`catalog: []`, `get_desk_state` rejected with `Action is not exposed to this caller.`), tampering a persisted peer write renders `✕ Receipt tampered: peer write does not match signed receipt` and disables all `.peer-button`s, non-object `/mcp` params return JSON-RPC `-32602`, all three partner checks print `OK`, and the deployed headers carry CSP/HSTS/Permissions-Policy with exact-peer `frame-src` plus static 404 pages. Flow 2 Token Harbor remains Unverified because it requires a provider key.
 
 **Demo video:** [YOUTUBE_DEMO_URL]
 **Open source (MIT):** https://github.com/armageden/coldrelay
@@ -99,7 +101,7 @@ All four gallery screenshots are under `assets/screenshots`:
 - `assets/screenshots/03-peer-write-window.png`: the Receipt Ledger with a browser-local verified ECDSA P-256 receipt and the three peer buttons.
 - `assets/screenshots/04-mobile-390.png`: the stacked phone layout after a full Zero-Key run.
 
-All four files were captured against the `8169d80` deployment on
+All four files were captured against the `68ab78f` deployment on
 `https://coldrelay-desk.pages.dev`. The screenshots show `● openFDA Live`, the
 `$4,199.06` Nash winner, and the collapsed `Show 33 dominated options` summary;
 `02` shows `● openFDA Live` and the first Nordic consent card; `03` is the desk's
@@ -114,15 +116,15 @@ deployment:
 | 228/228 unit tests | `npm test`: package `tests 48 / pass 48`, then workspace `tests 180 / pass 180` |
 | 19/19 E2E tests | `npm run test:e2e`: `tests 19 / pass 19 / fail 0` (local four-origin Chromium rehearsal; includes receipt-to-write tamper detection, in-flight reset lock, ledger rerender/cancel recovery, four-origin Reset Demo and repeat-run restoration) |
 | `verify-spec: 4 app(s) OK` | `npm run verify:spec` for the local target and `node scripts/verify-spec.mjs --target prod` for the production artifact build |
-| Partner check | `node vendor/agentic-web/scripts/check_partner.mjs <network> --origin https://coldrelay-desk.pages.dev` printed `OK` for Nordic, Meridian, and CryoRoute on the current `8169d80` deployment |
-| Desk bridge leak closed | On `8169d80`, live headless Chromium from `https://nordic-biovault.pages.dev` opening the desk bridge: `catalog: []`, `get_desk_state` rejected with `Action is not exposed to this caller.`, no page errors |
-| Receipt-write binding live | On `8169d80`, live desk commit then `peerWrites[0].args.units = 1` in `coldrelay.desk.v1`, reload: badge `✕ Receipt tampered: peer write does not match signed receipt`, all 3 `.peer-button`s disabled, coalition id quote-free |
-| `/mcp` params validation | On `8169d80`, live `POST https://nordic-biovault.pages.dev/mcp` with `"params": "bad"` returned `{"jsonrpc":"2.0","id":1,"error":{"code":-32602,"message":"Invalid params"}}` |
-| Peer Worker security headers | On `8169d80`, live `HEAD /api/sealed-offers` on `nordic-biovault.pages.dev` returned `405` with `Allow: GET`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Content-Security-Policy: default-src 'none'; frame-ancestors 'none'`; `POST /mcp` `initialize` returned `200`, non-JSON `text/plain` `POST /mcp` returned `415`, unsupported `MCP-Protocol-Version` and empty `id` returned `400`, and `GET /mcp/subpath` returned `404 application/json`; `/_worker.js` returned `404 application/json` on all three peers |
+| Partner check | `node vendor/agentic-web/scripts/check_partner.mjs <network> --origin https://coldrelay-desk.pages.dev` printed `OK` for Nordic, Meridian, and CryoRoute on the current `68ab78f` deployment |
+| Desk bridge leak closed | On `68ab78f`, live headless Chromium from `https://nordic-biovault.pages.dev` opening the desk bridge: `catalog: []`, `get_desk_state` rejected with `Action is not exposed to this caller.`, no page errors |
+| Receipt-write binding live | On `68ab78f`, live desk commit then `peerWrites[0].args.units = 1` in `coldrelay.desk.v1`, reload: badge `✕ Receipt tampered: peer write does not match signed receipt`, all 3 `.peer-button`s disabled, coalition id quote-free |
+| `/mcp` params validation | On `68ab78f`, live `POST https://nordic-biovault.pages.dev/mcp` with `"params": "bad"` returned `{"jsonrpc":"2.0","id":1,"error":{"code":-32602,"message":"Invalid params"}}` |
+| Peer Worker security headers | On `68ab78f`, live `HEAD /api/sealed-offers` on `nordic-biovault.pages.dev` returned `405` with `Allow: GET`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Content-Security-Policy: default-src 'none'; frame-ancestors 'none'`; `POST /mcp` `initialize` returned `200`, non-JSON `text/plain` `POST /mcp` returned `415`, unsupported `MCP-Protocol-Version` and empty `id` returned `400`, and `GET /mcp/subpath` returned `404 application/json`; `/_worker.js` returned `404 application/json` on all three peers |
 | Sealed floors | Live cross-origin `Origin: https://evil.example` received `403` on Nordic (`/api/sealed-offers`), Meridian (`/api/sealed-offers`), and CryoRoute (`/api/sealed-routes`); local peer tests cover same-origin edge floor gates, 404-only local fallback, and floor-free public `/mcp` catalog/lane responses |
-| Desk & bridge headers | On `8169d80`, live `https://coldrelay-desk.pages.dev/` returned `X-Frame-Options: DENY`, HSTS, `Permissions-Policy: camera=(), microphone=(), geolocation=()`, and `Content-Security-Policy: default-src 'self'; script-src 'self'; …; frame-ancestors 'none'`; `https://nordic-biovault.pages.dev/bridge/action-bridge` returned no `X-Frame-Options` and `Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; frame-src 'none'; object-src 'none'; base-uri 'none'`; the desk bridge is anti-framed with `X-Frame-Options: DENY` |
-| Responsive pages | On `8169d80`, live headless Chromium on `https://coldrelay-desk.pages.dev` at `1440x900` and `390x844`: `scrollWidth <= innerWidth` with zero console/page errors, plus local E2E checks across all four origins |
-| Demo labels | On `8169d80`, live headless Chromium on `https://coldrelay-desk.pages.dev`: `● openFDA Live`, `$4,199.06` Nash winner, collapsed `Show 33 dominated options`, verified local ECDSA receipt with three enabled peer buttons, preset/rogue lockout during federation, and live ledger re-render/cancel recovery; all four gallery PNGs recaptured there |
+| Desk & bridge headers | On `68ab78f`, live `https://coldrelay-desk.pages.dev/` returned `X-Frame-Options: DENY`, HSTS, `Permissions-Policy: camera=(), microphone=(), geolocation=()`, CSP with `frame-src 'self' https://nordic-biovault.pages.dev https://meridian-pharmahub.pages.dev https://cryoroute-carrier.pages.dev` and `frame-ancestors 'none'`, and `404` for an unknown path; `https://nordic-biovault.pages.dev/bridge/action-bridge` returned no `X-Frame-Options` and `Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; frame-src 'none'; object-src 'none'; base-uri 'none'`; the desk bridge is anti-framed with `X-Frame-Options: DENY` |
+| Responsive pages | On `68ab78f`, live headless Chromium on `https://coldrelay-desk.pages.dev` at `1440x900` and `390x844`: `scrollWidth <= innerWidth` with zero console/page errors, plus local E2E checks across all four origins |
+| Demo labels | On `68ab78f`, live headless Chromium on `https://coldrelay-desk.pages.dev`: `● openFDA Live`, `$4,199.06` Nash winner, collapsed `Show 33 dominated options`, verified local ECDSA receipt with three enabled peer buttons, preset/rogue lockout during federation, and live ledger re-render/cancel recovery; all four gallery PNGs recaptured there |
 
 ## Demo video script
 
