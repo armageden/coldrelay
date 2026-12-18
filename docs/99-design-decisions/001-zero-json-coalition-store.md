@@ -130,6 +130,10 @@ confidentiality from the provider. See `README.md` for the full boundary.
   (`missing` or `present`) so the workbench can start the optional assistant
   panel collapsed in Zero-Key mode and open it for the consent cards on a run.
   That is presentation only and does not change the privacy boundary above.
+- `AssistantMount.normalizeRuntimeGlyphs` strips the vendored runtime's
+  decorative text prefixes (consent link glyph, check/cross status, settings
+  gear) from the desk DOM via a MutationObserver; it does not change the
+  runtime files or any tool result.
 
 ## Change Impact
 

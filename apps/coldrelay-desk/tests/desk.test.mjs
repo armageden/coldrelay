@@ -242,7 +242,7 @@ test('the mandate vault stacks to one column on a phone', () => {
 
 test('assistant consent actions wrap instead of overflowing narrow cards', () => {
   const css = readFileSync(new URL('../src/styles/workbench.css', import.meta.url), 'utf8');
-  assert.match(css, /\.ns-consent-actions\s*\{[^}]*flex-wrap:\s*wrap;[^}]*gap:\s*0\.4rem;/);
+  assert.match(css, /#agent-app \.ns-consent-actions\s*\{[^}]*flex-wrap:\s*wrap;[^}]*gap:\s*8px;/);
 });
 
 test('Pareto labels do not intercept clicks on chart dots', () => {
@@ -1024,9 +1024,9 @@ test('AssistantMount.wrapExecute strips floorUnitPrice and freightFloorUsd while
     minRemainingShelfLifeDays: 45,
     wCost: 0.5,
   });
-  assert.equal(setMandateDetails['Max budget'], '$7500.00');
+  assert.equal(setMandateDetails['Max budget'], '$7,500.00');
   assert.equal(setMandateDetails['Min shelf-life'], '45 d');
-  assert.match(setMandateDetails.Weights, /cost 0\.5/);
+  assert.match(setMandateDetails.Weights, /cost 0\.50/);
   desk.resetDemoState();
 });
 
@@ -1447,7 +1447,7 @@ test('coalition delta states all four objectives and never self-compares a solo 
 
   const soloNote = coalitionDelta(solo, solo);
   assert.equal(soloNote.title, 'Why this single hub wins');
-  assert.equal(soloNote.line, 'Best solo (nordic) already maximizes the Nash score for this mandate.');
+  assert.equal(soloNote.line, 'Best solo (nordic) already maximizes the Nash-style score for this mandate.');
   assert.doesNotMatch(soloNote.line, /−\$0\.00|\+0 d shelf-life/);
 
   assert.equal(coalitionDelta(split, null), null);

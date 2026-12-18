@@ -7,6 +7,7 @@
 
 import type { BuildSanitizedPeerRequest, DeskLike } from '../lib/types';
 import type { FdaSignal } from '../lib/fda-signal';
+import { formatBand, formatUsd } from '../lib/format.ts';
 
 const SKUS = ['INS-GLAR-100', 'MCV4-CONJ-10', 'RAB-IG-150', 'MRNA-RESP-20'];
 const BANDS = ['2-8C', '-20C'];
@@ -123,7 +124,7 @@ function fdaSignalElement(fdaSignal: FdaSignal): HTMLElement {
   head.className = 'fda-signal-head';
   const pill = document.createElement('span');
   pill.className = `badge ${fdaSignal.source === 'openFDA live' ? 'verified' : 'selected'}`;
-  pill.textContent = fdaSignal.source === 'openFDA live' ? '● openFDA Live' : 'FDA baseline (offline)';
+  pill.textContent = fdaSignal.source === 'openFDA live' ? 'openFDA Live' : 'FDA baseline (offline)';
   const link = document.createElement('a');
   link.href = fdaSignal.sourceUrl;
   link.target = '_blank';
@@ -141,7 +142,7 @@ function fdaSignalElement(fdaSignal: FdaSignal): HTMLElement {
 
   const note = document.createElement('p');
   note.className = 'fda-signal-note';
-  note.textContent = 'Demo inventory & openFDA informational signal — not clinical guidance.';
+  note.textContent = 'Demo inventory & openFDA informational signal — not clinical guidance';
   fda.append(head, prod, meta, note);
   return fda;
 }
@@ -189,7 +190,14 @@ export function renderMandateVault(
 
   const heading = document.createElement('h2');
   heading.textContent = 'Mandate Vault';
-  root.append(heading);
+  const bandRule = document.createElement('div');
+  bandRule.className = 'cold-chain-rule';
+  bandRule.setAttribute('aria-hidden', 'true');
+  const bandLabel = document.createElement('span');
+  bandLabel.className = 'cold-chain-rule-label';
+  bandLabel.textContent = formatBand(mandate.requiredTempBand);
+  bandRule.append(bandLabel);
+  root.append(heading, bandRule);
 
   const grid = document.createElement('div');
   grid.className = 'vault-grid';
@@ -269,9 +277,9 @@ export function renderMandateVault(
   keptTitle.textContent = 'Kept local (never sent)';
   const keptList = document.createElement('ul');
   for (const line of [
-    `Budget: $${mandate.maxBudgetUsd}`,
+    `Budget: ${formatUsd(mandate.maxBudgetUsd)}`,
     `Min shelf-life: ${mandate.minRemainingShelfLifeDays} d`,
-    `Weights: ${mandate.wCost}/${mandate.wFreshness}/${mandate.wSpeed}/${mandate.wThermal}`,
+    `Weights: ${[mandate.wCost, mandate.wFreshness, mandate.wSpeed, mandate.wThermal].map((weight) => Number(weight).toFixed(2)).join('/')}`,
     `Cohort note: ${cohortNote || '—'}`,
   ]) {
     const li = document.createElement('li');

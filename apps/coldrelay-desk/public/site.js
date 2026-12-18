@@ -16,6 +16,17 @@ function normalizeOrigin(url) {
   try { return new URL(url).origin; } catch { return String(url || '').replace(/\/$/, ''); }
 }
 
+const USD_FORMAT = new Intl.NumberFormat('en-US', {
+  style: 'currency',
+  currency: 'USD',
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+});
+
+function formatUsd(value) {
+  return USD_FORMAT.format(Number(value));
+}
+
 /** Allow only short machine-readable labels from peer results; never pass raw control or instruction text through. */
 function safeLabel(value) {
   return typeof value === 'string' && /^[A-Za-z0-9_-][A-Za-z0-9._:-]{0,63}$/.test(value) ? value : null;
@@ -102,6 +113,14 @@ export class AssistantMount {
       if (!needsKey) {
         AssistantMount.greet();
       }
+      AssistantMount.normalizeRuntimeGlyphs(document);
+      if (typeof MutationObserver !== 'undefined' && typeof document !== 'undefined') {
+        const root = document.querySelector('#agent-app') ?? document.body;
+        if (root) {
+          new MutationObserver(() => AssistantMount.normalizeRuntimeGlyphs(document))
+            .observe(root, { childList: true, subtree: true });
+        }
+      }
       AssistantMount.announceReady();
       return booted.engine;
     } catch (error) {
@@ -109,6 +128,30 @@ export class AssistantMount {
       console.error('Assistant startup failed', error);
       return null;
     }
+  }
+
+  /** Remove the vendor runtime's decorative glyph prefixes from its rendered chrome. */
+  static normalizeRuntimeGlyphs(root) {
+    if (!root || typeof root.querySelectorAll !== 'function') return;
+    const strip = (selector, pattern, beforeStrip) => {
+      root.querySelectorAll(selector).forEach((node) => {
+        if (beforeStrip) beforeStrip(node);
+        for (const child of node.childNodes) {
+          if (child.nodeType !== 3) continue;
+          const before = child.textContent ?? '';
+          if (!pattern.test(before)) continue;
+          const after = before.replace(pattern, '');
+          if (after !== before) child.textContent = after;
+          break;
+        }
+      });
+    };
+    strip('.ns-consent-title', /^\s*🔗\s*/);
+    strip('.ns-consent-done', /^\s*[✓✕]\s*/, (node) => {
+      if (/^\s*✕/.test(node.textContent ?? '')) node.classList.add('declined');
+    });
+    strip('details.ns-settings > summary', /^\s*⚙\s*/);
+    strip('#ns-devtoggle', /^\s*⚙\s*/);
   }
 
   /** Deep-clone a value while stripping sealed reserve fields. */
@@ -601,7 +644,7 @@ export class AssistantMount {
       if (a.requiredTempBand !== undefined) details['Temp band'] = a.requiredTempBand;
       if (a.maxBudgetUsd !== undefined) {
         details['Max budget'] = Number.isFinite(Number(a.maxBudgetUsd))
-          ? `$${Number(a.maxBudgetUsd).toFixed(2)}`
+          ? formatUsd(a.maxBudgetUsd)
           : String(a.maxBudgetUsd);
       }
       if (a.minRemainingShelfLifeDays !== undefined) details['Min shelf-life'] = `${a.minRemainingShelfLifeDays} d`;
@@ -614,7 +657,7 @@ export class AssistantMount {
       ];
       const weights = weightLabels
         .filter(([key]) => a[key] !== undefined)
-        .map(([key, label]) => `${label} ${a[key]}`);
+        .map(([key, label]) => `${label} ${Number(a[key]).toFixed(2)}`);
       if (weights.length) details.Weights = weights.join(', ');
       if (Object.keys(details).length === 0) details.Changes = 'No fields specified';
       return details;
@@ -631,7 +674,7 @@ export class AssistantMount {
         'Route leg': candidate.legId,
         Lots: candidate.allocations.map((a) => `${a.units}x ${a.lotId}`).join(', '),
         'Delivered shelf-life': `${candidate.effectiveShelfLifeDays} d`,
-        Total: `$${candidate.totalCostUsd.toFixed(2)}`,
+        Total: formatUsd(candidate.totalCostUsd),
       };
     }
     return {};

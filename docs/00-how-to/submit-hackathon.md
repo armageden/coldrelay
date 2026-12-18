@@ -132,7 +132,7 @@ Repo-only evidence (not part of the Devpost paste block):
 
 Under two minutes, public on YouTube, entrant's own voice (no AI/TTS). Record
 against `https://coldrelay-desk.pages.dev` after Reset Demo and wait for
-`● openFDA Live`. Target 100–105 seconds.
+`openFDA Live`. Target 100–105 seconds.
 
 | Time | On screen | Narration |
 |---|---|---|

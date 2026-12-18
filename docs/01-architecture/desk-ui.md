@@ -6,7 +6,10 @@ covers:
   - apps/coldrelay-desk/src/main.ts
   - apps/coldrelay-desk/src/components/*.ts
   - apps/coldrelay-desk/src/styles/*.css
+  - apps/coldrelay-desk/src/lib/format.ts
   - apps/coldrelay-desk/src/lib/ui-mode.ts
+  - apps/coldrelay-desk/public/site.js
+  - apps/coldrelay-desk/public/fonts/*
   - apps/coldrelay-desk/tests/ui-polish.test.mjs
   - tests/e2e/cross-origin.test.mjs
 last_verified: 2026-12-18
@@ -24,16 +27,44 @@ accessibility invariants the tests pin.
 
 ## Contents
 
+- [Visual system](#visual-system)
 - [First-run guidance](#first-run-guidance)
 - [Interaction](#interaction)
 - [Accessibility and layout](#accessibility-and-layout)
 - [Tests](#tests)
 - [Change Impact](#change-impact)
 
+## Visual system
+
+- **Typography.** IBM Plex Sans (400–600) and IBM Plex Mono (400/500) are
+  self-hosted under `apps/coldrelay-desk/public/fonts/` and declared with
+  `@font-face` in `apps/coldrelay-desk/src/styles/workbench.css` (CSP `font-src 'self'`). Body text is 14px;
+  the scale is 12/13/14/16/20px with 400/500 weights (600 only on the brand).
+  No uppercase tracked labels or italics remain.
+- **Color.** A cool ink neutral ramp (`#f5f7fa` page, `#ffffff` card, `#eceff4`
+  raised, hairlines at 10% ink) with three text roles (`#111827`, `#4b5565`,
+  `#6b7487`). Deep teal is the single accent (primary action, links, sliders,
+  chart frontier, kept-local dot); amber is reserved for the chart pick and
+  warnings; green/red are quiet semantic dots. Runtime pills and cards are
+  overridden to the same neutral surface and hairline.
+- **Spacing and shape.** Layout spacing uses the 4px grid (panels 20px padding,
+  14px radius; controls 8px radius; tags/badges 4px radius; buttons 10px/16px
+  padding). Panels and step cells align to one column and one gap.
+- **Signature.** A thin 2–8 °C cold-chain rule (teal tick, hairline, mono band
+  label) sits under the Mandate Vault heading; the same band label appears in
+  the chart header (`.chart-band`). `apps/coldrelay-desk/src/lib/format.ts`
+  formats every money value as grouped USD with two decimals (`$4,199.06`) and
+  renders `2–8 °C` / `−20 °C` consistently.
+- **Runtime glyph cleanup.** `AssistantMount.normalizeRuntimeGlyphs`
+  (`apps/coldrelay-desk/public/site.js`, observed with a `MutationObserver`)
+  strips the vendored runtime's decorative prefixes (consent link glyph, status
+  check/cross, settings gear); CSS hides `.ns-aicon` so agent rows use the
+  existing status dot and label only.
+
 ## First-run guidance
 
 - The top of the stage holds a compact `.stage-intro`: eyebrow
-  `Open Agentic Web · Zero-Key Live`, a one-sentence product explanation, and a
+  `Coalition workbench`, a one-sentence product explanation, and a
   three-step `ol.stepper` (`How ColdRelay works`) covering the mandate, the
   consent-gated run, and the peer-site confirmation.
 - A static `<details id="arbiter-help">` explains the four objectives
@@ -75,10 +106,11 @@ accessibility invariants the tests pin.
   is possible. Before a solve, the muted prompt asks the user to run the arbiter.
   The Pareto DOM renderer keeps winner/frontier/best-solo plus at most 80 dots and
   60 dominated chips, showing a `showing N of M` summary for truncated sets.
-- The rogue-bid banner says `✓ Rogue bid rejected by deterministic gates` or
-  `✕ Rogue bid not rejected` and states that declared-constraint checks do not
-  attest supplier honesty; a lying peer with valid fields can win. It remains a
-  local Zero-Key simulation, not a live malicious server or LLM red-team.
+- The rogue-bid banner says `Rogue bid rejected by deterministic gates` or
+  `Rogue bid not rejected` (status dot via CSS) and states that
+  declared-constraint checks do not attest supplier honesty; a lying peer with
+  valid fields can win. It remains a local Zero-Key simulation, not a live
+  malicious server or LLM red-team.
 - The Mandate Vault (`apps/coldrelay-desk/src/components/mandate-vault.ts`) uses
   `onChange` to refresh the private-mandate section and commit state. Its
   full-width cohort note stays local and updates the `Kept local (never sent)`
@@ -136,7 +168,8 @@ accessibility invariants the tests pin.
 
 - `apps/coldrelay-desk/tests/ui-polish.test.mjs` checks the static HTML/CSS/source
   copy: hero and three steps, help and scope notes, demo-controls grouping,
-  assistant details, renamed labels, and the honest rogue-bid wording, plus
+  assistant details, renamed labels, honest rogue-bid wording, the cold-chain
+  signature classes, font declarations, and `formatUsd`/`formatBand`, plus
   `assistantCollapsedFor`.
 - `tests/e2e/cross-origin.test.mjs` covers first-load guidance, assistant
   collapse/open on consent, keyboard-opened arbiter help, the renamed breakdown
@@ -149,8 +182,11 @@ accessibility invariants the tests pin.
 - **Hits:** `apps/coldrelay-desk/index.html`, `apps/coldrelay-desk/src/main.ts`,
   `apps/coldrelay-desk/src/components/mandate-vault.ts`,
   `apps/coldrelay-desk/src/components/pareto-chart.ts`,
+  `apps/coldrelay-desk/src/components/receipt-ledger.ts`,
   `apps/coldrelay-desk/src/styles/workbench.css`,
-  `apps/coldrelay-desk/src/lib/ui-mode.ts`, and the desk/UI tests.
+  `apps/coldrelay-desk/src/lib/format.ts`, `apps/coldrelay-desk/src/lib/ui-mode.ts`,
+  `apps/coldrelay-desk/public/site.js`, `apps/coldrelay-desk/public/fonts/`, and
+  the desk/UI tests.
 - **Does not hit:** `vendor/agentic-web/**` (copied verbatim); the store,
   solver, peer origins, and write windows.
 - **External consumers:** none beyond the built desk origin.

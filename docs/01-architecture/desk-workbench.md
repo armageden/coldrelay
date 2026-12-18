@@ -151,11 +151,13 @@ non-negative with an exact sum of 1 for adversarial decimal inputs.
   button asks `engine.onActionConfirm` and seals nothing unless it returns `true`.
 - **Verified receipt ledger.** Browser-local SHA-256/ECDSA P-256 seals are not
   peer countersignatures or proof of acceptance. `renderReceiptLedger` shows
-  `✓ Local ECDSA P-256 verified (self-signed)`, `Receipt expired (30m TTL)`, or
-  `✕ Receipt tampered/invalid: …`. Peer-write buttons stay locked until
-  verification succeeds and stay disabled for invalid or expired receipts.
-  In-flight confirmations survive rerenders and dispatch a desk update when they
-  settle. Unverified orphaned writes remain disabled with an explicit reason.
+  `Local ECDSA P-256 verified (self-signed)`, `Receipt expired (30m TTL)`, or
+  `Receipt tampered/invalid: …` (status dots come from CSS, not glyph prefixes).
+  Peer-write statuses use `Confirmed · <ref>` / `Failed · <reason>` with
+  semantic dots. Peer-write buttons stay locked until verification succeeds and
+  stay disabled for invalid or expired receipts. In-flight confirmations survive
+  rerenders and dispatch a desk update when they settle. Unverified orphaned
+  writes remain disabled with an explicit reason.
 - **Receipt-to-write binding.** `writeMatchesReceipt` / `writesMatchReceipt`
   (`apps/coldrelay-desk/src/lib/receipt-write-binding.ts`) rebind every write to
   the signed payload (hub/lot/units/cent price/mandateHash/request per hold,
@@ -193,7 +195,7 @@ non-negative with an exact sum of 1 for adversarial decimal inputs.
 `apps/coldrelay-desk/tests/desk.test.mjs` covers privacy, federation, FDA, receipt
 binding and confirmation; additional desk test files cover Flow 2 privacy guards,
 Pareto render bounds, receipt-write binding, peer demo reset, and UI polish
-(`npm test`: 247 total — 48 arbiter and 199 workspace tests). UI layout and
+(`npm test`: 248 total — 48 arbiter and 200 workspace tests). UI layout and
 first-run guidance live in [Desk UI](./desk-ui.md).
 The 20 local Chromium E2Es in `tests/e2e/cross-origin.test.mjs` cover first-load
 guidance, four-origin Pareto/consent/mobile/layout, receipts, tampered write

@@ -24,12 +24,12 @@ test('parseCaptureArgs supports --local, --base, and --out', () => {
 test('checkDeskOutcome accepts the verified Insulin result and rejects drift', () => {
   const good = {
     status: 'Coalition feasible: nordic + meridian.',
-    breakdown: 'Nash-style pick nordic + meridian via CR-MILKRUN-28 250 × NB-INS-01 ... Landed cost $4199.06 · shelf-life 67 d',
-    delta: 'vs best solo (nordic): −$1388.92 landed cost, +20 d shelf-life',
+    breakdown: 'Nash-style pick nordic + meridian via CR-MILKRUN-28 250 × NB-INS-01 ... Landed cost $4,199.06 · shelf-life 67 d',
+    delta: 'vs best solo (nordic): −$1,388.92 landed cost, +20 d shelf-life',
   };
   assert.deepEqual(checkDeskOutcome(good), []);
   assert.ok(checkDeskOutcome({ ...good, status: 'No peer offers collected' }).some((error) => error.includes('feasible')));
-  assert.ok(checkDeskOutcome({ ...good, breakdown: 'Landed cost $4299.06' }).some((error) => error.includes('4,199.06')));
+  assert.ok(checkDeskOutcome({ ...good, breakdown: 'Landed cost $4,299.06' }).some((error) => error.includes('4,199.06')));
   assert.ok(checkDeskOutcome({ ...good, delta: 'vs best solo: −$100.00' }).some((error) => error.includes('1,388.92')));
-  assert.ok(checkDeskOutcome({ ...good, delta: '−$1388.92 landed cost' }).some((error) => error.includes('+20 d')));
+  assert.ok(checkDeskOutcome({ ...good, delta: '−$1,388.92 landed cost' }).some((error) => error.includes('+20 d')));
 });

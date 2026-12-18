@@ -113,9 +113,10 @@ same protocol check `scripts/verify-spec.mjs` runs against a `dist`, now against
 the live public origins. It is the post-deploy smoke test for the four-origin deploy.
 
 After the deploy, run `node scripts/capture-screenshots.mjs` (default target is
-production; it drives the live Zero-Key flow, asserts the verified numbers and
-zero console/page errors, and writes the five exact-size screenshots), then run
-the submission gate described in [Submit to the hackathon](./submit-hackathon.md).
+production; it drives the live Zero-Key flow, asserts the verified grouped
+numbers `$4,199.06` / `$1,388.92` / `+20 d` and zero console/page errors, and
+writes the five exact-size screenshots), then run the submission gate described
+in [Submit to the hackathon](./submit-hackathon.md).
 
 ## Local rehearsal before the deploy
 

@@ -118,7 +118,7 @@ function paintVerificationBadge(
   badge.classList.remove('pending', 'verified', 'invalid', 'expired');
   if (verification.valid) {
     badge.classList.add('verified');
-    badge.textContent = '✓ Local ECDSA P-256 verified (self-signed)';
+    badge.textContent = 'Local ECDSA P-256 verified (self-signed)';
     card?.querySelectorAll<HTMLButtonElement>('.peer-button').forEach((btn) => {
       const key = btn.dataset.writeKey ?? '';
       if (btn.dataset.confirmed !== 'true' && !inFlightWrites.has(key)) {
@@ -139,10 +139,10 @@ function paintVerificationBadge(
     || verification.reason === 'receipt signature verification failed'
   ) {
     badge.classList.add('invalid');
-    badge.textContent = `✕ Receipt tampered: ${verification.reason}`;
+    badge.textContent = `Receipt tampered: ${verification.reason}`;
   } else {
     badge.classList.add('invalid');
-    badge.textContent = `✕ Receipt invalid: ${verification.reason ?? 'verification failed'}`;
+    badge.textContent = `Receipt invalid: ${verification.reason ?? 'verification failed'}`;
   }
   if (!verification.valid && verification.reason !== 'receipt expired') {
     card?.querySelectorAll<HTMLButtonElement>('.peer-button').forEach((btn) => {
@@ -156,12 +156,17 @@ function paintWriteMismatch(badge: HTMLElement | null | undefined, card?: HTMLEl
   if (badge) {
     badge.classList.remove('pending', 'verified', 'expired');
     badge.classList.add('invalid');
-    badge.textContent = '✕ Receipt tampered: peer write does not match signed receipt';
+    badge.textContent = 'Receipt tampered: peer write does not match signed receipt';
   }
   card?.querySelectorAll<HTMLButtonElement>('.peer-button').forEach((button) => {
     button.disabled = true;
     button.title = 'Receipt/write mismatch — confirmation disabled';
   });
+}
+
+function setWriteStatusKind(status: HTMLElement, kind: 'confirmed' | 'failed' | null): void {
+  status.classList.remove('confirmed', 'failed');
+  if (kind) status.classList.add(kind);
 }
 
 function paintWriteStatus(
@@ -170,18 +175,23 @@ function paintWriteStatus(
   fallbackResult?: { ok: boolean; reference?: string; reason?: string },
 ): void {
   if (write.status === 'confirmed' && write.reference) {
-    status.textContent = `✓ ${write.reference}`;
+    setWriteStatusKind(status, 'confirmed');
+    status.textContent = `Confirmed · ${write.reference}`;
   } else if (write.status === 'failed') {
-    const base = `✕ ${write.error ?? 'No confirmation'}`;
+    setWriteStatusKind(status, 'failed');
+    const base = `Failed · ${write.error ?? 'No confirmation'}`;
     status.textContent = write.reference ? `${base} (confirmed ref: ${write.reference})` : base;
   } else if (fallbackResult) {
-    status.textContent = writeResult(fallbackResult);
+    if (fallbackResult.ok && fallbackResult.reference) {
+      setWriteStatusKind(status, 'confirmed');
+      status.textContent = `Confirmed · ${fallbackResult.reference}`;
+    } else {
+      setWriteStatusKind(status, 'failed');
+      status.textContent = `Failed · ${fallbackResult.reason ?? 'No confirmation'}`;
+    }
+  } else {
+    setWriteStatusKind(status, null);
   }
-}
-
-function writeResult(result: { ok: boolean; reference?: string; reason?: string } | undefined): string {
-  if (result && result.ok && result.reference) return `✓ ${result.reference}`;
-  return result?.reason ? `✕ ${result.reason}` : '✕ No confirmation';
 }
 
 function renderPeerWritesBlock(
@@ -221,8 +231,13 @@ function renderPeerWritesBlock(
     status.setAttribute('role', 'status');
     status.setAttribute('aria-live', 'polite');
     paintWriteStatus(status, write);
-    if (inFlightWrites.has(key)) status.textContent = 'Waiting for confirmation…';
-    else if (blockReason) status.textContent = blockReason;
+    if (inFlightWrites.has(key)) {
+      setWriteStatusKind(status, null);
+      status.textContent = 'Waiting for confirmation…';
+    } else if (blockReason) {
+      setWriteStatusKind(status, null);
+      status.textContent = blockReason;
+    }
     button.addEventListener('click', async () => {
       if (inFlightWrites.has(key) || button.disabled || write.status === 'confirmed') return;
       const card = button.closest('.receipt');
@@ -308,7 +323,7 @@ export function renderReceiptLedger(
   const matchedWrites = new Set<PeerWrite>();
 
   if (receipts.length === 0) {
-    root.append(line('No receipts yet. Commit a coalition to seal one.', 'muted'));
+    root.append(line('No receipts yet — commit a coalition to seal one', 'muted'));
   }
   for (const receipt of receipts) {
     const card = document.createElement('article');

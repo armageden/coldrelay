@@ -57,8 +57,8 @@ export function checkDeskOutcome({ status, breakdown, delta }) {
   const errors = [];
   if (!/Coalition feasible/.test(status ?? '')) errors.push(`desk did not settle as feasible: "${status}"`);
   if (!/CR-MILKRUN-28/.test(breakdown ?? '')) errors.push('winner is not the CR-MILKRUN-28 split');
-  if (!/4199\.06/.test(breakdown ?? '')) errors.push('winner landed cost is not $4,199.06');
-  if (!/1388\.92/.test(delta ?? '')) errors.push('delta is missing the $1,388.92 saving');
+  if (!/4,199\.06/.test(breakdown ?? '')) errors.push('winner landed cost is not $4,199.06');
+  if (!/1,388\.92/.test(delta ?? '')) errors.push('delta is missing the $1,388.92 saving');
   if (!/\+20 d shelf-life/.test(delta ?? '')) errors.push('delta is missing the +20 d shelf-life gain');
   return errors;
 }

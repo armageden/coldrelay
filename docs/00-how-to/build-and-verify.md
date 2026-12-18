@@ -94,10 +94,11 @@ Cloudflare Pages site and check it against the Open Agentic Web profile.
   first-load check that the hero/stepper explains the flow and the Zero-Key
   assistant stays collapsed until a run opens it for consent.
 - `scripts/capture-screenshots.mjs` drives the real Insulin flow at 1440×900 and
-  390×844, asserts the verified numbers and zero console/page errors, and writes
-  five exact-viewport PNGs into `assets/screenshots/`. `scripts/verify-submission.mjs`
-  parses the Devpost paste block, validates PNG IHDR sizes, probes the demo video
-  with `ffprobe` for audio and duration, and validates the Otari fields.
+  390×844, asserts the verified grouped numbers (`$4,199.06` / `$1,388.92` /
+  `+20 d`) and zero console/page errors, and writes five exact-viewport PNGs into
+  `assets/screenshots/`. `scripts/verify-submission.mjs` parses the Devpost
+  paste block, validates PNG IHDR sizes, probes the demo video with `ffprobe`
+  for audio and duration, and validates the Otari fields.
 
 ## Edge and browser entry points
 

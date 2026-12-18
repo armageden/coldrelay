@@ -162,10 +162,10 @@ function syncCommitButton(): void {
   const dominatedSelected = Boolean(result && selectedCoalitionId && !selectedCandidate());
   commitButton.disabled = commitRunning || arbiterRunning || resetting || !(result && result.nashWinner) || stale || dominatedSelected;
   commitButton.title = dominatedSelected
-    ? 'Only Pareto-frontier options can be committed — select a frontier dot or the Nash winner.'
+    ? 'Only Pareto-frontier options can be committed — select a frontier dot or the Nash-style pick.'
     : selectedCandidate()
       ? 'Seal the coalition selected on the Pareto frontier.'
-      : 'Seal the Nash-recommended coalition.';
+      : 'Seal the Nash-style coalition pick.';
 }
 
 interface FocusSnapshot {

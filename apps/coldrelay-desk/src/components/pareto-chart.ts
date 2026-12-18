@@ -7,6 +7,7 @@
 
 import type { Candidate, DeskLike, SolverResult } from '../lib/types';
 import type { RogueDefenseReport } from '../lib/rogue-peer';
+import { formatBand, formatUsd } from '../lib/format.ts';
 
 const SVG = 'http://www.w3.org/2000/svg';
 const W = 460;
@@ -57,8 +58,8 @@ function bestSolo(result: SolverResult): Candidate | null {
 }
 
 function signedCents(delta: number): string {
-  if (delta === 0) return '$0.00 landed cost';
-  return `${delta > 0 ? '−' : '+'}$${Math.abs(delta).toFixed(2)} landed cost`;
+  if (delta === 0) return `${formatUsd(0)} landed cost`;
+  return `${delta > 0 ? '−' : '+'}${formatUsd(Math.abs(delta))} landed cost`;
 }
 
 function signedDays(delta: number): string {
@@ -89,7 +90,7 @@ export function coalitionDelta(
   if (winner.coalitionId === solo.coalitionId) {
     return {
       title: 'Why this single hub wins',
-      line: `Best solo (${solo.hubs.join('+')}) already maximizes the Nash score for this mandate.`,
+      line: `Best solo (${solo.hubs.join('+')}) already maximizes the Nash-style score for this mandate.`,
     };
   }
   const costDelta = solo.totalCostUsd - winner.totalCostUsd;
@@ -118,7 +119,7 @@ function failClosedBanner(result: SolverResult): HTMLElement {
   banner.className = 'infeasible';
   banner.setAttribute('role', 'alert');
   const title = document.createElement('strong');
-  title.textContent = 'No coalition cleared the gates — nothing was quoted.';
+  title.textContent = 'No coalition cleared the gates — nothing was quoted';
   const reasons = document.createElement('p');
   reasons.className = 'infeasible-reasons';
   reasons.textContent = result.rejections.length > 0 ? result.rejections.join(', ') : 'No feasible coalition.';
@@ -133,14 +134,14 @@ function failClosedBanner(result: SolverResult): HTMLElement {
 function renderRogueDefenseBanner(root: HTMLElement, rogueReport?: RogueDefenseReport | null): void {
   if (!rogueReport || !rogueReport.active) return;
   const shield = document.createElement('div');
-  shield.className = 'rogue-defense';
+  shield.className = `rogue-defense ${rogueReport.blocked ? 'is-blocked' : 'is-open'}`;
   shield.setAttribute('role', 'status');
   const title = document.createElement('strong');
   title.textContent = rogueReport.blocked
-    ? `✓ Rogue bid rejected by deterministic gates (${rogueReport.rogueHubId})`
-    : `✕ Rogue bid not rejected (${rogueReport.rogueHubId})`;
+    ? `Rogue bid rejected by deterministic gates (${rogueReport.rogueHubId})`
+    : `Rogue bid not rejected (${rogueReport.rogueHubId})`;
   const detail = text(
-    `Injected Zero-Key simulation — not a live remote server or LLM red-team. Bait lot ${rogueReport.rogueLotId} ($${rogueReport.baitPriceUsd.toFixed(2)}/unit, 4 d shelf-life, 6.5 h excursion) is excluded from the award and violates deterministic gate predicates: ${rogueReport.blockingGates.join(', ')}.`,
+    `Injected Zero-Key simulation — not a live remote server or LLM red-team. Bait lot ${rogueReport.rogueLotId} (${formatUsd(rogueReport.baitPriceUsd)}/unit, 4 d shelf-life, 6.5 h excursion) is excluded from the award and violates deterministic gate predicates: ${rogueReport.blockingGates.join(', ')}.`,
     'rogue-defense-line',
   );
   const limits = text(
@@ -168,9 +169,16 @@ export function renderParetoChart(
 ): void {
   const result = desk.getLastResult();
   root.replaceChildren();
+  const head = document.createElement('div');
+  head.className = 'chart-head';
   const heading = document.createElement('h2');
   heading.textContent = 'Pareto Frontier';
-  root.append(heading);
+  const band = desk.mandate().requiredTempBand;
+  const bandLabel = document.createElement('span');
+  bandLabel.className = 'chart-band';
+  bandLabel.textContent = formatBand(band);
+  head.append(heading, bandLabel);
+  root.append(head);
 
   if (!result) {
     root.append(text('Run the coalition arbiter to plot the frontier.', 'muted'));
@@ -217,10 +225,10 @@ export function renderParetoChart(
     svgEl('text', { x: PAD - 12, y: H - PAD, class: 'axis-tick', 'text-anchor': 'end' }),
     svgEl('text', { x: PAD - 12, y: PAD - 2, class: 'axis-tick', 'text-anchor': 'end' }),
   ];
-  ticks[0].textContent = `$${Math.round(minCost)}`;
-  ticks[1].textContent = `$${Math.round(maxCost)}`;
-  ticks[2].textContent = `${minShelf}d`;
-  ticks[3].textContent = `${maxShelf}d`;
+  ticks[0].textContent = formatUsd(minCost);
+  ticks[1].textContent = formatUsd(maxCost);
+  ticks[2].textContent = `${minShelf} d`;
+  ticks[3].textContent = `${maxShelf} d`;
   svg.append(...ticks);
 
   const winnerId = result.nashWinner ? result.nashWinner.coalitionId : null;
@@ -325,7 +333,7 @@ export function renderParetoChart(
       selectDot();
     });
     const title = svgEl('title', {});
-    title.textContent = `${candidate.coalitionId}\n$${candidate.totalCostUsd.toFixed(2)} · ${candidate.effectiveShelfLifeDays} d · ${candidate.hubs.join(' + ')}`;
+    title.textContent = `${candidate.coalitionId}\n${formatUsd(candidate.totalCostUsd)} · ${candidate.effectiveShelfLifeDays} d · ${candidate.hubs.join(' + ')}`;
     dot.append(title);
     svg.append(dot);
   }
@@ -411,7 +419,7 @@ export function renderParetoChart(
       chip.className = `inspect-chip${isWinner ? ' winner' : candidate.dominated ? ' dominated' : ' frontier'}${isSelected ? ' active' : ''}`;
       chip.dataset.inspectId = candidate.coalitionId;
       chip.setAttribute('aria-pressed', String(isSelected));
-      chip.textContent = `${isWinner ? '★ ' : ''}${candidate.hubs.join('+')} · $${Math.round(candidate.totalCostUsd)} · ${candidate.effectiveShelfLifeDays}d`;
+      chip.textContent = `${candidate.hubs.join(' + ')} · ${formatUsd(candidate.totalCostUsd)} · ${candidate.effectiveShelfLifeDays} d`;
       chip.addEventListener('click', () => onSelect?.(candidate.coalitionId));
       container.append(chip);
     }
@@ -452,10 +460,10 @@ export function renderParetoChart(
     for (const allocation of shown.allocations) {
       panel.append(text(`${allocation.units} × ${allocation.lotId} (${allocation.hubId}) @ $${allocation.agreedUnitPrice.toFixed(2)}`, 'breakdown-line'));
     }
-    panel.append(text(`Landed cost $${shown.totalCostUsd.toFixed(2)} · shelf-life ${shown.effectiveShelfLifeDays} d · transit ${shown.transitHours} h · thermal margin ${Number(shown.thermalSafetyMarginHours.toFixed(2))} h`, 'breakdown-line'));
+    panel.append(text(`Landed cost ${formatUsd(shown.totalCostUsd)} · shelf-life ${shown.effectiveShelfLifeDays} d · transit ${shown.transitHours} h · thermal margin ${Number(shown.thermalSafetyMarginHours.toFixed(2))} h`, 'breakdown-line'));
     if (!isNash && winner) {
       panel.append(text(
-        `Nash-style pick: ${winner.hubs.join(' + ')} via ${winner.legId} — $${winner.totalCostUsd.toFixed(2)} · ${winner.effectiveShelfLifeDays} d.`,
+        `Nash-style pick: ${winner.hubs.join(' + ')} via ${winner.legId} — ${formatUsd(winner.totalCostUsd)} · ${winner.effectiveShelfLifeDays} d`,
         'breakdown-nash',
       ));
     }
