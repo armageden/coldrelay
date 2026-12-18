@@ -118,12 +118,13 @@ Repo-only evidence (not part of the Devpost paste block):
 - `npm run docs:check` and `npm run docs:diff` enforce the docs contract and line
   budget; `node scripts/verify-spec.mjs --target prod` verifies the production
   artifact build.
-- The four origins were rebuilt and deployed from commit `f9124f7`. Post-deploy
+- The four origins were rebuilt and deployed from commit `398dd55`. Post-deploy
   live checks passed: all three partner checks `OK`, `node scripts/capture-screenshots.mjs`
-  captured the five screenshots from production while asserting the live
-  `$4,199.06` / `$1,388.92` / `+20 d` flow, roots returned `200` with `404` for
-  unknown paths on all four origins, desk CSP kept exact-peer `frame-src`, `/mcp`
-  initialize returned `200`, and a cross-origin sealed request returned `403`.
+  recaptured the five screenshots from production with the unslop workbench
+  while asserting the live `$4,199.06` / `$1,388.92` / `+20 d` flow, roots
+  returned `200` with `404` for unknown paths on all four origins, desk CSP kept
+  exact-peer `frame-src`, `/mcp` initialize returned `200`, and a cross-origin
+  sealed request returned `403`.
 - Flow 2 status: pending a live provider key in this pass. Run the smoke test in
   [Deploy to Cloudflare Pages](./deploy-cloudflare.md) against the deployed desk
   and record the tested model and date before submission.

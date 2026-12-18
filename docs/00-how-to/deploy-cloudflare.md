@@ -18,14 +18,13 @@ Each of the four origins is its own Cloudflare Pages project, built from its own
 `scripts/build-all.mjs` defaults to `local`.
 
 > **Current deployment.** All four Pages projects were rebuilt and deployed
-> from commit `f9124f7` on `master`, including the first-run hero/stepper,
-> honest demo labels and rogue-bid wording, the collapsed Zero-Key assistant
-> panel, and the screenshot/submission gates. Post-deploy live checks passed:
-> all three partner checks printed `OK` (nordic, meridian, cryoroute), the
-> production screenshot capture asserted the `$4,199.06` / `$1,388.92` / `+20 d`
-> flow and wrote the five exact-size PNGs, roots returned `200` with `404` for
-> unknown paths on all four origins, desk CSP kept exact-peer `frame-src`, `/mcp`
-> initialize returned `200`, and a cross-origin sealed request returned `403`.
+> from commit `398dd55` on `master`, with the unslop desk workbench (IBM Plex
+> Sans/Mono fonts, cool ink ramp, one teal accent, grouped USD, status-dot
+> ledger copy, cold-chain rule) plus the first-run hero/stepper and submission
+> gates. Post-deploy checks passed: three partner checks `OK`, production
+> screenshot capture (`$4,199.06` / `$1,388.92` / `+20 d`, five exact-size PNGs),
+> roots `200` / unknown paths `404`, desk CSP exact-peer `frame-src`, `/mcp`
+> initialize `200`, and a cross-origin sealed request `403`.
 
 ## Contents
 
