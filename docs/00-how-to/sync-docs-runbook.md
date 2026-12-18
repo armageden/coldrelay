@@ -3,7 +3,7 @@ description: Runbook for keeping docs/ and AGENTS.md in sync after code, config,
 universe: live
 covers:
   - scripts/docs-check.py
-last_verified: 2026-12-15
+last_verified: 2026-12-18
 ---
 
 **Back:** [00-overview](./00-overview.md)
@@ -17,6 +17,7 @@ diff and source files—never from memory.
 
 - [Rules](#rules)
 - [6-Step Sync Checklist](#6-step-sync-checklist)
+- [Validator behavior](#validator-behavior)
 - [Required final line](#required-final-line)
 
 ## Rules
@@ -93,6 +94,28 @@ python3 scripts/docs-check.py --sync-overviews --diff --strict
 
 Resolve all errors before finishing. Report unresolved drift explicitly rather
 than guessing or suppressing checks.
+
+## Validator behavior
+
+`scripts/docs-check.py` tracks the upstream `self-maintaining-docs` v3.2
+validator, with this repository's CONFIG block and a docs-root write guard.
+Details that matter when a check fails:
+
+- **Coverage is token-bounded.** A doc must name the whole repo-relative path;
+  a longer filename that merely contains it (for example a `.bak` backup)
+  does not satisfy coverage.
+- **Whitespace is not a doc update.** Under `--diff`, a covered source change
+  stays stale if the covering doc changed only in whitespace or blank lines;
+  make a substantive edit to the doc.
+- **Block scalars.** Frontmatter folded (`>`, `>-`) and literal (`|`, `|-`)
+  values parse for `description:` and other metadata fields.
+- **Unbalanced fences.** Fenced code is blanked by a line-by-line state
+  machine, so an unclosed fence ends at EOF instead of mis-lexing the rest of
+  the page.
+- **Commands.** Besides `npm`/`pnpm`/`bun run` scripts and `make` targets, the
+  validator checks `cargo run --bin <name>` against a Cargo manifest or
+  discovered binaries, and `go run <path>` against the filesystem when those
+  manifests exist (this repository uses neither).
 
 ## Required final line
 

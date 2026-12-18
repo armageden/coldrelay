@@ -10,16 +10,18 @@ Edit the CONFIG block for repo-specific coverage.
 
 Checks (errors):
   1. paths: Backticked repo-relative paths in docs/, AGENTS.md, and EXTRA_LINK_DOCS exist.
-  2. commands: Declared `npm/pnpm/bun run <script>` or `make <target>` commands exist in manifests.
+  2. commands: Declared `npm/pnpm/bun run <script>`, `make <target>`, `cargo run --bin <name>`,
+     and `go run <path>` commands exist in manifests/source.
   3. overviews: Every NN-*/ folder has 00-overview.md and links every file inside it.
   4. backlinks: Every docs file inside an NN-*/ folder links back to its 00-overview.md.
   5. links: No broken relative Markdown links or image paths.
-  6. coverage: Every file matched by COVERAGE_GLOBS is referenced in docs/ or AGENTS.md.
+  6. coverage: Every file matched by COVERAGE_GLOBS is referenced as a whole path token in docs/ or AGENTS.md.
   7. router: Every docs/NN-*/ folder is linked from AGENTS.md.
   8. layout: No stray Markdown under docs/ outside an NN-*/ folder.
   9. sync-rules: Custom SYNC_RULES regex invariants across active docs.
  10. symbols: Frontmatter `covers:` globs match files on disk and listed `symbols:` exist in them.
- 11. diff-sync (--diff [REF]): Changed files matching a doc's `covers:` require updating that doc.
+ 11. diff-sync (--diff [REF]): Changed files matching a doc's `covers:` require a substantive update
+     to that doc (whitespace-only edits do not clear staleness).
 
 Optional checks (off by default; enable individually or with --strict):
   A. anchors: Every `file.md#heading` fragment resolves to a heading or HTML id.
@@ -43,6 +45,7 @@ from __future__ import annotations
 
 import argparse
 import fnmatch
+import functools
 import glob
 import json
 import os
@@ -135,10 +138,6 @@ DUPLICATION_MIN_CHARS = 40
 # ----------------------------- END CONFIG -----------------------------
 
 NN_FOLDER_RE = re.compile(r"^\d{2,3}-")
-FENCE_RE = re.compile(
-    r"^[ \t]*(?:`{3,}|~{3,})[^\n]*\n.*?^[ \t]*(?:`{3,}|~{3,})[ \t]*$",
-    re.MULTILINE | re.DOTALL,
-)
 INLINE_CODE_RE = re.compile(r"`[^`\n]*`")
 BACKTICK_RE = re.compile(r"`([^`\n]+)`")
 LINK_RE = re.compile(r"\[[^\]]*\]\(([^)]+)\)")
@@ -155,6 +154,8 @@ TIME_SENSITIVE_RE = re.compile(
 )
 PKG_RUN_RE = re.compile(r"^(?:npm|pnpm|bun)\s+run\s+([A-Za-z0-9_.:-]+)(?:\s|$)")
 MAKE_TARGET_RE = re.compile(r"^make\s+([A-Za-z0-9_.][A-Za-z0-9_.-]*)(?:\s|$)")
+CARGO_BIN_RE = re.compile(r"^cargo\s+run\b[^\n]*?--bin[= ]([A-Za-z0-9_.-]+)")
+GO_RUN_RE = re.compile(r"^go\s+run\s+(\S+)")
 AUTO_INDEX_RE = re.compile(
     r"(<!--\s*AUTO-INDEX:START\s*-->).*?(<!--\s*AUTO-INDEX:END\s*-->)",
     re.DOTALL,
@@ -166,6 +167,7 @@ warnings: list[dict] = []
 _seen_errors: set[tuple] = set()
 _seen_warnings: set[tuple] = set()
 path_tokens = 0
+_READ_CACHE: dict[str, str] = {}
 
 
 def rel(path: str) -> str:
@@ -173,8 +175,13 @@ def rel(path: str) -> str:
 
 
 def read(path: str) -> str:
+    cached = _READ_CACHE.get(path)
+    if cached is not None:
+        return cached
     with open(path, encoding="utf-8-sig", errors="replace") as fh:
-        return fh.read()
+        text = fh.read()
+    _READ_CACHE[path] = text
+    return text
 
 
 def add_error(check: str, path: str, line: int, message: str) -> None:
@@ -193,11 +200,37 @@ def add_warning(check: str, path: str, line: int, message: str) -> None:
     warnings.append({"check": check, "file": rel(path), "line": line, "message": message})
 
 
+@functools.lru_cache(maxsize=256)
 def strip_fences(text: str) -> str:
-    """Blank fenced code blocks while preserving line numbering."""
-    return FENCE_RE.sub(lambda m: "\n" * m.group(0).count("\n"), text)
+    """Blank fenced code blocks while preserving line numbering.
+
+    Uses a line-by-line state machine instead of a single regex with
+    re.DOTALL: an unbalanced fence (common in real docs) ends at EOF for the
+    state machine, where a regex could either run off or mis-lex the rest of
+    the file.
+    """
+    fence = None
+    out_lines: list[str] = []
+    for line in text.splitlines(keepends=True):
+        stripped = line.lstrip()
+        if stripped.startswith("```") or stripped.startswith("~~~"):
+            mark = stripped[:3]
+            if fence is None:
+                fence = mark
+                out_lines.append("\n" * line.count("\n"))
+                continue
+            if fence == mark:
+                fence = None
+            out_lines.append("\n" * line.count("\n"))
+            continue
+        if fence is None:
+            out_lines.append(line)
+        else:
+            out_lines.append("\n" * line.count("\n"))
+    return "".join(out_lines)
 
 
+@functools.lru_cache(maxsize=256)
 def strip_code(text: str) -> str:
     """Blank fenced blocks and inline code so links inside code are ignored."""
     return INLINE_CODE_RE.sub(lambda m: " " * len(m.group(0)), strip_fences(text))
@@ -216,7 +249,7 @@ def _unquote(val: str) -> str:
 
 
 def parse_frontmatter(text: str) -> tuple[dict[str, str | list[str]], str]:
-    """Parse flat YAML frontmatter scalars and string lists without external deps."""
+    """Parse flat YAML frontmatter scalars, string lists, and folded/literal blocks."""
     if not text.startswith("---"):
         return {}, text
     lines = text.splitlines(keepends=True)
@@ -232,10 +265,12 @@ def parse_frontmatter(text: str) -> tuple[dict[str, str | list[str]], str]:
 
     meta: dict[str, str | list[str]] = {}
     current_key: str | None = None
-    for raw_line in lines[1:end_idx]:
-        line = raw_line.rstrip("\r\n")
+    i = 1
+    while i < end_idx:
+        line = lines[i].rstrip("\r\n")
         stripped = line.strip()
         if not stripped or stripped.startswith("#"):
+            i += 1
             continue
         if stripped.startswith("- ") and current_key is not None:
             item = _unquote(re.split(r"\s+#", stripped[2:].strip(), maxsplit=1)[0])
@@ -244,15 +279,52 @@ def parse_frontmatter(text: str) -> tuple[dict[str, str | list[str]], str]:
                 existing.append(item)
             else:
                 meta[current_key] = [item]
+            i += 1
             continue
         match = re.match(r"^([A-Za-z0-9_-]+)\s*:\s*(.*)$", line)
         if not match:
             current_key = None
+            i += 1
             continue
         key, raw_val = match.group(1), match.group(2).strip()
+        if raw_val in (">", ">-", ">+", "|", "|-", "|+"):
+            style = raw_val[0]
+            block_lines: list[str] = []
+            i += 1
+            while i < end_idx:
+                nxt = lines[i].rstrip("\r\n")
+                if not nxt.strip():
+                    block_lines.append("")
+                    i += 1
+                    continue
+                if nxt[:1] in (" ", "\t"):
+                    block_lines.append(nxt.strip())
+                    i += 1
+                    continue
+                break
+            if style == ">":
+                paras: list[str] = []
+                cur: list[str] = []
+                for bl in block_lines:
+                    if bl:
+                        cur.append(bl)
+                    elif cur:
+                        paras.append(" ".join(cur))
+                        cur = []
+                if cur:
+                    paras.append(" ".join(cur))
+                value = "\n".join(paras)
+            else:
+                value = "\n".join(block_lines)
+            if raw_val.endswith("-") or len(raw_val) == 1:
+                value = value.rstrip("\n")
+            meta[key] = value
+            current_key = None
+            continue
         if raw_val == "":
             meta[key] = []
             current_key = key
+            i += 1
             continue
         current_key = None
         if raw_val.startswith("[") and raw_val.endswith("]"):
@@ -261,10 +333,12 @@ def parse_frontmatter(text: str) -> tuple[dict[str, str | list[str]], str]:
                 meta[key] = []
             else:
                 meta[key] = [_unquote(part) for part in inner.split(",") if part.strip()]
+            i += 1
             continue
         if raw_val[:1] not in ('"', "'"):
             raw_val = re.split(r"\s+#", raw_val, maxsplit=1)[0].strip()
         meta[key] = _unquote(raw_val)
+        i += 1
 
     body = "".join(lines[end_idx + 1:])
     return meta, body
@@ -432,9 +506,53 @@ def load_manifest_commands() -> tuple[set[str] | None, set[str] | None]:
     return pkg_scripts, make_targets
 
 
+def load_cargo_bins() -> set[str] | None:
+    """Return declared and auto-discovered Cargo binary names; None if no Cargo.toml."""
+    path = os.path.join(ROOT, "Cargo.toml")
+    if not os.path.isfile(path):
+        return None
+    bins: set[str] = set()
+    package_name = ""
+    section = ""
+    for line in read(path).splitlines():
+        stripped = line.strip()
+        if stripped.startswith("[") and stripped.endswith("]"):
+            section = stripped.strip("[]").strip()
+            continue
+        m = re.match(r'name\s*=\s*"([^"]+)"', stripped)
+        if not m:
+            continue
+        if section == "bin":
+            bins.add(m.group(1))
+        elif section == "package":
+            package_name = m.group(1)
+    bin_dir = os.path.join(ROOT, "src", "bin")
+    if os.path.isdir(bin_dir):
+        for name in os.listdir(bin_dir):
+            full = os.path.join(bin_dir, name)
+            if name.endswith(".rs"):
+                bins.add(name[:-3])
+            elif os.path.isdir(full) and os.path.isfile(os.path.join(full, "main.rs")):
+                bins.add(name)
+    if package_name and os.path.isfile(os.path.join(ROOT, "src", "main.rs")):
+        bins.add(package_name)
+    return bins
+
+
+def go_run_target_exists(target: str) -> bool:
+    if target.startswith("-") or target in (".", "./...") or "..." in target:
+        return True
+    if "{" in target or "$" in target:
+        return True
+    candidate = os.path.normpath(os.path.join(ROOT, target))
+    return candidate.startswith(ROOT) and os.path.exists(candidate)
+
+
 def check_manifest_commands(files: list[str]) -> None:
     pkg_scripts, make_targets = load_manifest_commands()
-    if pkg_scripts is None and make_targets is None:
+    cargo_bins = load_cargo_bins()
+    has_go = os.path.isfile(os.path.join(ROOT, "go.mod"))
+    if pkg_scripts is None and make_targets is None and cargo_bins is None and not has_go:
         return
     for path in files:
         for lineno, line in enumerate(strip_fences(read(path)).splitlines(), 1):
@@ -457,6 +575,24 @@ def check_manifest_commands(files: list[str]) -> None:
                             path,
                             lineno,
                             f"target `{mm.group(1)}` not declared in Makefile",
+                        )
+                if cargo_bins is not None:
+                    cm = CARGO_BIN_RE.match(cmd)
+                    if cm and cm.group(1) not in cargo_bins:
+                        add_error(
+                            "commands",
+                            path,
+                            lineno,
+                            f"binary `{cm.group(1)}` not declared or auto-discovered in Cargo.toml",
+                        )
+                if has_go:
+                    gm = GO_RUN_RE.match(cmd)
+                    if gm and not go_run_target_exists(gm.group(1)):
+                        add_error(
+                            "commands",
+                            path,
+                            lineno,
+                            f"`go run` target `{gm.group(1)}` does not exist",
                         )
 
 
@@ -559,6 +695,16 @@ def check_router(folders: list[str]) -> None:
             )
 
 
+def path_mentioned(relative: str, corpus: str) -> bool:
+    """True when `relative` appears as its own path token, not inside a longer path."""
+    pattern = (
+        r"(?<![\w./-])(?:\.{1,2}/)?"
+        + re.escape(relative)
+        + r"(?![\w/-])(?!\.\w)"
+    )
+    return re.search(pattern, corpus) is not None
+
+
 def check_coverage(files: list[str], allow_empty: bool) -> None:
     if not COVERAGE_GLOBS:
         message = "COVERAGE_GLOBS is empty — reverse-coverage check disabled"
@@ -575,7 +721,7 @@ def check_coverage(files: list[str], allow_empty: bool) -> None:
             relative = rel(absolute)
             if any(fnmatch.fnmatch(relative, ignore) for ignore in COVERAGE_IGNORE):
                 continue
-            if relative not in corpus:
+            if not path_mentioned(relative, corpus):
                 add_error("coverage", absolute, 1, "entry point not referenced in any doc")
 
 
@@ -667,17 +813,21 @@ def _git_lines(args: list[str]) -> tuple[int, list[str]]:
     return 0, [line.strip().replace("\\", "/") for line in proc.stdout.splitlines() if line.strip()]
 
 
-def changed_files_for_diff(diff_ref: str) -> list[str] | None:
+def changed_files_for_diff(
+    diff_ref: str, substantive_only: bool = False
+) -> list[str] | None:
+    """Return changed repo-relative paths; with substantive_only, drop whitespace-only edits."""
     rc, _ = _git_lines(["rev-parse", "--is-inside-work-tree"])
     if rc != 0:
         return None
     changed: set[str] = set()
+    ws = ["-w", "--ignore-blank-lines"] if substantive_only else []
     if diff_ref == "WORKTREE":
         rc_head, _ = _git_lines(["rev-parse", "--verify", "HEAD"])
         if rc_head == 0:
             for cmd in (
-                ["diff", "--name-only", "HEAD"],
-                ["diff", "--cached", "--name-only"],
+                ["diff", *ws, "--name-only", "HEAD"],
+                ["diff", "--cached", *ws, "--name-only"],
                 ["ls-files", "--others", "--exclude-standard"],
             ):
                 _, lines = _git_lines(cmd)
@@ -691,9 +841,9 @@ def changed_files_for_diff(diff_ref: str) -> list[str] | None:
                         path_part = path_part.split(" -> ", 1)[1]
                     changed.add(path_part)
     else:
-        rc_range, lines = _git_lines(["diff", "--name-only", f"{diff_ref}...HEAD"])
+        rc_range, lines = _git_lines(["diff", *ws, "--name-only", f"{diff_ref}...HEAD"])
         if rc_range != 0:
-            rc_two, lines = _git_lines(["diff", "--name-only", diff_ref, "HEAD"])
+            rc_two, lines = _git_lines(["diff", *ws, "--name-only", diff_ref, "HEAD"])
             if rc_two != 0:
                 return None
         changed.update(lines)
@@ -713,6 +863,8 @@ def check_diff_staleness(files: list[str], diff_ref: str) -> None:
     if not changed:
         return
     changed_set = set(changed)
+    substantive_arr = changed_files_for_diff(diff_ref, substantive_only=True)
+    substantive_set = set(substantive_arr) if substantive_arr is not None else changed_set
     docs_prefix = DOCS_DIR.rstrip("/") + "/"
     changed_sources = [
         p for p in changed
@@ -740,14 +892,18 @@ def check_diff_staleness(files: list[str], diff_ref: str) -> None:
             for src in changed_sources
             if src in expanded_set or any(fnmatch.fnmatch(src, pat) for pat in all_patterns)
         ]
-        if matched_changed and doc_rel not in changed_set:
+        if matched_changed and doc_rel not in substantive_set:
             sample = ", ".join(matched_changed[:3])
             suffix = f" (+{len(matched_changed) - 3} more)" if len(matched_changed) > 3 else ""
+            if doc_rel in changed_set:
+                reason = f"`{doc_rel}` has only whitespace changes"
+            else:
+                reason = f"without updating `{doc_rel}`"
             add_error(
                 "diff-sync",
                 path,
                 1,
-                f"covered file(s) changed ({sample}{suffix}) without updating `{doc_rel}`",
+                f"covered file(s) changed ({sample}{suffix}) {reason}",
             )
 
 
@@ -793,6 +949,7 @@ def sync_overviews(folders: list[str]) -> int:
                 )
                 continue
             Path(overview_real).write_text(updated_text, encoding="utf-8", newline="\n")
+            _READ_CACHE[overview] = updated_text
             updated += 1
     return updated
 
