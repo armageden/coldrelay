@@ -4,7 +4,9 @@ universe: live
 covers:
   - tests/e2e/cross-origin.test.mjs
   - scripts/smoke-flow2.mjs
-last_verified: 2026-12-17
+  - scripts/capture-screenshots.mjs
+  - scripts/verify-submission.mjs
+last_verified: 2026-12-18
 ---
 
 **Back:** [00-overview](./00-overview.md)
@@ -16,13 +18,14 @@ Each of the four origins is its own Cloudflare Pages project, built from its own
 `scripts/build-all.mjs` defaults to `local`.
 
 > **Current deployment.** All four Pages projects were rebuilt and deployed
-> from commit `68ab78f` (branch `fix/brutal-audit-remediation`), including the
-> four-origin Reset Demo, Flow 2 request guards, solver input limits, exact-peer
-> `frame-src`, the static not-found page
-> (`apps/coldrelay-desk/public/404.html`), and receipt/binding updates.
-> Post-deploy live checks were rerun: root headers and 404 pages on all four
-> origins, partner checks, `/mcp`, `/_worker.js`, cross-origin sealed-endpoint
-> 403s, and a production Chromium confirm-all → Reset Demo → repeat-run flow.
+> from commit `f9124f7` on `master`, including the first-run hero/stepper,
+> honest demo labels and rogue-bid wording, the collapsed Zero-Key assistant
+> panel, and the screenshot/submission gates. Post-deploy live checks passed:
+> all three partner checks printed `OK` (nordic, meridian, cryoroute), the
+> production screenshot capture asserted the `$4,199.06` / `$1,388.92` / `+20 d`
+> flow and wrote the five exact-size PNGs, roots returned `200` with `404` for
+> unknown paths on all four origins, desk CSP kept exact-peer `frame-src`, `/mcp`
+> initialize returned `200`, and a cross-origin sealed request returned `403`.
 
 ## Contents
 
@@ -109,36 +112,33 @@ Each must print `OK: <peer> can be called from <desk>` and exit `0`. That is the
 same protocol check `scripts/verify-spec.mjs` runs against a `dist`, now against
 the live public origins. It is the post-deploy smoke test for the four-origin deploy.
 
+After the deploy, run `node scripts/capture-screenshots.mjs` (default target is
+production; it drives the live Zero-Key flow, asserts the verified numbers and
+zero console/page errors, and writes the five exact-size screenshots), then run
+the submission gate described in [Submit to the hackathon](./submit-hackathon.md).
+
 ## Local rehearsal before the deploy
 
 `npm run test:e2e` runs `tests/e2e/cross-origin.test.mjs` (real headless
-Chromium) against the four local origins: it spawns `scripts/dev-cluster.mjs`
-when nothing answers yet, then runs 19 E2E tests in one suite — consent decline, the full
+Chromium) against the four local origins; it spawns `scripts/dev-cluster.mjs`
+when nothing answers, then runs 20 E2E tests covering consent decline, the full
 split-lot coalition through the two-point insulin Pareto breakdown (`$4,199.06`,
-surplus `0.5553460490463218`, economy point `$4,099.06`, best-solo savings
-`−$1,388.92`/`+20 d`), commit dialog, live
-plus persisted receipt-tamper invalidation with peer buttons disabled, tampered
-persisted peer writes that fail receipt-to-write binding, in-flight reset lock,
-confirmed-write
-lockout and stale hub-version refusal, the ledger re-render/cancel recovery, all three peer write windows (`HOLD-NB-*`,
-`HOLD-MP-*`, `DISPATCH-CR-*`) with reload-persisted references, confirming all
-writes then four-origin Reset Demo and a repeat run restoring `$4,199.06`, the
-`Rabies IG` (`$7,966.31`) and `Ultra-Cold` (`$7,930.00`) presets,
-display-only cohort-note vs solver-edit staleness semantics plus review-error
-status handling, `390x844` zero-overflow checks on the desk and all three peer
-sites plus `1440x900` desktop zero-overflow, keyboard-operable Pareto dots and
-consent-card scrolling, Rogue Peer simulation attribution with the openFDA signal box, the
-`$100` `BUDGET_INSUFFICIENT` fail-closed banner with `Clinic-Alpha-VIP` kept
-off the wire, stale-version refusal at desk and hub, collapsed dominated Pareto
-chips at desktop/mobile sizes, focus-preserving openFDA refresh, and confirmation
-cancel/reset/reconfirm after both desk and peer reset. Every federation also
-asserts `#run-arbiter`, `#reset`, preset chips and `#rogue-toggle` are disabled,
-`#vault` is locked, and fractional Units are reverted while in flight; controls
-are re-enabled after settlement;
-only expected local dev-cluster 404s for `/api/sealed-offers` and
-`/api/sealed-routes` are excluded from the zero-unexpected-console-errors check.
-Run `npm run build:all` first so the local bundles carry the local origins, and
-rebuild local again after any `--target prod` build.
+surplus `0.5553460490463218`, `$4,099.06` economy point, `−$1,388.92`/`+20 d`
+vs solo), commit dialog, receipt-tamper invalidation, tampered peer writes,
+in-flight reset lock, stale-version refusal, ledger rerender/cancel recovery,
+all three peer write windows (`HOLD-NB-*`, `HOLD-MP-*`, `DISPATCH-CR-*`),
+four-origin Reset Demo and repeat-run restoration, the Rabies IG (`$7,966.31`)
+and Ultra-Cold (`$7,930.00`) presets, 390×844 and 1440×900 zero-overflow
+checks, keyboard Pareto dots, first-load hero/stepper guidance with the
+Zero-Key assistant collapsed until a run opens it, the renamed Nash-style pick
+and honest rogue-bid banner, the `$100` `BUDGET_INSUFFICIENT` banner with
+`Clinic-Alpha-VIP` off the wire, stale versions at desk and hub, openFDA focus
+preservation, and confirmation cancel/reset/reconfirm. Every federation also
+asserts `#run-arbiter`, `#reset`, presets, and `#rogue-toggle` are disabled,
+`#vault` is locked, and fractional units revert in flight; controls re-enable
+after settlement. Only expected local 404s for `/api/sealed-offers` and
+`/api/sealed-routes` are excluded from the zero-console-error check. Run
+`npm run build:all` first, and rebuild local after any `--target prod` build.
 
 The prod build rehearsal also scans the artifacts for local leftovers. Exit `0`
 from `verify-spec` means no `__ORIGIN_` token is left; check the origins too:

@@ -10,7 +10,7 @@ symbols:
   - CoalitionStore
   - solveCoalitions
   - buildSanitizedPeerRequest
-last_verified: 2026-12-17
+last_verified: 2026-12-18
 ---
 
 **Back:** [00-overview](./00-overview.md)
@@ -126,6 +126,10 @@ confidentiality from the provider. See `README.md` for the full boundary.
   together. When a peer refusal supplies a valid integer `currentVersion`, the
   target and unconfirmed same-receipt sibling writes adopt it so the visitor can
   retry without re-solving.
+- `AssistantMount.start` also writes `document.documentElement.dataset.coldrelayKey`
+  (`missing` or `present`) so the workbench can start the optional assistant
+  panel collapsed in Zero-Key mode and open it for the consent cards on a run.
+  That is presentation only and does not change the privacy boundary above.
 
 ## Change Impact
 

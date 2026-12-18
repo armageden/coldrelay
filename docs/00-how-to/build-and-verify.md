@@ -5,6 +5,8 @@ covers:
   - scripts/build-all.mjs
   - scripts/verify-spec.mjs
   - scripts/dev-cluster.mjs
+  - scripts/capture-screenshots.mjs
+  - scripts/verify-submission.mjs
 symbols:
   - renderAppTokens
   - renderTokensInTree
@@ -12,7 +14,7 @@ symbols:
   - stripClientReserves
   - verifyRuntimeIntegrity
   - buildClusterSpecs
-last_verified: 2026-12-17
+last_verified: 2026-12-18
 ---
 
 **Back:** [00-overview](./00-overview.md)
@@ -37,6 +39,11 @@ Cloudflare Pages site and check it against the Open Agentic Web profile.
 - **Serve the 4 local origins:** `node scripts/dev-cluster.mjs`.
 - **Run the 4-origin E2E suite:** `npm run test:e2e` (Playwright Chromium; it
   starts `scripts/dev-cluster.mjs` itself when no cluster answers yet).
+- **Capture submission screenshots:** `npm run capture:screenshots` (pass
+  `-- --local` to use the local cluster; default is production).
+- **Verify the submission bundle:** `npm run verify:submission` (checks the
+  Devpost block, five screenshot sizes, video audio/duration via `ffprobe`, and
+  the Otari environment fields; see [submit-hackathon](./submit-hackathon.md)).
 
 ## Behavior
 
@@ -82,8 +89,15 @@ Cloudflare Pages site and check it against the Open Agentic Web profile.
   agent-manifest.json URLs (one per origin root) from `resolveOrigins('local')`
   until HTTP 200 before launching Chromium. If a desk dist manifest exists, it
   must include the local Nordic origin before the test reuses or starts the cluster.
-  The 19-test suite includes confirming all peer writes, Reset Demo resetting all
-  four origins, and a repeat run asserting the original `$4,199.06` result.
+  The suite includes confirming all peer writes, Reset Demo resetting all
+  four origins, a repeat run asserting the original `$4,199.06` result, and a
+  first-load check that the hero/stepper explains the flow and the Zero-Key
+  assistant stays collapsed until a run opens it for consent.
+- `scripts/capture-screenshots.mjs` drives the real Insulin flow at 1440×900 and
+  390×844, asserts the verified numbers and zero console/page errors, and writes
+  five exact-viewport PNGs into `assets/screenshots/`. `scripts/verify-submission.mjs`
+  parses the Devpost paste block, validates PNG IHDR sizes, probes the demo video
+  with `ffprobe` for audio and duration, and validates the Otari fields.
 
 ## Edge and browser entry points
 
@@ -113,4 +127,6 @@ Cloudflare Pages site and check it against the Open Agentic Web profile.
 - Build: `scripts/build-all.mjs`
 - Verify: `scripts/verify-spec.mjs`
 - Cluster: `scripts/dev-cluster.mjs`
-- Origins: `scripts/origins.mjs`
+- Launch metadata: `scripts/origins.mjs`
+- Screenshots: `scripts/capture-screenshots.mjs`
+- Submission gate: `scripts/verify-submission.mjs`

@@ -43,7 +43,7 @@ symbols:
   - resetDemoState
   - BridgeActions
   - WriteWindow
-last_verified: 2026-12-17
+last_verified: 2026-12-18
 ---
 
 **Back:** [00-overview](./00-overview.md)
@@ -51,7 +51,8 @@ last_verified: 2026-12-17
 # Peer Hubs
 
 `nordic-biovault` and `meridian-pharmahub` are the two supply-side origins, and
-`cryoroute-carrier` is the logistics origin. Each is a standalone static agentic
+`cryoroute-carrier` is the logistics origin (carrier details live in
+[Carrier Hub](./carrier-hub.md)). Each is a standalone static agentic
 website that also shares a small, sealed action set with the ColdRelay desk over
 the Open Agentic Web action bridge.
 
@@ -59,7 +60,6 @@ the Open Agentic Web action bridge.
 
 - [Lots](#lots)
 - [Shared actions](#shared-actions)
-- [Carrier](#carrier)
 - [Invariants & Behavior](#invariants-behavior)
 - [Change Impact](#change-impact)
 
@@ -178,58 +178,6 @@ Registered by `BridgeActions.registerActions` in each hub's
   absent, replaces the body with only its header and form, and cancels an unfinished
   write on `pagehide`. `.panel p` wraps long mandate hashes.
 
-## Carrier
-
-`cryoroute-carrier` runs the cold-chain route legs. `INITIAL_LEGS` holds seven tuned
-legs — single and consolidated (`CR-MILKRUN-28`, `CR-MILKRUN-ECON28`,
-`CR-MILKRUN-M20`) across the `nordic` and `meridian` hubs, in `2-8C` and `-20C`
-bands. `CR-MILKRUN-ECON28` is the cheaper but slower and less thermally safe
-2-8C milk-run ($640 list / $540 reserve, 30 h, 2.8 h predicted excursion) that
-keeps the insulin Pareto frontier multi-point. Its 2.8 h excursion exceeds the
-2 h Rabies IG limit noted in `apps/cryoroute-carrier/public/js/carrier-store.js:21-22`.
-`CR-EXPRESS-UNSAFE` deliberately predicts a `5.0h` excursion so the arbiter's
-fail-closed `EXCURSION_EXCEEDED` gate is provably exercised for strict SKUs.
-The partner guide reads `website_get_carrier_lanes` to record the current carrier
-version on the desk before `website_quote_cold_route`; it never repeats reserve
-floors.
-
-Registered by `BridgeActions.registerActions` in
-`apps/cryoroute-carrier/public/bridge/bridge-actions.js`:
-
-- `get_carrier_lanes({ tempBand? })` — read, bridge, `["*"]`. Returns public lane
-  metadata only, and never a `freightFloorUsd`.
-- `quote_cold_route({ tempBand, maxTransitHours })` — read, bridge,
-  `callerOrigins: ["__ORIGIN_DESK__"]` (never `"*"`, via `BridgeActions.SEALED_CALLERS`).
-  Returns `CarrierQuote[]` (matching legs with free slots and `transitHours <= maxTransitHours`) with
-  the sealed `freightFloorUsd` and `predictedExcursionHours`.
-- `book_cold_dispatch(...)` — irreversible, bridge, `confirmsInWindow: true`,
-  `callerOrigins: ["__ORIGIN_DESK__"]` (never `"*"`). Defined by
-  `apps/cryoroute-carrier/public/bridge/write-window.js`. In HTTP(S) contexts it
-  queries same-origin `/api/sealed-routes` first and uses the finite local floor
-  only after `404`; other failures fail closed. The edge request carries
-  `X-ColdRelay-Bridge: 1`, and the resolved value is passed to `checkDispatch` as
-  `resolvedFloor`.
-- `reset_demo_state({})` — desk-only administrative reset identical to the hub action,
-  restoring lanes, dispatches, and version 1 through the hidden bridge. It is not in
-  `actions.agentTools`.
-
-`CarrierStore` (`apps/cryoroute-carrier/public/js/carrier-store.js`) mirrors the
-hub shape: one shared store across the page, `SiteActions` and the bridge; a
-Node-safe `createStore`; and a fail-closed `checkDispatch` / `bookColdDispatch`
-that rejects a non-finite or negative `agreedFreightUsd`, freight above
-`freightListUsd`, a non-finite or negative `expectedTotalUsd`, a stale
-`expectedVersion`, an
-`agreedFreightUsd`/`expectedTotalUsd` gap above `$0.01`, an unknown `legId`, or a
-leg with no free slot — mutating nothing — before a valid confirmation
-decrements `slotsAvailable`, bumps `version`, and records a `dispatchCode`.
-
-The three peer suites cover non-finite, negative and above-list price/total
-refusals; the strict sealed-floor gate; edge-first floors and 404-only fallback;
-persisted-state validation and shared-store identity; MCP headers/body caps,
-non-object `params` rejection (`-32602`), JSON-RPC errors, unsupported media
-type/version, empty IDs, secured `/mcp/` 404, baseline descriptions and malformed
-tool arguments. The browser suite checks the 390px Pareto disclosure and popup wrapping.
-
 ## Change Impact
 
 - **Hits:** `apps/<hub>/tests/peer.test.mjs` and
@@ -254,6 +202,4 @@ tool arguments. The browser suite checks the 390px Pareto disclosure and popup w
 - Meridian store: `apps/meridian-pharmahub/public/js/hub-store.js`
 - Meridian actions: `apps/meridian-pharmahub/public/site-actions.js`
 - Meridian bridge: `apps/meridian-pharmahub/public/bridge/bridge-actions.js`
-- Carrier store: `apps/cryoroute-carrier/public/js/carrier-store.js`
-- Carrier actions: `apps/cryoroute-carrier/public/site-actions.js`
-- Carrier bridge: `apps/cryoroute-carrier/public/bridge/bridge-actions.js`
+- Carrier origin: [Carrier Hub](./carrier-hub.md)

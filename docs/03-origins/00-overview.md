@@ -17,5 +17,6 @@ which invariants must hold.
 <!-- AUTO-INDEX:START -->
 | Page | Universe | Summary |
 |---|---|---|
+| [Carrier Hub](./carrier-hub.md) | `live` | The CryoRoute Carrier origin: route legs, carrier store, bridge actions, dispatch write window, and peer tests. |
 | [Peer Hubs](./peer-hubs.md) | `live` | The three supply-side origins (nordic-biovault, meridian-pharmahub, cryoroute-carrier): their lots and lanes, shared bridge actions, and window-confirmed writes. |
 <!-- AUTO-INDEX:END -->

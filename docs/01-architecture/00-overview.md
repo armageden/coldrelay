@@ -16,6 +16,7 @@ invariants must hold.
 <!-- AUTO-INDEX:START -->
 | Page | Universe | Summary |
 |---|---|---|
-| [Desk Workbench](./desk-workbench.md) | `live` | The ColdRelay desk workbench: one shared desk store, the Zero-Key federated runner, the Pareto workbench UI, and the commit guard. |
+| [Desk UI](./desk-ui.md) | `live` | Desk workbench UI: first-run guidance, hero/stepper, Pareto chart, Mandate Vault, Receipt Ledger, and accessibility/layout invariants. |
+| [Desk Workbench](./desk-workbench.md) | `live` | The ColdRelay desk workbench: one shared desk store, the Zero-Key federated runner, the commit guard, and privacy invariants. |
 | [System Topology](./system-topology.md) | `live` | Four-distinct-origin topology plus the origin resolver and `_headers` builder in scripts/origins.mjs. |
 <!-- AUTO-INDEX:END -->

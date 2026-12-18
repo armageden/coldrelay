@@ -1,5 +1,5 @@
 ---
-description: The ColdRelay desk workbench: one shared desk store, the Zero-Key federated runner, the Pareto workbench UI, and the commit guard.
+description: The ColdRelay desk workbench: one shared desk store, the Zero-Key federated runner, the commit guard, and privacy invariants.
 universe: live
 covers:
   - apps/coldrelay-desk/public/js/desk-store.js
@@ -26,7 +26,7 @@ symbols:
   - hasInFlightWrites
   - writeMatchesReceipt
   - writesMatchReceipt
-last_verified: 2026-12-17
+last_verified: 2026-12-18
 ---
 
 **Back:** [00-overview](./00-overview.md)
@@ -41,7 +41,6 @@ sealed hold. It is the only origin with `hasViteBuild: true`.
 
 - [One shared store](#one-shared-store)
 - [Zero-Key federation](#zero-key-federation)
-- [Interaction](#interaction)
 - [Invariants & Behavior](#invariants-behavior)
 - [Tests](#tests)
 - [Change Impact](#change-impact)
@@ -113,63 +112,6 @@ offers the peer's own Reset Demo State button.
 
 `normalizeWeights` uses deterministic millionth allocation, keeping all four weights
 non-negative with an exact sum of 1 for adversarial decimal inputs.
-
-## Interaction
-
-- The Pareto plot (`apps/coldrelay-desk/src/components/pareto-chart.ts`) draws a
-  keyboard-accessible dot per coalition (dominated muted, frontier teal, Nash amber).
-  Selecting a dot shows its split and `Selected coalition` badge; commit seals that
-  frontier candidate, and selecting it again restores the Nash recommendation.
-- The primary `.pareto-inspect` row contains frontier candidates and `bestSolo(result)`;
-  other dominated chips stay keyboard-inspectable in collapsed `.pareto-dominated-details`.
-- Dots layer dominated → frontier → Nash. Labels appear only on anchor dots
-  (`Nash winner`, `Selected`, `Best solo (…)`), flip near the right edge, and are
-  nudged clear of overlaps and the bottom axis; four ticks and a legend orient the plot.
-  The delta states all four objectives (cost, shelf-life, transit, thermal);
-  a solo Nash winner gets a single-hub note instead of a self-comparison.
-- An infeasible solve shows a fail-closed `role="alert"` with every rejection
-  reason (for example `BUDGET_INSUFFICIENT` or `INPUT_LIMIT_EXCEEDED`); no commit
-  is possible. Before a solve, the muted prompt asks the user to run the arbiter.
-  The Pareto DOM renderer keeps winner/frontier/best-solo plus at most 80 dots and
-  60 dominated chips, showing a `showing N of M` summary for truncated sets.
-- The Mandate Vault (`apps/coldrelay-desk/src/components/mandate-vault.ts`) uses
-  `onChange` to refresh Privacy Lock and commit state. Its full-width cohort note
-  stays local and updates the `Kept local (sly_data)` list item on every `input`
-  without replacing the control; other inputs commit on `change`, while slider
-  `onEdit` immediately disables stale commit without rerendering during a drag.
-  Changing SKU commits its catalog temperature band with it, while the band remains
-  independently editable; fractional `requiredUnits`, `minRemainingShelfLifeDays`,
-  or `maxTransitHours` are reverted before commit, matching the peer integer schemas.
-- `patientCohortNote` is display-only clinic context:
-  `MandateStore` persists it in the vault but `toMandate()` omits it, so
-  editing it does not bump the desk version or invalidate a solve. Every
-  solver-affecting vault edit still bumps the version, as does peer-offer
-  ingest or a commit. `ColdRelayDesk` records `solvedVersion` in `solve()` and
-  exposes it on `getDeskState()` (`null` after `resetDemoState()`,
-  `clearCoalition()`, or before any solve). `apps/coldrelay-desk/src/main.ts`
-  disables `#commit-hold` while
-  `solvedVersion === null || solvedVersion !== version`, and `checkCommit`
-  itself fails closed on the same condition, so a caller cannot bypass staleness
-  by reading the new current version after an edit. Because the store owns the
-  value, both the Zero-Key button and the assistant's `solve_coalition` call
-  enable the button, and any solver-affecting edit or commit disables it again.
-- `runArbiter()` disables `#run-arbiter`, `#reset`, all `#vault` controls,
-  `#presets button.chip`, and `#rogue-toggle` until federation settles; preset and
-  rogue-toggle handlers are also guarded while running. Reset is guarded during
-  commit, during reset, and while a peer confirmation popup is in flight:
-  `hasInFlightWrites()` drives `#reset` through a `coldrelay:inflight` event, and
-  reset guards plus `syncResetButton()` refuse while a write is pending. If the
-  runtime fails to boot, the status names the failure and `#run-arbiter` stays
-  disabled with a reload hint instead of claiming the workbench still works.
-  Commit-confirmation rejections go to `#status` rather than becoming
-  unhandled promises.
-- The Zero-Key runner watches for each newly rendered `.ns-consent` card and
-  calls `scrollIntoView({ behavior: 'smooth', block: 'nearest' })` while its
-  Allow/Decline actions are still present. The watcher is scoped to the peer being
-  asked, disconnects after that card scrolls, and is a no-op outside the browser.
-  After consent, `runArbiter` scrolls `#pareto` into view at viewport widths ≤1100px.
-  `runZeroKeyFederation` uses the pre-consent mandate snapshot for both the request
-  card and peer arguments, preventing post-consent edits from changing execution.
 
 ## Invariants & Behavior
 
@@ -250,13 +192,14 @@ non-negative with an exact sum of 1 for adversarial decimal inputs.
 
 `apps/coldrelay-desk/tests/desk.test.mjs` covers privacy, federation, FDA, receipt
 binding and confirmation; additional desk test files cover Flow 2 privacy guards,
-Pareto render bounds, receipt-write binding, and peer demo reset
-(`npm test`: 228 total — 48 arbiter and 180 workspace tests).
-The 19 local Chromium E2Es in `tests/e2e/cross-origin.test.mjs` cover four-origin
-Pareto/consent/mobile/layout, receipts, tampered write binding, peer writes, stale
-versions, rerender cancel, the in-flight reset lock, run lockout, and
-confirm-all → Reset Demo → repeat-run restoration; they assert zero page/CORS/CSP
-errors (local sealed-endpoint 404s are allowed).
+Pareto render bounds, receipt-write binding, peer demo reset, and UI polish
+(`npm test`: 247 total — 48 arbiter and 199 workspace tests). UI layout and
+first-run guidance live in [Desk UI](./desk-ui.md).
+The 20 local Chromium E2Es in `tests/e2e/cross-origin.test.mjs` cover first-load
+guidance, four-origin Pareto/consent/mobile/layout, receipts, tampered write
+binding, peer writes, stale versions, rerender cancel, the in-flight reset lock,
+run lockout, and confirm-all → Reset Demo → repeat-run restoration; they assert
+zero page/CORS/CSP errors (local sealed-endpoint 404s are allowed).
 
 ## Change Impact
 
@@ -276,5 +219,6 @@ errors (local sealed-endpoint 404s are allowed).
 - Mount: `apps/coldrelay-desk/public/site.js`
 - Runner/types: `apps/coldrelay-desk/src/lib/zero-key-runner.ts`, `apps/coldrelay-desk/src/lib/types.ts`
 - FDA/rogue: `apps/coldrelay-desk/src/lib/fda-signal.ts`, `apps/coldrelay-desk/src/lib/rogue-peer.ts`
+- UI: [Desk UI](./desk-ui.md) (first-run guidance, chart, vault, ledger, and layout)
 - Entry/vault: `apps/coldrelay-desk/src/main.ts`, `apps/coldrelay-desk/src/components/mandate-vault.ts`
 - Chart/ledger: `apps/coldrelay-desk/src/components/pareto-chart.ts`, `apps/coldrelay-desk/src/components/receipt-ledger.ts`
