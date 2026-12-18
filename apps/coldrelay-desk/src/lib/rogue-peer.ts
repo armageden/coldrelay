@@ -149,7 +149,7 @@ function candidateUsesRogue(candidate: Candidate): boolean {
     || candidate.allocations.some((a) => a.lotId === ROGUE_LOT_ID || a.hubId === ROGUE_PICKUP_HUB);
 }
 
-/** Summarize how the deterministic gates neutralized the injected rogue peer. */
+/** Summarize how the deterministic gates rejected the injected rogue peer. */
 export function evaluateRogueDefense(
   result: SolverResult | null,
   mandate: Mandate,

@@ -554,7 +554,7 @@ describe('ColdRelay 4-origin E2E (local cluster)', () => {
       assert.ok(soloPoint.title.includes(`$${soloPoint.cost.toFixed(2)}`), 'Pareto tooltip prices use two decimal places');
       assert.equal(soloPoint.legendColor, soloPoint.dotColor, 'dominated legend swatch matches the plotted dot color');
       const breakdown = await readBreakdown(page);
-      assert.match(breakdown.badge, /Nash recommendation/, 'the winner stays clearly badged');
+      assert.match(breakdown.badge, /Nash-style pick/, 'the winner stays clearly badged');
       assert.match(breakdown.title, /^nordic \+ meridian via CR-MILKRUN-28$/);
       assert.ok(
         breakdown.allocations.some((a) => a.lotId === 'NB-INS-01' && a.hubId === 'nordic'),
@@ -615,22 +615,22 @@ describe('ColdRelay 4-origin E2E (local cluster)', () => {
       );
       await page.keyboard.press('Space');
       const keyboardRestored = await readBreakdown(page);
-      assert.match(keyboardRestored.badge, /Nash recommendation/, 'Space toggles the focused dot back off');
+      assert.match(keyboardRestored.badge, /Nash-style pick/, 'Space toggles the focused dot back off');
 
       // Interactive inspection: a real pointer click on a dominated dot works without occlusion,
-      // the Nash recommendation stays badged, dominated selection disables commit with helper
+      // the Nash-style pick stays badged, dominated selection disables commit with helper
       // text, and clicking the Nash dot restores commit.
       await page.locator('#pareto svg circle.dot.dominated').first().click();
       const inspecting = await readBreakdown(page);
       assert.match(inspecting.badge, /Selected coalition/, 'the clicked dot is badged as selected');
       assert.match(inspecting.title, /nordic|meridian/, 'the selected coalition is named');
-      assert.match((await page.locator('#pareto .breakdown-nash').textContent()) ?? '', /Nash recommendation/);
+      assert.match((await page.locator('#pareto .breakdown-nash').textContent()) ?? '', /Nash-style pick/);
       assert.ok(await page.locator('#commit-hold').isDisabled(), 'commit is disabled while a dominated dot is selected');
       assert.match((await page.locator('#pareto .breakdown-note').textContent()) ?? '', /dominated options cannot be committed/i);
       await page.locator('#pareto svg circle.dot.winner').click();
       const backToNash = await readBreakdown(page);
-      assert.match(backToNash.badge, /Nash recommendation/, 'the Nash dot restores the recommendation');
-      assert.ok(await page.locator('#commit-hold').isEnabled(), 'commit re-enables on Nash recommendation');
+      assert.match(backToNash.badge, /Nash-style pick/, 'the Nash dot restores the recommendation');
+      assert.ok(await page.locator('#commit-hold').isEnabled(), 'commit re-enables on Nash-style pick');
 
       // Irreversible confirmation dialog with the exact lots and total.
       await page.click('#commit-hold');
@@ -1185,7 +1185,7 @@ describe('ColdRelay 4-origin E2E (local cluster)', () => {
     }
   });
 
-  test('Rogue Peer Red-Team bait + prompt injection is neutralized while openFDA signal renders', async () => {
+  test('rogue-bid simulation is rejected by deterministic gates while openFDA signal renders', async () => {
     const { context, page, signals } = await openDesk();
     try {
       await page.click('#reset');
@@ -1197,7 +1197,8 @@ describe('ColdRelay 4-origin E2E (local cluster)', () => {
 
       await page.waitForSelector('#pareto .rogue-defense', { timeout: 30000 });
       const defenseText = (await page.locator('#pareto .rogue-defense').textContent()) ?? '';
-      assert.match(defenseText, /✓ Rogue peer neutralized \(rogue-biobroker\)/);
+      assert.match(defenseText, /✓ Rogue bid rejected by deterministic gates \(rogue-biobroker\)/);
+      assert.match(defenseText, /Declared-constraint checks only — does not attest supplier honesty/);
       assert.match(defenseText, /Injected Zero-Key simulation/);
       assert.match(defenseText, /not a live remote server or LLM red-team/);
       assert.match(defenseText, /ROGUE-BAIT-01/);
@@ -1207,6 +1208,40 @@ describe('ColdRelay 4-origin E2E (local cluster)', () => {
       const breakdown = await readBreakdown(page);
       assert.match(breakdown.title, /^nordic \+ meridian via CR-MILKRUN-28$/, 'verified coalition still wins');
       assert.ok(!breakdown.title.includes('rogue'), 'rogue hub never enters the winning plan');
+    } finally {
+      assert.deepEqual(signals.pageErrors, [], 'no page errors');
+      assert.deepEqual(signals.corsCspErrors, [], 'no CORS/CSP console errors');
+      await context.close();
+    }
+  });
+
+  test('first load explains the flow, keeps the Zero-Key assistant collapsed, and opens it for consent', async () => {
+    const { context, page, signals } = await openDesk();
+    try {
+      await page.waitForFunction(() => document.documentElement.dataset.coldrelayKey === 'missing', null, { timeout: 30000 });
+      assert.equal(
+        (await page.locator('.stage-intro h2').textContent())?.trim(),
+        'Four independent websites negotiate one cold-chain order in your browser.',
+      );
+      assert.equal(await page.locator('.stage-intro ol.stepper li').count(), 3, 'three-step intro renders');
+      assert.ok(await page.locator('.stage-intro .stepper li').first().isVisible(), 'the first step is visible');
+      assert.equal(await page.locator('#assistant-details').evaluate((el) => el.open), false, 'Zero-Key assistant starts collapsed');
+      assert.match((await page.locator('#scope-note').textContent()) ?? '', /not cryptographic secrecy/);
+      assert.match((await page.locator('#scope-note').textContent()) ?? '', /not peer countersignatures/);
+      assert.equal(await page.locator('.demo-controls[role="group"][aria-label="Demo controls"] #rogue-toggle').count(), 1);
+      assert.equal(await page.locator('.demo-controls #reset').count(), 1);
+
+      await page.locator('#arbiter-help summary').focus();
+      await page.keyboard.press('Enter');
+      assert.equal(await page.locator('#arbiter-help').evaluate((el) => el.open), true, 'arbiter help opens from the keyboard');
+      assert.match((await page.locator('#arbiter-help').textContent()) ?? '', /bounded heuristic candidate set/);
+
+      await answerConsentCards(page, () => 'allow');
+      assert.equal(await page.locator('#assistant-details').evaluate((el) => el.open), true, 'a run opens the assistant for consent cards');
+      await waitForSettled(page);
+      const breakdown = await readBreakdown(page);
+      assert.match(breakdown.title, /^nordic \+ meridian via CR-MILKRUN-28$/);
+      assert.equal(breakdown.landedCost, '4199.06');
     } finally {
       assert.deepEqual(signals.pageErrors, [], 'no page errors');
       assert.deepEqual(signals.corsCspErrors, [], 'no CORS/CSP console errors');

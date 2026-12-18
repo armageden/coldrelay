@@ -171,6 +171,21 @@ body {
   padding: 0.25rem 0.6rem;
 }
 
+.demo-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  min-width: 0;
+}
+
+.demo-controls-label {
+  font-size: 0.7rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: rgba(255, 255, 255, 0.65);
+}
+
 @media (max-width: 768px) {
   .topbar {
     gap: 0.6rem;
@@ -212,6 +227,100 @@ body {
   gap: 1rem;
   align-content: start;
   min-width: 0;
+}
+
+.stage-intro {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 0.9rem 1.1rem;
+  min-width: 0;
+}
+
+.eyebrow {
+  margin: 0 0 0.2rem;
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--teal);
+}
+
+.stage-intro h2 {
+  margin: 0 0 0.6rem;
+  font-size: 1.1rem;
+}
+
+.stepper {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.5rem;
+}
+
+.stepper li {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.45rem;
+  min-width: 0;
+  padding: 0.5rem 0.6rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--muted);
+  font-size: 0.78rem;
+}
+
+.step-num {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.25rem;
+  height: 1.25rem;
+  border-radius: 999px;
+  background: var(--teal);
+  color: #fff;
+  font-size: 0.72rem;
+  font-weight: 700;
+}
+
+.arbiter-help,
+.scope-note {
+  min-width: 0;
+  padding: 0.55rem 0.75rem;
+  border-radius: 10px;
+  background: var(--card);
+  color: var(--muted);
+  font-size: 0.78rem;
+}
+
+.arbiter-help {
+  border: 1px solid var(--line);
+}
+
+.scope-note {
+  border: 1px dashed var(--line);
+}
+
+.arbiter-help summary,
+.scope-note summary {
+  cursor: pointer;
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.arbiter-help p,
+.scope-note p {
+  margin: 0.45rem 0 0;
+}
+
+@media (max-width: 768px) {
+  .stepper {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 .drawer {
@@ -297,6 +406,13 @@ h2 {
   margin-top: 0.9rem;
   border-top: 1px dashed var(--line);
   padding-top: 0.75rem;
+}
+
+.lock-spec {
+  margin: 0 0 0.35rem;
+  font-family: ui-monospace, "SFMono-Regular", Menlo, monospace;
+  font-size: 0.7rem;
+  color: var(--muted);
 }
 
 .lock-col {
@@ -649,6 +765,27 @@ button.ghost {
 .assistant-note {
   color: var(--muted);
   font-size: 0.8rem;
+}
+
+.assistant-summary {
+  cursor: pointer;
+}
+
+.assistant-summary h2 {
+  display: inline;
+  margin: 0;
+  font-size: 1.05rem;
+}
+
+.assistant-hint {
+  display: block;
+  margin-top: 0.15rem;
+  color: var(--muted);
+  font-size: 0.72rem;
+}
+
+#assistant-details[open] > .assistant-summary {
+  margin-bottom: 0.6rem;
 }
 
 dialog.assistant-review {

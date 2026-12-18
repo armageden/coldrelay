@@ -201,7 +201,7 @@ export function renderMandateVault(
     field('Min shelf-life (d)', number('vault-minRemainingShelfLifeDays', mandate.minRemainingShelfLifeDays, 0, 1, (v) => commit({ minRemainingShelfLifeDays: v }), true)),
     field('Max transit (h)', number('vault-maxTransitHours', mandate.maxTransitHours, 1, 1, (v) => commit({ maxTransitHours: v }), true)),
     field(
-      'Patient cohort note (sly_data only)',
+      'Patient cohort note (stays on this page)',
       text('vault-patientCohortNote', cohortNote, 'Optional clinic note (stays local)', (v) => {
         desk.setMandate({ patientCohortNote: v });
         const note = root.querySelector('#vault-cohort-note');
@@ -259,11 +259,14 @@ export function renderMandateVault(
   const lock = document.createElement('div');
   lock.className = 'privacy-lock';
   const lockTitle = document.createElement('h3');
-  lockTitle.textContent = 'sly_data Privacy Lock';
+  lockTitle.textContent = 'Private mandate — stays on this page';
+  const lockSpec = document.createElement('p');
+  lockSpec.className = 'lock-spec';
+  lockSpec.textContent = 'Spec field: sly_data (local only)';
   const keptLocal = document.createElement('div');
   keptLocal.className = 'lock-col kept';
   const keptTitle = document.createElement('strong');
-  keptTitle.textContent = 'Kept local (sly_data)';
+  keptTitle.textContent = 'Kept local (never sent)';
   const keptList = document.createElement('ul');
   for (const line of [
     `Budget: $${mandate.maxBudgetUsd}`,
@@ -281,7 +284,7 @@ export function renderMandateVault(
   const sent = document.createElement('div');
   sent.className = 'lock-col sent';
   const sentTitle = document.createElement('strong');
-  sentTitle.textContent = 'Sent via Consent Card (<140 chars)';
+  sentTitle.textContent = 'Sent to each peer via consent (<140 chars)';
   const sentList = document.createElement('ul');
   for (const role of PEER_ROLES) {
     const text = buildSanitizedPeerRequest(mandate, role);
@@ -290,6 +293,6 @@ export function renderMandateVault(
     sentList.append(li);
   }
   sent.append(sentTitle, sentList);
-  lock.append(lockTitle, keptLocal, sent);
+  lock.append(lockTitle, lockSpec, keptLocal, sent);
   root.append(lock);
 }

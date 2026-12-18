@@ -10,15 +10,32 @@
     <header class="topbar">
       <h1 class="brand">ColdRelay Desk</h1>
       <nav id="presets" class="presets" aria-label="Scenario presets"></nav>
-      <button id="rogue-toggle" type="button" class="chip chip-rogue" aria-pressed="false">Rogue Peer Red-Team: Off</button>
       <span id="mode" class="mode-badge">Zero-Key Federated · Otari &amp; BYOK Ready</span>
-      <button id="reset" type="button" class="ghost">Reset Demo</button>
+      <div class="demo-controls" role="group" aria-label="Demo controls">
+        <span class="demo-controls-label" aria-hidden="true">Demo</span>
+        <button id="rogue-toggle" type="button" class="chip chip-rogue" aria-pressed="false">Simulate rogue bid: Off</button>
+        <button id="reset" type="button" class="ghost">Reset Demo</button>
+      </div>
     </header>
 
     <main class="workbench">
       <aside id="vault" class="rail vault" aria-label="Mandate Vault"></aside>
 
       <section class="stage">
+        <section class="stage-intro" aria-labelledby="stage-intro-title">
+          <p class="eyebrow">Open Agentic Web · Zero-Key Live</p>
+          <h2 id="stage-intro-title">Four independent websites negotiate one cold-chain order in your browser.</h2>
+          <ol class="stepper" aria-label="How ColdRelay works">
+            <li><span class="step-num" aria-hidden="true">1</span><span>Set the clinic mandate — private fields stay on this page.</span></li>
+            <li><span class="step-num" aria-hidden="true">2</span><span>Run the coalition arbiter — each peer consents on its own origin.</span></li>
+            <li><span class="step-num" aria-hidden="true">3</span><span>Commit the hold — confirm each write on the supplier's own site.</span></li>
+          </ol>
+        </section>
+        <details id="arbiter-help" class="arbiter-help">
+          <summary>How the arbiter scores coalitions</summary>
+          <p>Every coalition is scored on four objectives: landed cost (lower), delivered shelf-life (higher), transit time (lower), and thermal safety margin (higher). The amber dot is the Nash-style pick — the highest 1:1 buyer-vs-coalition score (buyer utility × coalition surplus), not a multi-party Nash product.</p>
+          <p>The frontier comes from a bounded heuristic candidate set (10% unit steps, lot caps, budget boundaries), not an exhaustive search or guaranteed global optimum.</p>
+        </details>
         <div id="pareto" class="panel pareto"></div>
         <div class="cta-row">
           <button id="run-arbiter" type="button" class="primary">Run Coalition Arbiter (Zero-Key Live)</button>
@@ -26,22 +43,31 @@
         </div>
         <p id="status" role="status" class="status">Ready.</p>
         <ul id="run-log" class="run-log" aria-label="Run log"></ul>
+        <details id="scope-note" class="scope-note">
+          <summary>Demo scope &amp; limitations</summary>
+          <p>Inventories are demo fixtures; the openFDA signal is informational, not clinical guidance or available stock. Reserve floors are demo fixtures and “sealed” describes a browser boundary, not cryptographic secrecy. Receipts are local, self-signed integrity proofs, not peer countersignatures or proof of acceptance. Peer content is untrusted; deterministic gates check declared constraints, not supplier honesty.</p>
+        </details>
       </section>
 
       <aside class="drawer" aria-label="Receipts and Assistant">
         <div id="ledger" class="panel ledger"></div>
         <section id="assistant" class="assistant panel" aria-labelledby="assistant-heading">
-          <h2 id="assistant-heading">Ask ColdRelay Desk</h2>
-          <p class="assistant-note">Private mandate fields stay local in Zero-Key mode. Optional BYOK chat sends your conversation, tool calls, and sanitized tool results (excluding peer reserve floors) to your chosen LLM provider; every mandate edit or irreversible hold asks for confirmation.</p>
-          <p id="assistant-status" role="status">Connecting the assistant… If this message stays, the assistant could not load. You can still use the workbench directly.</p>
-          <div id="agent-app">
-            <div data-ns-slot="header"></div>
-            <div class="assistant-panels">
-              <div data-ns-slot="chat"></div>
-              <div data-ns-slot="agents"></div>
+          <details id="assistant-details" open>
+            <summary class="assistant-summary">
+              <h2 id="assistant-heading">Ask ColdRelay Desk</h2>
+              <span class="assistant-hint">Optional AI · consent cards appear here</span>
+            </summary>
+            <p class="assistant-note">Private mandate fields stay local in Zero-Key mode. Optional BYOK chat sends your conversation, tool calls, and sanitized tool results (excluding peer reserve floors) to your chosen LLM provider; every mandate edit or irreversible hold asks for confirmation.</p>
+            <p id="assistant-status" role="status">Connecting the assistant… If this message stays, the assistant could not load. You can still use the workbench directly.</p>
+            <div id="agent-app">
+              <div data-ns-slot="header"></div>
+              <div class="assistant-panels">
+                <div data-ns-slot="chat"></div>
+                <div data-ns-slot="agents"></div>
+              </div>
+              <div data-ns-slot="settings"></div>
             </div>
-            <div data-ns-slot="settings"></div>
-          </div>
+          </details>
         </section>
       </aside>
     </main>

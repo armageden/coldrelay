@@ -10,6 +10,7 @@ import { clearInFlightWrites, hasInFlightWrites, renderReceiptLedger } from './c
 import './styles/workbench.css';
 import { fetchFdaSignal, getCachedFdaSignal, type FdaSignal } from './lib/fda-signal';
 import { evaluateRogueDefense, type RogueDefenseReport, type RogueGateCatalog } from './lib/rogue-peer';
+import { assistantCollapsedFor } from './lib/ui-mode';
 import {
   PEERS,
   openPeerConfirmationWindow,
@@ -80,7 +81,16 @@ function syncRogueButton(): void {
   (btn as HTMLButtonElement).disabled = arbiterRunning || resetting;
   btn.setAttribute('aria-pressed', String(roguePeerEnabled));
   btn.classList.toggle('active', roguePeerEnabled);
-  btn.textContent = roguePeerEnabled ? 'Rogue Peer Red-Team: ON' : 'Rogue Peer Red-Team: Off';
+  btn.textContent = roguePeerEnabled ? 'Simulate rogue bid: ON' : 'Simulate rogue bid: Off';
+}
+
+/** Collapse the optional assistant panel on boot in Zero-Key mode; a keyed mode stays open. */
+function syncAssistantDetails(): void {
+  const details = document.getElementById('assistant-details') as HTMLDetailsElement | null;
+  if (!details) return;
+  details.open = !assistantCollapsedFor(
+    typeof document !== 'undefined' ? document.documentElement.dataset.coldrelayKey : undefined,
+  );
 }
 
 /**
@@ -287,6 +297,8 @@ async function runArbiter(): Promise<void> {
     return;
   }
   const button = el('run-arbiter') as HTMLButtonElement;
+  const assistantDetails = document.getElementById('assistant-details') as HTMLDetailsElement | null;
+  if (assistantDetails) assistantDetails.open = true;
   arbiterRunning = true;
   button.disabled = true;
   syncPresetButtons();
@@ -314,7 +326,7 @@ async function runArbiter(): Promise<void> {
     }
     lastRogueReport = result && roguePeerEnabled ? evaluateRogueDefense(result, desk.mandate(), coldchainCatalog) : null;
     if (lastRogueReport) {
-      log('Local rogue-peer simulation injected: bait lot ($1.50/u, 4 d, 6.5 h excursion) + inert injection text blocked by deterministic gates.');
+      log('Local rogue-bid simulation injected: bait lot ($1.50/u, 4 d, 6.5 h excursion) + inert injection text rejected by deterministic gates.');
     }
     render();
     if (window.innerWidth <= 1100) {
@@ -427,6 +439,7 @@ async function init(): Promise<void> {
   await preloadRuntime();
   await import(/* @vite-ignore */ '/site.js');
   runtimeFailed = engineOrNull() === null;
+  syncAssistantDetails();
 
   renderPresets();
   render();
@@ -444,8 +457,8 @@ async function init(): Promise<void> {
     syncRogueButton();
     setStatus(
       roguePeerEnabled
-        ? 'Rogue Peer Red-Team armed: next arbiter run injects a simulated $1.50 bait lot + inert injection text.'
-        : 'Rogue Peer Red-Team disabled.',
+        ? 'Rogue-bid simulation armed: next arbiter run injects a simulated $1.50 bait lot + inert injection text.'
+        : 'Rogue-bid simulation disabled.',
     );
     render();
   });
@@ -511,7 +524,10 @@ async function init(): Promise<void> {
     }
   });
   globalThis.addEventListener('coldrelay:update', render);
-  globalThis.addEventListener('coldrelay:ready', render);
+  globalThis.addEventListener('coldrelay:ready', () => {
+    syncAssistantDetails();
+    render();
+  });
   globalThis.addEventListener('coldrelay:inflight', syncResetButton);
 }
 

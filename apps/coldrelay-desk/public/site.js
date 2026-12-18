@@ -93,8 +93,11 @@ export class AssistantMount {
       }
       const needsKey = !booted.engine.mockLLM
         && (!booted.engine.byokKey || booted.engine.byokKey === 'demo');
+      if (typeof document !== 'undefined' && document.documentElement) {
+        document.documentElement.dataset.coldrelayKey = needsKey ? 'missing' : 'present';
+      }
       status.textContent = needsKey
-        ? 'Zero-Key Federated Workbench is live above. Optional: connect Otari, OpenRouter, or any BYOK key below for chat orchestration.'
+        ? 'Zero-Key mode is active. Peer consent cards appear in this panel during a run; open AI model settings to connect Otari or another BYOK provider (optional).'
         : 'Assistant connected to this page.';
       if (!needsKey) {
         AssistantMount.greet();

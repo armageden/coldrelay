@@ -15,6 +15,8 @@
     "verify:spec": "node scripts/verify-spec.mjs --target local",
     "test": "npm --workspace @open-agentic/multi-arbiter test && node apps/coldrelay-desk/scripts/prebuild.mjs && node --test tests/*.test.mjs apps/nordic-biovault/tests/*.test.mjs apps/meridian-pharmahub/tests/*.test.mjs apps/cryoroute-carrier/tests/*.test.mjs apps/coldrelay-desk/tests/*.test.mjs",
     "test:e2e": "node --test tests/e2e/cross-origin.test.mjs",
+    "capture:screenshots": "node scripts/capture-screenshots.mjs",
+    "verify:submission": "node scripts/verify-submission.mjs",
     "docs:check": "python3 scripts/docs-check.py --sync-overviews --strict",
     "docs:diff": "python3 scripts/docs-check.py --strict --diff"
   },

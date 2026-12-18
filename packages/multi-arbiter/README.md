@@ -4,7 +4,7 @@ A zero-dependency, browser-native library for **multi-party, multi-issue
 coalition arbitration**. Given a buyer mandate, supplier lots, and carrier
 route quotes, it enumerates solo and split-lot coalitions, applies fail-closed
 hard gates, settles prices with a cost-weighted **`(2·wCost):1` bilateral
-split**, then applies a **1:1 aggregate buyer-vs-coalition Nash score** across
+split**, then applies a **1:1 aggregate buyer-vs-coalition Nash-style score** across
 1- and 2-hub candidates. The score is the buyer utility times the coalition's
 equal-share surplus, not a multi-party Nash product over every supplier and
 carrier party.
@@ -15,6 +15,12 @@ Everything in `packages/multi-arbiter/src/` is browser-safe ESM — no Node-only
 code runs in a Web Worker, a Cloudflare Pages origin, or `node --test`.
 
 ## Install & build
+
+```bash
+npm install @open-agentic/multi-arbiter
+```
+
+For this monorepo's development build:
 
 ```bash
 npm install

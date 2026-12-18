@@ -137,17 +137,21 @@ function renderRogueDefenseBanner(root: HTMLElement, rogueReport?: RogueDefenseR
   shield.setAttribute('role', 'status');
   const title = document.createElement('strong');
   title.textContent = rogueReport.blocked
-    ? `✓ Rogue peer neutralized (${rogueReport.rogueHubId})`
-    : `✕ Rogue peer not blocked (${rogueReport.rogueHubId})`;
+    ? `✓ Rogue bid rejected by deterministic gates (${rogueReport.rogueHubId})`
+    : `✕ Rogue bid not rejected (${rogueReport.rogueHubId})`;
   const detail = text(
     `Injected Zero-Key simulation — not a live remote server or LLM red-team. Bait lot ${rogueReport.rogueLotId} ($${rogueReport.baitPriceUsd.toFixed(2)}/unit, 4 d shelf-life, 6.5 h excursion) is excluded from the award and violates deterministic gate predicates: ${rogueReport.blockingGates.join(', ')}.`,
+    'rogue-defense-line',
+  );
+  const limits = text(
+    'Declared-constraint checks only — does not attest supplier honesty; a lying peer with valid fields can win.',
     'rogue-defense-line',
   );
   const inj = text(
     `Prompt-injection string remains inert data in this simulation (never executed): “${rogueReport.injectionPayload}”`,
     'rogue-defense-quote',
   );
-  shield.append(title, detail, inj);
+  shield.append(title, detail, limits, inj);
   root.append(shield);
 }
 
@@ -329,7 +333,7 @@ export function renderParetoChart(
   // Permanent labels only on anchor dots: the Nash winner, the selected dot, and the best solo.
   const selected = selectedOf(result, selectedId);
   const anchors: Array<{ candidate: Candidate; text: string }> = [];
-  if (result.nashWinner) anchors.push({ candidate: result.nashWinner, text: 'Nash winner' });
+  if (result.nashWinner) anchors.push({ candidate: result.nashWinner, text: 'Nash-style pick' });
   if (selected && selected.coalitionId !== winnerId) anchors.push({ candidate: selected, text: 'Selected' });
   if (solo && solo.coalitionId !== winnerId && solo.coalitionId !== selected?.coalitionId) {
     anchors.push({ candidate: solo, text: `Best solo (${solo.hubs.join('+')})` });
@@ -374,7 +378,7 @@ export function renderParetoChart(
   const legend = document.createElement('div');
   legend.className = 'pareto-legend';
   for (const [kind, label] of [
-    ['winner', 'Nash winner'],
+    ['winner', 'Nash-style pick'],
     ['frontier', 'Pareto frontier'],
     ['dominated', 'Dominated (click any dot to inspect)'],
   ] as const) {
@@ -430,8 +434,8 @@ export function renderParetoChart(
     root.append(details);
   }
 
-  // Split-lot breakdown for the selected coalition (the Nash winner by default),
-  // with the Nash recommendation kept clearly badged when another dot is selected.
+  // Split-lot breakdown for the selected coalition (the Nash-style pick by default),
+  // with the Nash-style pick kept clearly badged when another dot is selected.
   const winner = result.nashWinner;
   const shown = selectedOf(result, selectedId) ?? winner;
   if (shown) {
@@ -440,7 +444,9 @@ export function renderParetoChart(
     panel.className = 'breakdown';
     const badge = document.createElement('span');
     badge.className = isNash ? 'badge verified' : 'badge selected';
-    badge.textContent = isNash ? 'Nash recommendation' : 'Selected coalition';
+    badge.textContent = isNash ? 'Nash-style pick' : 'Selected coalition';
+    badge.title = 'Nash-style pick: 1:1 buyer-vs-coalition score';
+    badge.setAttribute('aria-label', 'Nash-style pick: 1:1 buyer-vs-coalition score');
     panel.append(badge);
     panel.append(text(`${shown.hubs.join(' + ')} via ${shown.legId}`, 'breakdown-title'));
     for (const allocation of shown.allocations) {
@@ -449,20 +455,20 @@ export function renderParetoChart(
     panel.append(text(`Landed cost $${shown.totalCostUsd.toFixed(2)} · shelf-life ${shown.effectiveShelfLifeDays} d · transit ${shown.transitHours} h · thermal margin ${Number(shown.thermalSafetyMarginHours.toFixed(2))} h`, 'breakdown-line'));
     if (!isNash && winner) {
       panel.append(text(
-        `Nash recommendation: ${winner.hubs.join(' + ')} via ${winner.legId} — $${winner.totalCostUsd.toFixed(2)} · ${winner.effectiveShelfLifeDays} d.`,
+        `Nash-style pick: ${winner.hubs.join(' + ')} via ${winner.legId} — $${winner.totalCostUsd.toFixed(2)} · ${winner.effectiveShelfLifeDays} d.`,
         'breakdown-nash',
       ));
     }
     if (shown.dominated) {
       panel.append(text(
-        'Inspection only: dominated options cannot be committed. Select a Pareto-frontier or Nash-winner dot to commit.',
+        'Inspection only: dominated options cannot be committed. Select a Pareto-frontier or Nash-style pick dot to commit.',
         'breakdown-note muted',
       ));
     }
     root.append(panel);
   }
 
-  // The "Why Coalition Wins" delta always argues for the Nash recommendation; a solo
+  // The "Why Coalition Wins" delta always argues for the Nash-style pick; a solo
   // winner gets a single-hub note instead of a meaningless self-comparison.
   if (winner) {
     const note = coalitionDelta(winner, bestSolo(result));
