@@ -207,6 +207,14 @@ export function renderParetoChart(
   const sy = (shelf: number) => H - PAD - ((shelf - minShelf) / (maxShelf - minShelf || 1)) * (H - 2 * PAD);
 
   const svg = svgEl('svg', { viewBox: `0 0 ${W} ${H}`, class: 'pareto-svg', role: 'group', 'aria-label': 'Pareto frontier of coalition options' });
+  for (const fraction of [0.25, 0.5, 0.75]) {
+    const gx = PAD + fraction * (W - 2 * PAD);
+    const gy = PAD + fraction * (H - 2 * PAD);
+    svg.append(
+      svgEl('line', { x1: gx, y1: PAD, x2: gx, y2: H - PAD, class: 'grid-line' }),
+      svgEl('line', { x1: PAD, y1: gy, x2: W - PAD, y2: gy, class: 'grid-line' }),
+    );
+  }
   svg.append(
     svgEl('line', { x1: PAD, y1: H - PAD, x2: W - PAD, y2: H - PAD, class: 'axis' }),
     svgEl('line', { x1: PAD, y1: PAD, x2: PAD, y2: H - PAD, class: 'axis' }),
@@ -295,6 +303,45 @@ export function renderParetoChart(
     coordsById.set(candidate.coalitionId, { bx, by, cx, cy });
   }
 
+  // Cost-vs-shelf-life step frontier plus a dashed guide from the Nash winner to both axes.
+  // The skyline is the 2D non-dominated subset of the solver's 4D frontier.
+  const frontierPoints = result.paretoFrontier
+    .map((candidate) => coordsById.get(candidate.coalitionId))
+    .filter((coords): coords is { bx: number; by: number; cx: number; cy: number } => coords !== undefined)
+    .map((coords) => ({ x: coords.cx, y: coords.cy }))
+    .sort((a, b) => a.x - b.x || a.y - b.y);
+  const skyline: Array<{ x: number; y: number }> = [];
+  let bestShelfY = Infinity;
+  for (const point of frontierPoints) {
+    const last = skyline[skyline.length - 1];
+    if (last && Math.abs(point.x - last.x) < 0.5) {
+      if (point.y < last.y) {
+        skyline[skyline.length - 1] = point;
+        bestShelfY = Math.min(bestShelfY, point.y);
+      }
+      continue;
+    }
+    if (point.y < bestShelfY) {
+      skyline.push(point);
+      bestShelfY = point.y;
+    }
+  }
+  if (skyline.length >= 2) {
+    let path = `M ${skyline[0].x} ${skyline[0].y}`;
+    for (let i = 1; i < skyline.length; i += 1) {
+      path += ` H ${skyline[i].x} V ${skyline[i].y}`;
+    }
+    svg.append(svgEl('path', { d: path, class: 'frontier-line', 'aria-hidden': 'true' }));
+  }
+  const winnerCoords = winnerId ? coordsById.get(winnerId) : undefined;
+  if (winnerCoords) {
+    svg.append(
+      svgEl('line', { x1: winnerCoords.cx, y1: winnerCoords.cy, x2: winnerCoords.cx, y2: H - PAD, class: 'winner-guide', 'aria-hidden': 'true' }),
+      svgEl('line', { x1: winnerCoords.cx, y1: winnerCoords.cy, x2: PAD, y2: winnerCoords.cy, class: 'winner-guide', 'aria-hidden': 'true' }),
+      svgEl('circle', { cx: winnerCoords.cx, cy: winnerCoords.cy, r: 15, class: 'winner-halo', 'aria-hidden': 'true' }),
+    );
+  }
+
   // Dominated dots first, then the frontier, then the Nash winner on top.
   const ordered = [...placementOrder].sort((a, b) => rank(a) - rank(b));
   for (const candidate of ordered) {
@@ -333,7 +380,7 @@ export function renderParetoChart(
       selectDot();
     });
     const title = svgEl('title', {});
-    title.textContent = `${candidate.coalitionId}\n${formatUsd(candidate.totalCostUsd)} · ${candidate.effectiveShelfLifeDays} d · ${candidate.hubs.join(' + ')}`;
+    title.textContent = `${candidate.coalitionId}\n${candidate.hubs.join(' + ')}\n${formatUsd(candidate.totalCostUsd)}, ${candidate.effectiveShelfLifeDays} d`;
     dot.append(title);
     svg.append(dot);
   }
@@ -419,7 +466,7 @@ export function renderParetoChart(
       chip.className = `inspect-chip${isWinner ? ' winner' : candidate.dominated ? ' dominated' : ' frontier'}${isSelected ? ' active' : ''}`;
       chip.dataset.inspectId = candidate.coalitionId;
       chip.setAttribute('aria-pressed', String(isSelected));
-      chip.textContent = `${candidate.hubs.join(' + ')} · ${formatUsd(candidate.totalCostUsd)} · ${candidate.effectiveShelfLifeDays} d`;
+      chip.textContent = `${candidate.hubs.join(' + ')}, ${formatUsd(candidate.totalCostUsd)}, ${candidate.effectiveShelfLifeDays} d`;
       chip.addEventListener('click', () => onSelect?.(candidate.coalitionId));
       container.append(chip);
     }
@@ -460,10 +507,11 @@ export function renderParetoChart(
     for (const allocation of shown.allocations) {
       panel.append(text(`${allocation.units} × ${allocation.lotId} (${allocation.hubId}) @ $${allocation.agreedUnitPrice.toFixed(2)}`, 'breakdown-line'));
     }
-    panel.append(text(`Landed cost ${formatUsd(shown.totalCostUsd)} · shelf-life ${shown.effectiveShelfLifeDays} d · transit ${shown.transitHours} h · thermal margin ${Number(shown.thermalSafetyMarginHours.toFixed(2))} h`, 'breakdown-line'));
+    const metrics = text(`Landed cost ${formatUsd(shown.totalCostUsd)}, shelf-life ${shown.effectiveShelfLifeDays} d, transit ${shown.transitHours} h, thermal margin ${Number(shown.thermalSafetyMarginHours.toFixed(2))} h`, 'breakdown-line breakdown-metrics');
+    panel.append(metrics);
     if (!isNash && winner) {
       panel.append(text(
-        `Nash-style pick: ${winner.hubs.join(' + ')} via ${winner.legId} — ${formatUsd(winner.totalCostUsd)} · ${winner.effectiveShelfLifeDays} d`,
+        `Nash-style pick: ${winner.hubs.join(' + ')} via ${winner.legId} (${formatUsd(winner.totalCostUsd)}, ${winner.effectiveShelfLifeDays} d)`,
         'breakdown-nash',
       ));
     }

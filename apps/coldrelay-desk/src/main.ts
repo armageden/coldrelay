@@ -21,9 +21,9 @@ import {
 import type { BuildSanitizedPeerRequest, Candidate, DeskLike, PeerWrite } from './lib/types';
 
 const PRESET_LABELS: Record<string, string> = {
-  insulin400: 'Insulin · 400 · 2-8°C',
-  rabiesIg250: 'Rabies IG · 250 · 2-8°C',
-  ultraCold180: 'Ultra-Cold · 180 · −20°C',
+  insulin400: 'Insulin (400 u, 2–8 °C)',
+  rabiesIg250: 'Rabies IG (250 u, 2–8 °C)',
+  ultraCold180: 'Ultra-Cold (180 u, −20 °C)',
 };
 
 let desk: DeskLike;

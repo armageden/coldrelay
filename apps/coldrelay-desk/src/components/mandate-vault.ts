@@ -21,6 +21,18 @@ const PEER_ROLES = ['nordic', 'meridian', 'cryoroute'];
 
 export type TemperatureBandCatalog = Record<string, { tempBand: string } | undefined>;
 
+/** Map the selected storage band onto a −30..+25 °C gauge scale (percent start/width). */
+export function temperatureBandSpan(band: string): { start: number; width: number } {
+  const normalized = band.trim().toUpperCase();
+  const [low, high] = normalized === '-20C' ? [-22, -18] : [2, 8];
+  const min = -30;
+  const max = 25;
+  const clamp = (value: number) => Math.max(0, Math.min(100, value));
+  const start = clamp(((low - min) / (max - min)) * 100);
+  const end = clamp(((high - min) / (max - min)) * 100);
+  return { start: Number(start.toFixed(2)), width: Number((end - start).toFixed(2)) };
+}
+
 export function skuMandatePatch(sku: string, catalog: TemperatureBandCatalog): { sku: string; requiredTempBand: string } {
   return {
     sku,
@@ -138,7 +150,12 @@ function fdaSignalElement(fdaSignal: FdaSignal): HTMLElement {
 
   const meta = document.createElement('p');
   meta.className = 'fda-signal-meta';
-  meta.textContent = `${fdaSignal.detail} · ${fdaSignal.updated}`;
+  const detail = document.createElement('span');
+  detail.textContent = fdaSignal.detail;
+  const updated = document.createElement('span');
+  updated.className = 'fda-signal-updated';
+  updated.textContent = fdaSignal.updated;
+  meta.append(detail, updated);
 
   const note = document.createElement('p');
   note.className = 'fda-signal-note';
@@ -193,10 +210,25 @@ export function renderMandateVault(
   const bandRule = document.createElement('div');
   bandRule.className = 'cold-chain-rule';
   bandRule.setAttribute('aria-hidden', 'true');
+  const gauge = document.createElement('div');
+  gauge.className = 'temp-gauge';
+  const bandSpan = temperatureBandSpan(mandate.requiredTempBand);
+  gauge.style.setProperty('--band-start', `${bandSpan.start}%`);
+  gauge.style.setProperty('--band-width', `${bandSpan.width}%`);
+  const gaugeBand = document.createElement('span');
+  gaugeBand.className = 'temp-gauge-band';
+  gauge.append(gaugeBand);
+  const caption = document.createElement('div');
+  caption.className = 'temp-gauge-caption';
+  const scaleLow = document.createElement('span');
+  scaleLow.textContent = '−30 °C';
   const bandLabel = document.createElement('span');
   bandLabel.className = 'cold-chain-rule-label';
   bandLabel.textContent = formatBand(mandate.requiredTempBand);
-  bandRule.append(bandLabel);
+  const scaleHigh = document.createElement('span');
+  scaleHigh.textContent = '+25 °C';
+  caption.append(scaleLow, bandLabel, scaleHigh);
+  bandRule.append(gauge, caption);
   root.append(heading, bandRule);
 
   const grid = document.createElement('div');

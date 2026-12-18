@@ -24,7 +24,7 @@ test('parseCaptureArgs supports --local, --base, and --out', () => {
 test('checkDeskOutcome accepts the verified Insulin result and rejects drift', () => {
   const good = {
     status: 'Coalition feasible: nordic + meridian.',
-    breakdown: 'Nash-style pick nordic + meridian via CR-MILKRUN-28 250 × NB-INS-01 ... Landed cost $4,199.06 · shelf-life 67 d',
+    breakdown: 'Nash-style pick nordic + meridian via CR-MILKRUN-28 250 × NB-INS-01 ... Landed cost $4,199.06, shelf-life 67 d',
     delta: 'vs best solo (nordic): −$1,388.92 landed cost, +20 d shelf-life',
   };
   assert.deepEqual(checkDeskOutcome(good), []);

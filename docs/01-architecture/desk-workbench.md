@@ -153,8 +153,9 @@ non-negative with an exact sum of 1 for adversarial decimal inputs.
   peer countersignatures or proof of acceptance. `renderReceiptLedger` shows
   `Local ECDSA P-256 verified (self-signed)`, `Receipt expired (30m TTL)`, or
   `Receipt tampered/invalid: …` (status dots come from CSS, not glyph prefixes).
-  Peer-write statuses use `Confirmed · <ref>` / `Failed · <reason>` with
-  semantic dots. Peer-write buttons stay locked until verification succeeds and
+  Peer-write statuses use `Confirmed: <ref>` / `Failed: <reason>` with
+  semantic CSS dots, and peer-write buttons read `Confirm hold on <peer>` /
+  `Book dispatch with <peer>`. Peer-write buttons stay locked until verification succeeds and
   stay disabled for invalid or expired receipts. In-flight confirmations survive
   rerenders and dispatch a desk update when they settle. Unverified orphaned
   writes remain disabled with an explicit reason.

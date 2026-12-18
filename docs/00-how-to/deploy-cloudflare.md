@@ -131,9 +131,10 @@ four-origin Reset Demo and repeat-run restoration, the Rabies IG (`$7,966.31`)
 and Ultra-Cold (`$7,930.00`) presets, 390×844 and 1440×900 zero-overflow
 checks, keyboard Pareto dots, first-load hero/stepper guidance with the
 Zero-Key assistant collapsed until a run opens it, the renamed Nash-style pick
-and honest rogue-bid banner, the `$100` `BUDGET_INSUFFICIENT` banner with
-`Clinic-Alpha-VIP` off the wire, stale versions at desk and hub, openFDA focus
-preservation, and confirmation cancel/reset/reconfirm. Every federation also
+and honest rogue-bid banner, the manifest ledger labels (`Confirmed: <ref>`,
+`Confirm hold on <peer>`, comma-separated breakdown), the `$100`
+`BUDGET_INSUFFICIENT` banner with `Clinic-Alpha-VIP` off the wire, stale
+versions, openFDA focus, and cancel/reset/reconfirm. Every federation also
 asserts `#run-arbiter`, `#reset`, presets, and `#rogue-toggle` are disabled,
 `#vault` is locked, and fractional units revert in flight; controls re-enable
 after settlement. Only expected local 404s for `/api/sealed-offers` and

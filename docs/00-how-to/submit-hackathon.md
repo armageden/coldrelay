@@ -108,13 +108,14 @@ Repo-only evidence (not part of the Devpost paste block):
   video (duration 15–120s with audio and video streams), and validates the Otari
   email/feedback environment fields. It exits `1` until every human step is done.
 - `npm test` runs the unit suites: `@open-agentic/multi-arbiter` (48 tests) and
-  the workspace suites, including `apps/coldrelay-desk/tests/ui-polish.test.mjs`,
+  the workspace suites, including `apps/coldrelay-desk/tests/ui-polish.test.mjs`
+  (cold-chain manifest fonts, storage-band gauge, chart marks),
   `tests/verify-submission.test.mjs`, `tests/capture-screenshots.test.mjs`, and
   `tests/package-metadata.test.mjs`.
 - `npm run build:all && npm run test:e2e` runs the four-origin Chromium suite,
   now including first-load guidance, assistant collapse/open, keyboard help,
-  the renamed labels, honest rogue-bid banner, and the existing zero-overflow
-  layouts at 390×844 and 1440×900.
+  the cold-chain manifest labels, ledger status/button copy, honest rogue-bid
+  banner, and the existing zero-overflow layouts at 390×844 and 1440×900.
 - `npm run docs:check` and `npm run docs:diff` enforce the docs contract and line
   budget; `node scripts/verify-spec.mjs --target prod` verifies the production
   artifact build.

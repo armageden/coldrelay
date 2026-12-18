@@ -176,18 +176,18 @@ function paintWriteStatus(
 ): void {
   if (write.status === 'confirmed' && write.reference) {
     setWriteStatusKind(status, 'confirmed');
-    status.textContent = `Confirmed · ${write.reference}`;
+    status.textContent = `Confirmed: ${write.reference}`;
   } else if (write.status === 'failed') {
     setWriteStatusKind(status, 'failed');
-    const base = `Failed · ${write.error ?? 'No confirmation'}`;
+    const base = `Failed: ${write.error ?? 'No confirmation'}`;
     status.textContent = write.reference ? `${base} (confirmed ref: ${write.reference})` : base;
   } else if (fallbackResult) {
     if (fallbackResult.ok && fallbackResult.reference) {
       setWriteStatusKind(status, 'confirmed');
-      status.textContent = `Confirmed · ${fallbackResult.reference}`;
+      status.textContent = `Confirmed: ${fallbackResult.reference}`;
     } else {
       setWriteStatusKind(status, 'failed');
-      status.textContent = `Failed · ${fallbackResult.reason ?? 'No confirmation'}`;
+      status.textContent = `Failed: ${fallbackResult.reason ?? 'No confirmation'}`;
     }
   } else {
     setWriteStatusKind(status, null);
@@ -222,7 +222,9 @@ function renderPeerWritesBlock(
     } else if (blocked) {
       button.title = blockReason || 'Verifying receipt…';
     }
-    button.textContent = `${peerLabel(write.peerRole)} · ${write.action === 'place_lot_hold' ? 'Confirm Hold' : 'Book Dispatch'}`;
+    button.textContent = write.action === 'place_lot_hold'
+      ? `Confirm hold on ${peerLabel(write.peerRole)}`
+      : `Book dispatch with ${peerLabel(write.peerRole)}`;
     const req = document.createElement('span');
     req.className = 'peer-request muted';
     req.textContent = write.request;
@@ -341,7 +343,7 @@ export function renderReceiptLedger(
     card.append(
       badge,
       line(`Coalition: ${text(plan?.coalitionId, 'unknown coalition')}`),
-      line(`Hubs: ${hubs || 'unknown hubs'} · leg ${text(plan?.legId, 'unknown leg')}`),
+      line(`Hubs: ${hubs || 'unknown hubs'}, leg ${text(plan?.legId, 'unknown leg')}`),
       line(`SHA-256: ${text(receipt?.digestHex, 'missing digest')}`, 'digest'),
       line(`Algorithm: ${text(receipt?.algorithm, 'missing algorithm')}`),
     );

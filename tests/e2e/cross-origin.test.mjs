@@ -659,9 +659,9 @@ describe('ColdRelay 4-origin E2E (local cluster)', () => {
       const ledger = (await page.locator('#ledger').textContent()) ?? '';
       assert.match(ledger, /Local ECDSA P-256 verified \(self-signed\)/);
       assert.match(ledger, /SHA-256: [0-9a-f]{64}/);
-      assert.match(ledger, /nordic \+ meridian · leg CR-MILKRUN-28/);
+      assert.match(ledger, /nordic \+ meridian, leg CR-MILKRUN-28/);
       assert.ok(
-        await page.locator('#ledger button:has-text("Nordic BioVault · Confirm Hold")').count(),
+        await page.locator('#ledger button:has-text("Confirm hold on Nordic BioVault")').count(),
         'a per-peer Nordic confirm button exists',
       );
 
@@ -697,7 +697,7 @@ describe('ColdRelay 4-origin E2E (local cluster)', () => {
       }
       assert.match(popupText, /Mandate hash:/);
       await popup.click('button:has-text("Place this hold")');
-      await waitForNordicStatus(page, /^Confirmed · HOLD-NB-/);
+      await waitForNordicStatus(page, /^Confirmed: HOLD-NB-/);
       await popup.close().catch(() => {});
 
       // A tampered expiry is an authenticity failure (digest mismatch), not a
@@ -754,9 +754,9 @@ describe('ColdRelay 4-origin E2E (local cluster)', () => {
 
       const ledger = (await page.locator('#ledger').textContent()) ?? '';
       for (const label of [
-        'Nordic BioVault · Confirm Hold',
-        'Meridian PharmaHub · Confirm Hold',
-        'CryoRoute Carrier · Book Dispatch',
+        'Confirm hold on Nordic BioVault',
+        'Confirm hold on Meridian PharmaHub',
+        'Book dispatch with CryoRoute Carrier',
       ]) {
         assert.ok(
           (await page.locator(`#ledger button:has-text("${label}")`).count()) === 1,
@@ -771,7 +771,7 @@ describe('ColdRelay 4-origin E2E (local cluster)', () => {
         nordic.popupUrl.startsWith(`${origins.nordic}/bridge/action-bridge.html`),
         `the Nordic window runs on ${origins.nordic}: ${nordic.popupUrl}`,
       );
-      assert.match(nordic.status, /^Confirmed · HOLD-NB-/, `Nordic hold code: ${nordic.status}`);
+      assert.match(nordic.status, /^Confirmed: HOLD-NB-/, `Nordic hold code: ${nordic.status}`);
 
       // Meridian hub hold, its own origin and its own code prefix.
       const meridian = await confirmPeerWrite(page, 'Meridian', 'Place this hold');
@@ -779,7 +779,7 @@ describe('ColdRelay 4-origin E2E (local cluster)', () => {
         meridian.popupUrl.startsWith(`${origins.meridian}/bridge/action-bridge.html`),
         `the Meridian window runs on ${origins.meridian}: ${meridian.popupUrl}`,
       );
-      assert.match(meridian.status, /^Confirmed · HOLD-MP-/, `Meridian hold code: ${meridian.status}`);
+      assert.match(meridian.status, /^Confirmed: HOLD-MP-/, `Meridian hold code: ${meridian.status}`);
 
       // CryoRoute carrier dispatch, its own origin and its own code prefix.
       const cryoroute = await confirmPeerWrite(page, 'CryoRoute', 'Book this dispatch');
@@ -787,16 +787,16 @@ describe('ColdRelay 4-origin E2E (local cluster)', () => {
         cryoroute.popupUrl.startsWith(`${origins.cryoroute}/bridge/action-bridge.html`),
         `the CryoRoute window runs on ${origins.cryoroute}: ${cryoroute.popupUrl}`,
       );
-      assert.match(cryoroute.status, /^Confirmed · DISPATCH-CR-/, `CryoRoute dispatch code: ${cryoroute.status}`);
+      assert.match(cryoroute.status, /^Confirmed: DISPATCH-CR-/, `CryoRoute dispatch code: ${cryoroute.status}`);
 
       // Refreshing the desk restores the receipt, every per-peer write button,
       // and the captured hold / dispatch references from coldrelay.desk.v1.
       await page.reload({ waitUntil: 'load' });
       await page.waitForSelector('#ledger .badge.verified', { timeout: 30000 });
       for (const label of [
-        'Nordic BioVault · Confirm Hold',
-        'Meridian PharmaHub · Confirm Hold',
-        'CryoRoute Carrier · Book Dispatch',
+        'Confirm hold on Nordic BioVault',
+        'Confirm hold on Meridian PharmaHub',
+        'Book dispatch with CryoRoute Carrier',
       ]) {
         assert.equal(
           await page.locator(`#ledger button:has-text("${label}")`).count(),
@@ -804,9 +804,9 @@ describe('ColdRelay 4-origin E2E (local cluster)', () => {
           `the restored ledger still shows one "${label}" button`,
         );
       }
-      assert.match(await peerStatus(page, 'Nordic'), /^Confirmed · HOLD-NB-/, 'the Nordic reference survives reload');
-      assert.match(await peerStatus(page, 'Meridian'), /^Confirmed · HOLD-MP-/, 'the Meridian reference survives reload');
-      assert.match(await peerStatus(page, 'CryoRoute'), /^Confirmed · DISPATCH-CR-/, 'the dispatch reference survives reload');
+      assert.match(await peerStatus(page, 'Nordic'), /^Confirmed: HOLD-NB-/, 'the Nordic reference survives reload');
+      assert.match(await peerStatus(page, 'Meridian'), /^Confirmed: HOLD-MP-/, 'the Meridian reference survives reload');
+      assert.match(await peerStatus(page, 'CryoRoute'), /^Confirmed: DISPATCH-CR-/, 'the dispatch reference survives reload');
 
       // A malformed persisted receipt is rendered as an invalid audit artifact,
       // not trusted and not allowed to break the ledger or peer-write controls.
@@ -1311,7 +1311,7 @@ describe('ColdRelay 4-origin E2E (local cluster)', () => {
 
       // 2) One real Nordic hold succeeds...
       const firstHold = await placeNordicHold(page);
-      assert.match(firstHold, /^Confirmed · HOLD-NB-/, 'the first hold lands');
+      assert.match(firstHold, /^Confirmed: HOLD-NB-/, 'the first hold lands');
       assert.equal(
         await page.locator('#ledger .peer-row:has-text("Nordic") button').first().isDisabled(),
         true,
@@ -1372,7 +1372,7 @@ describe('ColdRelay 4-origin E2E (local cluster)', () => {
       await runFederation(page, () => 'allow');
       await commitWinner(page);
       const firstStatus = await placeNordicHold(page);
-      assert.match(firstStatus, /^Confirmed · HOLD-NB-/, 'first Insulin Nordic hold succeeds');
+      assert.match(firstStatus, /^Confirmed: HOLD-NB-/, 'first Insulin Nordic hold succeeds');
 
       // 2) Switch to Rabies IG without resetting desk or peers, solve, and commit a second receipt.
       await page.click('#presets button:has-text("Rabies IG")');
@@ -1410,7 +1410,7 @@ describe('ColdRelay 4-origin E2E (local cluster)', () => {
           for (const row of card.querySelectorAll('.peer-row')) {
             if (!row.textContent.includes('Nordic')) continue;
             const status = row.querySelector('.peer-status')?.textContent ?? '';
-            if (/^Confirmed · HOLD-NB-/.test(status)) return true;
+            if (/^Confirmed: HOLD-NB-/.test(status)) return true;
           }
           return false;
         },
@@ -1537,7 +1537,7 @@ describe('ColdRelay 4-origin E2E (local cluster)', () => {
       await waitForNordicStatus(page, /cancelled/i);
       await page.waitForFunction(() => !document.querySelector('#reset').disabled, null, { timeout: 30000 });
 
-      assert.match(await placeNordicHold(page), /^Confirmed · HOLD-NB-/);
+      assert.match(await placeNordicHold(page), /^Confirmed: HOLD-NB-/);
 
       await page.click('#reset');
       assert.equal(await page.locator('#ns-msgs').evaluate((messages) => messages.childElementCount), 0);
@@ -1549,7 +1549,7 @@ describe('ColdRelay 4-origin E2E (local cluster)', () => {
       await page.waitForFunction(() => Boolean(globalThis.__coldrelayEngine), null, { timeout: 30000 });
       await runFederation(page, () => 'allow');
       await commitWinner(page);
-      assert.match(await placeNordicHold(page, 1), /^Confirmed · HOLD-NB-/);
+      assert.match(await placeNordicHold(page, 1), /^Confirmed: HOLD-NB-/);
     } finally {
       assert.deepEqual(signals.pageErrors, [], 'no page errors');
       assert.deepEqual(signals.corsCspErrors, [], 'no CORS/CSP console errors');

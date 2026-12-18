@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 
 import { assistantCollapsedFor } from '../src/lib/ui-mode.ts';
 import { formatBand, formatUsd } from '../src/lib/format.ts';
+import { temperatureBandSpan } from '../src/components/mandate-vault.ts';
 
 const read = (path) => readFileSync(new URL(path, import.meta.url), 'utf8');
 
@@ -16,7 +17,7 @@ const css = read('../src/styles/workbench.css');
 
 test('the first screen explains the product and the three-step flow', () => {
   assert.match(html, /class="stage-intro"/);
-  assert.match(html, /Four independent websites negotiate one cold-chain order in your browser\./);
+  assert.match(html, /Four independent websites negotiate one <span class="no-break">cold-chain<\/span> order in your browser\./);
   assert.match(html, /<ol class="stepper" aria-label="How ColdRelay works">/);
   assert.equal((html.match(/<span class="step-num"/g) ?? []).length, 3, 'the stepper has exactly three steps');
   assert.match(html, /Set the clinic mandate — private fields stay on this page</);
@@ -61,22 +62,37 @@ test('public UI labels are plain-language and the limitations are honest', () =>
   assert.match(mandateVault, /Sent to each peer via consent \(<140 chars\)/);
   assert.match(mandateVault, /Patient cohort note \(stays on this page\)/);
   assert.match(mandateVault, /cold-chain-rule/);
+  assert.match(mandateVault, /temp-gauge/);
+  assert.match(mandateVault, /temperatureBandSpan/);
   assert.match(mandateVault, /formatBand\(mandate\.requiredTempBand\)/);
   assert.match(paretoChart, /Rogue bid rejected by deterministic gates/);
   assert.match(paretoChart, /Declared-constraint checks only — does not attest supplier honesty; a lying peer with valid fields can win\./);
   assert.match(paretoChart, /Nash-style pick/);
   assert.match(paretoChart, /Nash-style pick: 1:1 buyer-vs-coalition score/);
   assert.match(paretoChart, /formatUsd\(/);
+  assert.match(paretoChart, /frontier-line/);
+  assert.match(paretoChart, /winner-guide/);
+  assert.match(paretoChart, /grid-line/);
   assert.match(css, /@font-face/);
-  assert.match(css, /IBM Plex Sans/);
+  assert.match(css, /Barlow Semi Condensed/);
+  assert.match(css, /Barlow"/);
   assert.match(css, /\.stage-intro\s*\{/);
   assert.match(css, /\.stepper\s*\{/);
   assert.match(css, /\.demo-controls\s*\{/);
   assert.match(css, /\.assistant-summary\s*\{/);
   assert.match(css, /\.lock-spec\s*\{/);
   assert.match(css, /\.cold-chain-rule\s*\{/);
+  assert.match(css, /\.temp-gauge\s*\{/);
   assert.match(css, /\.chart-band\s*\{/);
   assert.doesNotMatch(css, /font-style:\s*italic/);
+  assert.doesNotMatch(html, /class="eyebrow"/);
+  assert.equal(formatBand('2-8C'), '2–8 °C');
+});
+
+test('the cold-chain gauge spans the selected storage band on the −30..+25 °C scale', () => {
+  assert.deepEqual(temperatureBandSpan('2-8C'), { start: 58.18, width: 10.91 });
+  assert.deepEqual(temperatureBandSpan('-20C'), { start: 14.55, width: 7.27 });
+  assert.deepEqual(temperatureBandSpan('unknown'), { start: 58.18, width: 10.91 });
 });
 
 test('money and temperature-band formatting stay consistent across the workbench', () => {
