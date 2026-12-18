@@ -12,7 +12,7 @@ covers:
   - apps/coldrelay-desk/public/fonts/*
   - apps/coldrelay-desk/tests/ui-polish.test.mjs
   - tests/e2e/cross-origin.test.mjs
-last_verified: 2026-12-18
+last_verified: 2026-12-19
 ---
 
 **Back:** [00-overview](./00-overview.md)

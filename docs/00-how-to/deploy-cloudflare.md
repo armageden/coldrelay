@@ -6,7 +6,7 @@ covers:
   - scripts/smoke-flow2.mjs
   - scripts/capture-screenshots.mjs
   - scripts/verify-submission.mjs
-last_verified: 2026-12-18
+last_verified: 2026-12-19
 ---
 
 **Back:** [00-overview](./00-overview.md)
@@ -18,13 +18,13 @@ Each of the four origins is its own Cloudflare Pages project, built from its own
 `scripts/build-all.mjs` defaults to `local`.
 
 > **Current deployment.** All four Pages projects were rebuilt and deployed
-> from commit `398dd55` on `master`, with the unslop desk workbench (IBM Plex
-> Sans/Mono fonts, cool ink ramp, one teal accent, grouped USD, status-dot
-> ledger copy, cold-chain rule) plus the first-run hero/stepper and submission
-> gates. Post-deploy checks passed: three partner checks `OK`, production
-> screenshot capture (`$4,199.06` / `$1,388.92` / `+20 d`, five exact-size PNGs),
-> roots `200` / unknown paths `404`, desk CSP exact-peer `frame-src`, `/mcp`
-> initialize `200`, and a cross-origin sealed request `403`.
+> from commit `9187455` on `master`, with the cold-chain manifest desk
+> workbench (Barlow + Barlow Semi Condensed + Plex Mono, cold-room ground,
+> cobalt frontier, safety-orange winner, storage-band gauge, chart grid/skyline/
+> winner guides, updated ledger copy) and the docs-check v3.2 sync. Post-deploy
+> checks passed: three partner checks `OK`, production screenshot capture
+> (`$4,199.06` / `$1,388.92` / `+20 d`, five exact-size PNGs), roots `200` /
+> unknown paths `404`, exact-peer CSP `frame-src`, `/mcp` `200`, sealed GET `403`.
 
 ## Contents
 
