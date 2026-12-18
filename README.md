@@ -196,7 +196,9 @@ visitor-chosen BYOK routers), and each origin ships a static not-found page.
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+MIT — see [LICENSE](LICENSE). The desk's self-hosted IBM Plex fonts under
+`apps/coldrelay-desk/public/fonts/` are under the SIL Open Font License 1.1
+(see `apps/coldrelay-desk/public/fonts/OFL.txt`).
 
 `vendor/agentic-web/runtime/`, `vendor/agentic-web/scripts/`, and
 `vendor/agentic-web/templates/` come from
