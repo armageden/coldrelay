@@ -151,6 +151,7 @@ export function buildHeadersFile(allowedPeers = [], protocolName = 'nsdeploy', n
     ...PUBLIC_CORS_PATHS,
     `/.well-known/${protocolName}.json`,
     `/.well-known/${protocolName}-agent.json`,
+    '/.well-known/coldrelay-signing-key.json',
   ];
   if (networkJsonPath) {
     corsPaths.push(networkJsonPath);

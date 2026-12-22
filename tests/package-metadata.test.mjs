@@ -19,7 +19,8 @@ test('@open-agentic/multi-arbiter is publishable with the expected entry points'
   assert.ok(Array.isArray(pkg.keywords) && pkg.keywords.includes('open-agentic-web'));
 });
 
-test('the package README documents the registry install command', () => {
-  assert.match(readme, /npm install @open-agentic\/multi-arbiter/);
+test('the package README documents monorepo build honestly without dead npmjs claims', () => {
+  assert.match(readme, /npm --workspace @open-agentic\/multi-arbiter run build/);
+  assert.doesNotMatch(readme, /npm install @open-agentic\/multi-arbiter/);
   assert.match(readme, /Nash-style/);
 });

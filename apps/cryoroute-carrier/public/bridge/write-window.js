@@ -10,6 +10,17 @@
 
 import { CARRIER_NAME, createStore } from '../js/carrier-store.js';
 
+const USD_FORMAT = new Intl.NumberFormat('en-US', {
+  style: 'currency',
+  currency: 'USD',
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+});
+
+function formatUsd(value) {
+  return USD_FORMAT.format(Number(value));
+}
+
 export class WriteWindow {
   /** The only site allowed to book this dispatch, as an exact origin with the port. Never "*". */
   static CALLERS = ['__ORIGIN_DESK__'];
@@ -183,14 +194,19 @@ export class WriteWindow {
         `Transit hours: ${leg.transitHours} h`,
         `Predicted excursion hours: ${leg.predictedExcursionHours.toFixed(1)} h`,
       ] : []),
-      `Agreed freight: $${Number(request.agreedFreightUsd).toFixed(2)}`,
-      `Expected total: $${Number(request.expectedTotalUsd).toFixed(2)}`,
-      `Expected version: ${request.expectedVersion}`,
-      `Mandate hash: ${request.mandateHash}`,
+      `Agreed freight: ${formatUsd(request.agreedFreightUsd)}`,
+      `Expected total: ${formatUsd(request.expectedTotalUsd)}`,
     ];
     for (const line of lines) {
       card.append(WriteWindow.element('p', line));
     }
+    const meta = WriteWindow.element(
+      'p',
+      `Version ${request.expectedVersion} · Mandate ${request.mandateHash}`,
+      'meta',
+    );
+    meta.style.cssText = 'margin-top:12px;padding-top:10px;border-top:1px solid rgba(15,23,42,0.12);font-size:12px;opacity:0.7;overflow-wrap:anywhere;font-family:ui-monospace,SFMono-Regular,Menlo,monospace';
+    card.append(meta);
     return card;
   }
 
@@ -207,8 +223,37 @@ export class WriteWindow {
     return wrap;
   }
 
-  /** Re-check, commit the dispatch through the store, and show the code. */
-  static confirm(state, box) {
+  /** Request a same-origin Ed25519 attestation from the peer edge worker when available. */
+  static async requestAttestation(request, result) {
+    if (typeof fetch !== 'function' || typeof location === 'undefined' || !/^https?:/.test(location.origin)) {
+      return null;
+    }
+    try {
+      const response = await fetch(new URL('/api/sign-attestation', location.origin), {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-ColdRelay-Bridge': '1',
+        },
+        body: JSON.stringify({
+          kind: 'dispatch',
+          reference: result.dispatchCode,
+          legId: request.legId,
+          agreedFreightUsd: request.agreedFreightUsd,
+          mandateHash: request.mandateHash,
+          newVersion: result.newVersion,
+        }),
+      });
+      if (!response.ok) return null;
+      const body = await response.json();
+      return body?.ok && body?.attestation ? body.attestation : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** Re-check, commit the dispatch through the store, sign at edge when available, and show the code. */
+  static async confirm(state, box) {
     if (state.done) {
       return;
     }
@@ -223,10 +268,18 @@ export class WriteWindow {
       });
       return;
     }
+    const attestation = await WriteWindow.requestAttestation(state.request, result);
+    const sigNote = attestation ? ` Edge-signed with Ed25519 (${attestation.keyId}).` : '';
     box.replaceChildren(
-      WriteWindow.notice('Dispatch booked', `Your reference is ${result.dispatchCode}. This window can close now; the desk shows the same code.`),
+      WriteWindow.notice('Dispatch booked', `Your reference is ${result.dispatchCode}.${sigNote} This window can close now; the desk shows the same code.`),
     );
-    state.resolve({ ok: true, reference: result.dispatchCode, newVersion: result.newVersion, note: 'The visitor confirmed this dispatch on the carrier, which has now closed the window.' });
+    state.resolve({
+      ok: true,
+      reference: result.dispatchCode,
+      newVersion: result.newVersion,
+      ...(attestation ? { attestation } : {}),
+      note: 'The visitor confirmed this dispatch on the carrier, which has now closed the window.',
+    });
   }
 
   /** End without a dispatch after the visitor clicks Cancel. */

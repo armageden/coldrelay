@@ -16,11 +16,8 @@ code runs in a Web Worker, a Cloudflare Pages origin, or `node --test`.
 
 ## Install & build
 
-```bash
-npm install @open-agentic/multi-arbiter
-```
-
-For this monorepo's development build:
+Until `@open-agentic/multi-arbiter` is published to npmjs.org, build it directly
+from this monorepo:
 
 ```bash
 npm install
@@ -113,6 +110,8 @@ authenticity proof, peer countersignature, or proof that a peer accepted the wri
 - `solveCoalitions(mandate, suppliers, carriers): SolverResult`
 - `sealCoalitionReceipt(payload): Promise<SignedReceipt>`
 - `verifyCoalitionReceipt(receipt, options?): Promise<{ valid: boolean; reason?: string }>`
+- `verifyPeerAttestation(attestation, publicKeyJwk, options?): Promise<{ valid: boolean; reason?: string }>`
+- `buildProofBundle(receipt, peerAttestations?, exportedAt?): ColdRelayProofBundle`
 - `COLDCHAIN_CATALOG: Record<SkuId, CatalogSku>` (4 WHO/CDC-grounded SKUs)
 - `CATALOG_SKUS: SkuId[]`
 - `isCatalogSku(id: string): id is SkuId`

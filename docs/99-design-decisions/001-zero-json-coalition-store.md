@@ -10,7 +10,7 @@ symbols:
   - CoalitionStore
   - solveCoalitions
   - buildSanitizedPeerRequest
-last_verified: 2026-12-18
+last_verified: 2026-12-21
 ---
 
 **Back:** [00-overview](./00-overview.md)
@@ -117,6 +117,8 @@ confidentiality from the provider. See `README.md` for the full boundary.
   Persisted desk versions must be non-negative integers; invalid versions reset
   to `1`. Receipts are self-signed local integrity seals; a fresh-key re-sign still
   verifies, so they are not authenticity proofs or peer countersignatures.
+  Peer-signed Ed25519 attestations captured on peer confirmation popups are
+  persisted on `peerWrites` and exported floor-free via `buildProofBundle`.
 - Receipt sealing and verification require every unit, freight, line, computed,
   and total cent value to be a `Number.isSafeInteger`, so an overflowing
   `unitCents * units` can never seal.

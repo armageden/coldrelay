@@ -1,9 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
-import { readConfig, redact, resolveModelChain, runModelChain } from '../scripts/smoke-flow2.mjs';
+import { extractReviewLots, readConfig, redact, resolveModelChain, runModelChain } from '../scripts/smoke-flow2.mjs';
 
 const SCRIPT = fileURLToPath(new URL('../scripts/smoke-flow2.mjs', import.meta.url));
 
@@ -128,4 +129,18 @@ test('the CLI runs only when invoked directly and exits 2 with usage when the ke
   assert.match(run.stderr, /COLDRELAY_LLM_FALLBACK_MODELS/);
   assert.match(run.stderr, /COLDRELAY_IGNORE_HTTPS_ERRORS/);
   assert.doesNotMatch(run.stderr, /step-3\.5-flash/);
+});
+
+test('reviewTotal regex keeps comma-formatted USD totals intact', () => {
+  const source = readFileSync(SCRIPT, 'utf8');
+  const match = source.match(/summary\.reviewTotal\s*=\s*dialogText\.match\((\/.+\/)\)/);
+  assert.ok(match, 'expected reviewTotal regex in smoke-flow2.mjs');
+  const regex = new RegExp(match[1].slice(1, -1));
+  assert.equal('Total $4,199.06 for split coalition'.match(regex)?.[0], '$4,199.06');
+  assert.equal('Total $600.00'.match(regex)?.[0], '$600.00');
+});
+
+test('extractReviewLots parses every lot row without adjacent label bleed', () => {
+  assert.deepEqual(extractReviewLots('250x NB-INS-01, 150x MP-INS-01'), ['250x NB-INS-01', '150x MP-INS-01']);
+  assert.deepEqual(extractReviewLots('Lots250x NB-INS-01, 150x MP-INS-01'), ['250x NB-INS-01', '150x MP-INS-01']);
 });

@@ -109,13 +109,18 @@ browser-local SHA-256 + ephemeral ECDSA P-256 self-signed integrity proofs.
 
 ## Reusable package
 
+`@open-agentic/multi-arbiter` lives in `packages/multi-arbiter` (zero dependencies,
+MIT-licensed, publish-ready). Until it is published to npmjs.org, consume it from
+this repository:
+
 ```bash
-npm install @open-agentic/multi-arbiter
+npm --workspace @open-agentic/multi-arbiter run build
 ```
 
-The package exports the solver, gates, catalog, and receipt verification; see
-[packages/multi-arbiter/README.md](packages/multi-arbiter/README.md) for the API
-and contract. The desk consumes the same source through `public/vendor/multi-arbiter`.
+It exports the solver, gates, catalog, receipt verification, Ed25519 peer
+attestation verification (`verifyPeerAttestation`), and portable proof export
+(`buildProofBundle`); see [packages/multi-arbiter/README.md](packages/multi-arbiter/README.md).
+The desk consumes the same source through `public/vendor/multi-arbiter`.
 
 ## Two ways to run the desk
 
@@ -146,9 +151,15 @@ and contract. The desk consumes the same source through `public/vendor/multi-arb
 - **Deterministic gates do not attest honesty.** They check declared
   constraints; a lying peer with valid fields can win. The rogue-bid toggle is a
   local Zero-Key fixture demo, not a live malicious-peer or LLM red-team defense.
-- **Receipts are local integrity proofs.** The public key is embedded, so anyone
-  with state access can replace and re-sign; receipts are not peer
-  countersignatures, authenticity proofs, or proof of acceptance.
+- **Receipts and peer attestations.** The desk seals a local self-signed
+  ECDSA P-256 integrity receipt (with a 1-click `+1¢` tamper test and portable
+  proof JSON export). On production Cloudflare Pages, each peer edge worker also
+  signs confirmed holds/dispatches with its origin-scoped **Ed25519** key
+  (`SIGNING_KEY_JWK` secret), publishing the public JWK at
+  `/.well-known/coldrelay-signing-key.json`. Because Cloudflare Pages workers
+  are stateless and demo stock lives in browser `localStorage`, those signatures
+  prove origin authenticity of the attested terms — not a global distributed
+  stock lock across two browsers.
 - **Demo data.** Inventories and lanes are fixtures; the openFDA box is an
   informational signal, not clinical guidance or available stock.
 

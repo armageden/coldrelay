@@ -1,4 +1,4 @@
-import type { ReceiptPayload, ReceiptVerification, ReceiptVerificationOptions, SignedReceipt } from './types.js';
+import type { ColdRelayProofBundle, PeerAttestation, PeerAttestationOptions, ReceiptPayload, ReceiptVerification, ReceiptVerificationOptions, SignedReceipt } from './types.js';
 /** Deterministic JSON: object keys sorted recursively so hashing is stable. */
 export declare function canonicalJson(value: unknown): string;
 /** SHA-256 of a UTF-8 string, as lowercase hex. Uses `globalThis.crypto.subtle`. */
@@ -17,3 +17,14 @@ export declare function sealCoalitionReceipt(payload: ReceiptPayload): Promise<S
  * cryptographic audit of an expired artifact.
  */
 export declare function verifyCoalitionReceipt(receipt: SignedReceipt, options?: ReceiptVerificationOptions): Promise<ReceiptVerification>;
+/**
+ * Verify a peer origin's Ed25519-signed attestation against its published public JWK.
+ * Fails closed on wrong algorithm, private JWK material, origin mismatch, sealed reserve
+ * keys, tampered payload, expired `expiresAt`, or invalid WebCrypto signature.
+ */
+export declare function verifyPeerAttestation(attestation: PeerAttestation, publicKeyJwk: JsonWebKey, options?: PeerAttestationOptions): Promise<ReceiptVerification>;
+/**
+ * Assemble a portable, floor-free JSON proof bundle containing the desk receipt and
+ * any peer-signed Ed25519 attestations captured on the peer origins.
+ */
+export declare function buildProofBundle(receipt: SignedReceipt, peerAttestations?: ColdRelayProofBundle['peerAttestations'], exportedAt?: string): ColdRelayProofBundle;

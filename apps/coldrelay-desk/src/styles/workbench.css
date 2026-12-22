@@ -300,18 +300,18 @@ button.ghost:hover:not(:disabled) {
   border: 1px solid var(--line);
   border-top: 3px solid var(--cobalt);
   border-radius: 5px;
-  padding: 16px 20px 16px;
+  padding: 13px 18px 12px;
   min-width: 0;
 }
 
 .stage-intro h2 {
-  margin: 0 0 14px;
+  margin: 0 0 10px;
   font-family: var(--font-display);
-  font-size: 28px;
+  font-size: 24px;
   font-weight: 600;
-  line-height: 1.16;
+  line-height: 1.15;
   letter-spacing: -0.005em;
-  max-width: 38ch;
+  max-width: 44ch;
   text-wrap: balance;
 }
 
@@ -709,6 +709,23 @@ strong {
   opacity: 0.8;
 }
 
+.fda-shortage-btn {
+  margin-top: 8px;
+  width: 100%;
+  border: 1px solid rgba(27, 93, 133, 0.35);
+  background: var(--cobalt-tint);
+  color: var(--cobalt-ink);
+  border-radius: 3px;
+  padding: 5px 8px;
+  font: 500 12px/1.25 var(--font-sans);
+  cursor: pointer;
+}
+
+.fda-shortage-btn:hover {
+  background: var(--cobalt);
+  color: #ffffff;
+}
+
 .fda-signal-note {
   margin: 8px 0 0;
   color: var(--muted);
@@ -800,10 +817,62 @@ strong {
   white-space: nowrap;
 }
 
+.pareto-kpi-strip {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.kpi-cell {
+  background: var(--raised);
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  padding: 7px 10px;
+  min-width: 0;
+}
+
+.kpi-cell.kpi-orange {
+  background: var(--orange-tint);
+  border-color: rgba(200, 81, 27, 0.3);
+}
+
+.kpi-cell.kpi-green {
+  background: #edf6f0;
+  border-color: rgba(45, 122, 75, 0.3);
+}
+
+.kpi-label {
+  display: block;
+  font-size: 11px;
+  color: var(--muted);
+  line-height: 1.2;
+}
+
+.kpi-value {
+  display: block;
+  margin-top: 2px;
+  font-family: var(--font-display);
+  font-size: 17px;
+  font-weight: 600;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+}
+
+.kpi-cell.kpi-orange .kpi-value {
+  color: var(--orange-ink);
+}
+
+.kpi-cell.kpi-green .kpi-value {
+  color: var(--green-ink);
+}
+
 .pareto-svg {
   display: block;
   width: 100%;
   height: auto;
+  max-height: 310px;
 }
 
 .grid-line {
@@ -841,14 +910,14 @@ strong {
 .axis-label {
   fill: var(--secondary);
   font-family: var(--font-sans);
-  font-size: 11.5px;
+  font-size: 12.5px;
   font-weight: 500;
 }
 
 .axis-tick {
   fill: var(--muted);
   font-family: var(--font-mono);
-  font-size: 10.5px;
+  font-size: 11.5px;
 }
 
 .dot {
@@ -1039,7 +1108,8 @@ strong {
 
 .cta-row {
   display: flex;
-  gap: 8px;
+  align-items: center;
+  gap: 8px 12px;
   flex-wrap: wrap;
 }
 
@@ -1212,6 +1282,73 @@ button.ghost:active:not(:disabled) {
   overflow-wrap: anywhere;
 }
 
+.ledger-line.ledger-plan {
+  color: var(--ink);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.digest-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 6px 0;
+}
+
+.digest-row .digest {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ledger-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 8px 0 4px;
+}
+
+.ledger-mini-btn {
+  flex: 0 0 auto;
+  border: 1px solid var(--line-strong);
+  background: var(--card);
+  color: var(--secondary);
+  border-radius: 3px;
+  padding: 4px 8px;
+  font: 500 11.5px/1.2 var(--font-sans);
+  cursor: pointer;
+}
+
+.ledger-mini-btn:hover {
+  background: var(--raised);
+  color: var(--ink);
+}
+
+.ledger-mini-btn.is-active {
+  background: #fbeeec;
+  border-color: rgba(173, 42, 32, 0.45);
+  color: var(--crimson);
+}
+
+.peer-sig-badge {
+  flex: 1 0 100%;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  line-height: 1.3;
+  color: var(--muted);
+}
+
+.peer-sig-badge.verified {
+  color: var(--green-ink);
+}
+
+.peer-sig-badge.invalid {
+  color: var(--crimson);
+}
+
 .ledger-line.digest,
 .digest {
   margin: 6px 0;
@@ -1307,10 +1444,23 @@ button.ghost:active:not(:disabled) {
 
 /* ------------------------------ assistant ----------------------------- */
 
-.assistant-note {
+.assistant-privacy-details {
+  margin-bottom: 8px;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.assistant-privacy-details summary {
+  cursor: pointer;
+  font-weight: 500;
   color: var(--secondary);
-  font-size: 12px;
-  line-height: 1.5;
+}
+
+.assistant-note {
+  margin: 6px 0 0;
+  color: var(--secondary);
+  font-size: 11.5px;
+  line-height: 1.45;
 }
 
 .assistant-summary {

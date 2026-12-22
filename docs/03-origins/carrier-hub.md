@@ -13,7 +13,7 @@ covers:
   - apps/cryoroute-carrier/app.js
   - apps/cryoroute-carrier/styles.css
   - apps/cryoroute-carrier/tests/carrier.test.mjs
-last_verified: 2026-12-18
+last_verified: 2026-12-21
 ---
 
 **Back:** [00-overview](./00-overview.md)
@@ -73,7 +73,12 @@ Registered by `BridgeActions.registerActions` in
   queries same-origin `/api/sealed-routes` first and uses the finite local floor
   only after `404`; other failures fail closed. The edge request carries
   `X-ColdRelay-Bridge: 1`, and the resolved value is passed to `checkDispatch` as
-  `resolvedFloor`.
+  `resolvedFloor`. On confirmation, it requests a same-origin Ed25519 dispatch
+  attestation via `POST /api/sign-attestation` (signed with `env.SIGNING_KEY_JWK`
+  and verifiable via `GET /.well-known/coldrelay-signing-key.json`), omitting it
+  cleanly only when the endpoint is unavailable (`404` local dev). Both
+  `apps/cryoroute-carrier/public/bridge/write-window.js` and
+  `apps/cryoroute-carrier/app.js` format USD with `Intl.NumberFormat`.
 - `reset_demo_state({})` — desk-only administrative reset identical to the hub action,
   restoring lanes, dispatches, and version 1 through the hidden bridge. It is not in
   `actions.agentTools`.

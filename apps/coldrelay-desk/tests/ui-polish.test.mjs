@@ -109,3 +109,17 @@ test('assistantCollapsedFor only collapses the panel when no key is connected', 
   assert.equal(assistantCollapsedFor('present'), false);
   assert.equal(assistantCollapsedFor(undefined), false);
 });
+
+test('CTAs sit above the Pareto chart and ledger exposes tamper test, proof export, and FDA shortage action', () => {
+  const ctaIndex = html.indexOf('class="cta-row"');
+  const paretoIndex = html.indexOf('id="pareto"');
+  assert.ok(ctaIndex > 0 && paretoIndex > ctaIndex, 'CTAs must render above the Pareto chart for 1440×900 above-the-fold visibility');
+  assert.match(html, /class="assistant-privacy-details"/);
+  assert.match(paretoChart, /pareto-kpi-strip/);
+  assert.match(mandateVault, /Apply shortage weights/);
+  const ledger = read('../src/components/receipt-ledger.ts');
+  assert.match(ledger, /Test Tamper \(\+1¢\)/);
+  assert.match(ledger, /Download Proof JSON/);
+  assert.match(ledger, /verifyPeerAttestation/);
+  assert.match(ledger, /buildProofBundle/);
+});

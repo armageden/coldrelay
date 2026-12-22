@@ -26,7 +26,7 @@ symbols:
   - hasInFlightWrites
   - writeMatchesReceipt
   - writesMatchReceipt
-last_verified: 2026-12-18
+last_verified: 2026-12-21
 ---
 
 **Back:** [00-overview](./00-overview.md)
@@ -168,11 +168,13 @@ non-negative with an exact sum of 1 for adversarial decimal inputs.
   versions. Any mismatch in the bound fields paints the tampered badge and
   disables every `.peer-button`; the click handler re-checks binding plus live
   expiry/signature before `openWindow(write)`.
-- **Persistent peer writes.** `coldrelay.desk.v1` stores mandate/version,
+- **Persistent peer writes & attestations.** `coldrelay.desk.v1` stores mandate/version,
   receipts, `peerWrites`, and `knownPeerVersions`. `recordPeerWriteResult` keeps
-  unconfirmed outcomes and captured references; confirmed writes stay immutable
-  and disabled; detached results still advance `knownPeerVersions`; and an
-  `outcome unknown` refusal never rewrites `expectedVersion` (invalid versions reset to `1`).
+  unconfirmed outcomes, captured references, and validated Ed25519 peer
+  `attestation` objects when returned by a peer edge worker; confirmed writes
+  stay immutable and disabled; detached results still advance
+  `knownPeerVersions`; and an `outcome unknown` refusal never rewrites
+  `expectedVersion` (invalid versions reset to `1`).
 - **Four-origin reset.** Desk Reset Demo clears desk state and calls each peer's
   `reset_demo_state` administrative bridge action through its hidden bridge; success
   reports all four origins reset, while failures list only the unreachable peer links.

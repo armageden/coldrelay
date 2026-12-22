@@ -3,6 +3,17 @@
 
 import { CARRIER_NAME, STORAGE_KEY, store } from './js/carrier-store.js';
 
+const USD_FORMAT = new Intl.NumberFormat('en-US', {
+  style: 'currency',
+  currency: 'USD',
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+});
+
+function formatUsd(value) {
+  return USD_FORMAT.format(Number(value));
+}
+
 export class App {
   /** The page's store, shared with site-actions.js through one module URL. */
   static store = store;
@@ -34,7 +45,7 @@ export class App {
         lane.legId,
         lane.hubsCovered.join(' + '),
         lane.kind,
-        `$${lane.freightListUsd.toFixed(2)}`,
+        formatUsd(lane.freightListUsd),
         `${lane.transitHours} h`,
         lane.tempBandSupported.join(', '),
         `${lane.predictedExcursionHours.toFixed(1)} h`,
@@ -64,7 +75,7 @@ export class App {
     }
     for (const dispatch of state.dispatches) {
       const item = document.createElement('li');
-      item.textContent = `${dispatch.dispatchCode}: ${dispatch.legId} ($${dispatch.agreedFreightUsd.toFixed(2)})`;
+      item.textContent = `${dispatch.dispatchCode}: ${dispatch.legId} (${formatUsd(dispatch.agreedFreightUsd)})`;
       list.append(item);
     }
   }

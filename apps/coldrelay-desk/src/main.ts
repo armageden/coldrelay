@@ -59,6 +59,13 @@ let commitRunning = false;
 type ColdchainCatalogEntry = { maxExcursionHours: number; tempBand: string };
 let coldchainCatalog: Record<string, ColdchainCatalogEntry | undefined> = {};
 
+function applyShortageWeights(): void {
+  if (arbiterRunning || resetting) return;
+  desk.setMandate({ wCost: 0.25, wFreshness: 0.35, wSpeed: 0.25, wThermal: 0.15 });
+  setStatus('Applied FDA shortage urgency weights (freshness 0.35, speed 0.25). Re-run the arbiter to re-solve.');
+  render();
+}
+
 function refreshFdaSignal(sku: string): void {
   if (sku === lastFdaSku) return;
   lastFdaSku = sku;
@@ -68,7 +75,7 @@ function refreshFdaSignal(sku: string): void {
       currentFdaSignal = signal;
       // Update the existing signal without replacing the vault or dropping focus.
       const vault = el('vault');
-      if (!updateFdaSignal(vault, currentFdaSignal)) {
+      if (!updateFdaSignal(vault, currentFdaSignal, applyShortageWeights)) {
         renderMandateVault(vault, desk, buildSanitizedPeerRequest, coldchainCatalog, render, currentFdaSignal, syncCommitButton);
       }
     }

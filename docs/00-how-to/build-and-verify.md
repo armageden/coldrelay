@@ -14,7 +14,7 @@ symbols:
   - stripClientReserves
   - verifyRuntimeIntegrity
   - buildClusterSpecs
-last_verified: 2026-12-18
+last_verified: 2026-12-22
 ---
 
 **Back:** [00-overview](./00-overview.md)
@@ -95,7 +95,8 @@ Cloudflare Pages site and check it against the Open Agentic Web profile.
   assistant stays collapsed until a run opens it for consent.
 - `scripts/capture-screenshots.mjs` drives the real Insulin flow at 1440×900 and
   390×844, asserts the verified grouped numbers (`$4,199.06` / `$1,388.92` /
-  `+20 d`) and zero console/page errors, and writes five exact-viewport PNGs into
+  `+20 d`) and zero console/page errors, waits for the peer confirmation
+  popup's stylesheet before capturing, and writes five exact-viewport PNGs into
   `assets/screenshots/`. `scripts/verify-submission.mjs` parses the Devpost
   paste block, validates PNG IHDR sizes, probes the demo video with `ffprobe`
   for audio and duration, and validates the Otari fields.

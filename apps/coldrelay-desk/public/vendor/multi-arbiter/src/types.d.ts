@@ -179,3 +179,32 @@ export interface ReceiptVerification {
     valid: boolean;
     reason?: string;
 }
+/** A server-issued Ed25519 attestation signed by a peer origin's edge worker key. */
+export interface PeerAttestation {
+    algorithm: 'Ed25519';
+    keyId: string;
+    origin: string;
+    payload: Record<string, unknown>;
+    signatureBase64: string;
+}
+/** Options for verifying a peer-signed Ed25519 attestation. */
+export interface PeerAttestationOptions {
+    /** Exact expected origin (`https://<peer>.pages.dev`); fails closed on mismatch. */
+    expectedOrigin?: string;
+    /** Verification clock override; useful for deterministic tests. */
+    now?: number | string | Date;
+    /** Whether an expired attestation is invalid. Defaults to true. */
+    requireUnexpired?: boolean;
+}
+/** Portable, floor-free proof bundle containing the desk receipt and peer attestations. */
+export interface ColdRelayProofBundle {
+    format: 'coldrelay-proof-bundle/v1';
+    exportedAt: string;
+    receipt: SignedReceipt;
+    peerAttestations: Array<{
+        peerRole: string;
+        reference: string;
+        signingKeyUrl: string;
+        attestation: PeerAttestation;
+    }>;
+}

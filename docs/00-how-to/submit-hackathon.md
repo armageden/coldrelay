@@ -85,13 +85,13 @@ Paste this block into the Devpost text description after the checklist is done:
 - `@open-agentic/multi-arbiter` applies ten fail-closed gates, solves solo and split-lot coalitions across four objectives, and returns the 4D Pareto frontier with the Nash-style pick.
 - The desk seals a browser-local WebCrypto SHA-256 + ephemeral ECDSA P-256 integrity receipt; each hold (`HOLD-NB-*`, `HOLD-MP-*`, `DISPATCH-CR-*`) is confirmed in a window on the peer's own origin.
 
-**Open Agentic Web fit.** Each origin serves a public agent manifest and network JSON (`/coldrelay_desk.network.json`), a browser runtime, and a cross-origin action bridge; buyer-private fields use `sly_data`, and all three peers expose a public, CORS-enabled, read-only stateless POST JSON-RPC `/mcp` endpoint for catalogs and lanes with zero reserve floors. ColdRelay Desk is listed in the upstream `agentic-websites` table (PR #185, merged 2026-12-10), and the solver ships as the MIT-licensed `@open-agentic/multi-arbiter` package (`npm install @open-agentic/multi-arbiter`).
+**Open Agentic Web fit.** Each origin serves a public agent manifest and network JSON (`/coldrelay_desk.network.json`), a browser runtime, and a cross-origin action bridge; buyer-private fields use `sly_data`, all three peers expose a public, CORS-enabled, read-only stateless POST JSON-RPC `/mcp` endpoint for catalogs and lanes with zero reserve floors, and each peer edge worker signs confirmed hold/dispatch attestations with its own Ed25519 key (`/.well-known/coldrelay-signing-key.json`). ColdRelay Desk is listed in the upstream `agentic-websites` table (PR #185, merged 2026-12-10), and the zero-dependency solver ships in the repo as `@open-agentic/multi-arbiter` (MIT).
 
 **The arbiter.** The frontier spans landed cost, delivered shelf-life, transit time, and thermal safety margin. The Nash-style pick is a 1:1 buyer-vs-coalition score (buyer utility × coalition surplus), not a multi-party Nash product. Search is bounded and heuristic (10% unit steps, lot caps, budget boundaries; all integer splits for 32 units or fewer), not an exhaustive global optimum. A solve is infeasible unless at least one coalition clears all ten gates.
 
 **Impact and reuse.** On the Insulin preset the coalition saves $1,388.92 (24.9%) and delivers 20 extra days of shelf-life versus the best single hub while replacing two trips with one milk-run. The reusable solver, public `/mcp` endpoints, and MIT license let other procurement or logistics sites adopt the same broker-free negotiation layer; the next step is a pilot with a clinic network or group purchasing organization.
 
-**Scope & limitations.** Receipts are local self-signed integrity proofs, not peer countersignatures or proof of acceptance. Reserve floors are demo fixtures; "sealed" describes a browser boundary, not cryptographic secrecy. Deterministic gates check declared constraints and do not attest supplier honesty; peer content is untrusted. In the optional BYOK Flow 2, the chosen provider receives chat, tool calls, and mandate values, while peer reads are sanitized.
+**Scope & limitations.** Desk receipts are local self-signed integrity proofs with a 1-click `+1¢` tamper test and portable floor-free JSON export; production peer confirmations also carry edge-signed Ed25519 attestations verified against each peer's `/.well-known/coldrelay-signing-key.json` (origin authenticity, not a distributed stock lock across two browsers). Reserve floors are demo fixtures; "sealed" describes a browser boundary, not cryptographic secrecy. Deterministic gates check declared constraints and do not attest supplier honesty; peer content is untrusted. In the optional BYOK Flow 2, the chosen provider receives chat, tool calls, and mandate values, while peer reads are sanitized.
 
 **Demo video:** [YOUTUBE_DEMO_URL]
 **Screenshots:** attached (workbench, consent card, peer write window, receipt ledger, mobile).
@@ -126,9 +126,12 @@ Repo-only evidence (not part of the Devpost paste block):
   roots returned `200` with `404` for unknown paths, desk CSP kept exact-peer
   `frame-src`, `/mcp` initialize returned `200`, and a cross-origin sealed GET
   returned `403`.
-- Flow 2 status: pending a live provider key in this pass. Run the smoke test in
-  [Deploy to Cloudflare Pages](./deploy-cloudflare.md) against the deployed desk
-  and record the tested model and date before submission.
+- Flow 2 status: passed live against `https://coldrelay-desk.pages.dev` via
+  Token Harbor (`https://tokenharbor.ai/v1`, `deepseek-v4.1-flash:free`) on
+  2026-12-22 (`ok: true`, all 3 peer consents sanitized under 140 chars,
+  `reviewTotal: "$4,199.06"`, verified receipt, 3 peer confirm buttons, zero
+  page/ColdRelay CORS/CSP errors). Default Otari router test and feedback remain
+  pending an Otari key.
 
 ## Demo video script
 

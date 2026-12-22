@@ -7,10 +7,12 @@ symbols:
   - solveCoalitions
   - sealCoalitionReceipt
   - verifyCoalitionReceipt
+  - verifyPeerAttestation
+  - buildProofBundle
   - COLDCHAIN_CATALOG
   - NASH_ALPHA
   - SOLVER_LIMITS
-last_verified: 2026-12-17
+last_verified: 2026-12-21
 ---
 
 **Back:** [00-overview](./00-overview.md)
@@ -188,6 +190,7 @@ call returns the 4D non-dominated frontier plus the Nash-optimal winner.
   inside the receipt); anyone with state access can replace the payload and re-sign
   with a fresh key so verification still passes. It is not an authenticity proof, a
   peer countersignature, or proof of peer acceptance.
+- **Peer Ed25519 attestations & proof bundles.** `verifyPeerAttestation(attestation, publicKeyJwk, options?)` verifies server-issued Ed25519 attestations from each peer origin's `/.well-known/coldrelay-signing-key.json`, rejecting private JWK fields (`d`), sealed reserve keys, origin mismatch, tampered bytes, and expiry. `buildProofBundle(receipt, peerAttestations?, exportedAt?)` exports a portable, strictly floor-free `coldrelay-proof-bundle/v1` JSON artifact.
 
 ## Verified preset integration numbers
 

@@ -1,4 +1,7 @@
 import type {
+  ColdRelayProofBundle,
+  PeerAttestation,
+  PeerAttestationOptions,
   ReceiptPayload,
   ReceiptVerification,
   ReceiptVerificationOptions,
@@ -386,4 +389,170 @@ export async function verifyCoalitionReceipt(
     return invalid('receipt expired');
   }
   return { valid: true };
+}
+
+const RESERVED_FLOOR_KEYS = new Set(['floorUnitPrice', 'freightFloorUsd']);
+
+function containsSealedFloorKey(value: unknown, seen = new WeakSet<object>()): boolean {
+  if (!value || typeof value !== 'object') return false;
+  if (seen.has(value)) return false;
+  seen.add(value);
+  if (Array.isArray(value)) return value.some((item) => containsSealedFloorKey(item, seen));
+  const record = value as Record<string, unknown>;
+  for (const key of Object.keys(record)) {
+    if (RESERVED_FLOOR_KEYS.has(key)) return true;
+    if (containsSealedFloorKey(record[key], seen)) return true;
+  }
+  return false;
+}
+
+function isValidEd25519PublicJwk(jwk: JsonWebKey | null | undefined): jwk is JsonWebKey {
+  if (!jwk || typeof jwk !== 'object' || Array.isArray(jwk)) return false;
+  if (jwk.kty !== 'OKP' || jwk.crv !== 'Ed25519') return false;
+  if (typeof jwk.x !== 'string' || jwk.x.length === 0) return false;
+  if ('d' in jwk && jwk.d !== undefined) return false;
+  return true;
+}
+
+function normalizeExactOrigin(value: unknown): string | null {
+  if (typeof value !== 'string' || value.trim() === '') return null;
+  try {
+    return new URL(value).origin;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Verify a peer origin's Ed25519-signed attestation against its published public JWK.
+ * Fails closed on wrong algorithm, private JWK material, origin mismatch, sealed reserve
+ * keys, tampered payload, expired `expiresAt`, or invalid WebCrypto signature.
+ */
+export async function verifyPeerAttestation(
+  attestation: PeerAttestation,
+  publicKeyJwk: JsonWebKey,
+  options: PeerAttestationOptions = {},
+): Promise<ReceiptVerification> {
+  const opts = options && typeof options === 'object' ? options : {};
+  if (!attestation || typeof attestation !== 'object') {
+    return invalid('missing attestation');
+  }
+  if (attestation.algorithm !== 'Ed25519') {
+    return invalid('unsupported attestation algorithm');
+  }
+  if (typeof attestation.keyId !== 'string' || attestation.keyId.trim() === '') {
+    return invalid('missing attestation keyId');
+  }
+  const attOrigin = normalizeExactOrigin(attestation.origin);
+  if (!attOrigin) {
+    return invalid('invalid attestation origin');
+  }
+  if (opts.expectedOrigin !== undefined) {
+    const expected = normalizeExactOrigin(opts.expectedOrigin);
+    if (!expected || attOrigin !== expected) {
+      return invalid('attestation origin mismatch');
+    }
+  }
+  const payload = attestation.payload;
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+    return invalid('missing attestation payload');
+  }
+  const payloadOrigin = normalizeExactOrigin(payload.origin);
+  if (payloadOrigin !== attOrigin) {
+    return invalid('attestation payload origin mismatch');
+  }
+  if (containsSealedFloorKey(payload)) {
+    return invalid('attestation payload must not contain sealed reserves');
+  }
+  if (!isValidEd25519PublicJwk(publicKeyJwk)) {
+    return invalid('invalid Ed25519 public key JWK');
+  }
+  if (typeof attestation.signatureBase64 !== 'string' || attestation.signatureBase64.length === 0) {
+    return invalid('missing attestation signature');
+  }
+
+  let expiresAtMs: number | null = null;
+  if (Object.hasOwn(payload, 'expiresAt')) {
+    if (typeof payload.expiresAt !== 'string' || !isValidIsoCalendarTimestamp(payload.expiresAt)) {
+      return invalid('expiresAt is not a valid ISO timestamp');
+    }
+    expiresAtMs = Date.parse(payload.expiresAt);
+    if (!Number.isFinite(expiresAtMs)) {
+      return invalid('expiresAt is not a valid ISO timestamp');
+    }
+  }
+  const nowMs = verificationClock(opts.now);
+  if (!Number.isFinite(nowMs)) {
+    return invalid('invalid verification clock');
+  }
+
+  let canonical: string;
+  try {
+    canonical = canonicalJson(payload);
+  } catch {
+    return invalid('attestation payload could not be canonicalized');
+  }
+
+  let signature: Uint8Array<ArrayBuffer>;
+  try {
+    signature = base64ToBytes(attestation.signatureBase64);
+  } catch {
+    return invalid('attestation signature is not valid base64');
+  }
+
+  let publicKey: CryptoKey;
+  try {
+    publicKey = await globalThis.crypto.subtle.importKey(
+      'jwk',
+      { kty: 'OKP', crv: 'Ed25519', x: publicKeyJwk.x },
+      { name: 'Ed25519' },
+      false,
+      ['verify'],
+    );
+  } catch {
+    return invalid('Ed25519 public key JWK could not be imported');
+  }
+
+  let ok: boolean;
+  try {
+    ok = await globalThis.crypto.subtle.verify(
+      { name: 'Ed25519' },
+      publicKey,
+      signature,
+      encoder.encode(canonical),
+    );
+  } catch {
+    return invalid('Ed25519 signature verification failed');
+  }
+  if (!ok) {
+    return invalid('signature mismatch');
+  }
+  if (expiresAtMs !== null && opts.requireUnexpired !== false && expiresAtMs <= nowMs) {
+    return invalid('attestation expired');
+  }
+  return { valid: true };
+}
+
+/**
+ * Assemble a portable, floor-free JSON proof bundle containing the desk receipt and
+ * any peer-signed Ed25519 attestations captured on the peer origins.
+ */
+export function buildProofBundle(
+  receipt: SignedReceipt,
+  peerAttestations: ColdRelayProofBundle['peerAttestations'] = [],
+  exportedAt = new Date().toISOString(),
+): ColdRelayProofBundle {
+  if (!hasValidPayloadShape(receipt?.payload)) {
+    throw new Error('cannot export proof bundle: invalid receipt payload');
+  }
+  const bundle: ColdRelayProofBundle = {
+    format: 'coldrelay-proof-bundle/v1',
+    exportedAt,
+    receipt: JSON.parse(canonicalJson(receipt)) as SignedReceipt,
+    peerAttestations: JSON.parse(canonicalJson(peerAttestations)) as ColdRelayProofBundle['peerAttestations'],
+  };
+  if (containsSealedFloorKey(bundle)) {
+    throw new Error('cannot export proof bundle: sealed reserve key detected');
+  }
+  return bundle;
 }

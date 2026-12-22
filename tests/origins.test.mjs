@@ -6,6 +6,7 @@ import { resolveOrigins, buildHeadersFile } from '../scripts/origins.mjs';
 import { handleRequest as nordicWorker } from '../apps/nordic-biovault/public/_worker.js';
 import { handleRequest as meridianWorker } from '../apps/meridian-pharmahub/public/_worker.js';
 import { handleRequest as carrierWorker } from '../apps/cryoroute-carrier/public/_worker.js';
+import { verifyPeerAttestation } from '../packages/multi-arbiter/dist/index.js';
 
 /**
  * Return the indented header lines belonging to the first rule block whose
@@ -308,5 +309,121 @@ test('peer workers return secured 404 JSON for /_worker.js and route maps includ
 
     const routes = JSON.parse(readFileSync(new URL(`../apps/${name}/public/_routes.json`, import.meta.url), 'utf8'));
     assert.ok(routes.include.includes('/_worker.js'), `${name} route map must route /_worker.js to the worker`);
+    assert.ok(
+      routes.include.includes('/.well-known/coldrelay-signing-key.json'),
+      `${name} route map must route /.well-known/coldrelay-signing-key.json to the worker`,
+    );
   }
+});
+
+test('peer workers publish Ed25519 public keys and sign valid same-origin attestations only', async () => {
+  const keyPair = await crypto.subtle.generateKey({ name: 'Ed25519' }, true, ['sign', 'verify']);
+  const privJwk = JSON.stringify(await crypto.subtle.exportKey('jwk', keyPair.privateKey));
+  const env = { SIGNING_KEY_JWK: privJwk };
+
+  const missingKey = await nordicWorker(new Request('https://nordic-biovault.pages.dev/.well-known/coldrelay-signing-key.json'));
+  assert.equal(missingKey.status, 503);
+
+  const pubResp = await nordicWorker(new Request('https://nordic-biovault.pages.dev/.well-known/coldrelay-signing-key.json'), env);
+  assert.equal(pubResp.status, 200);
+  assert.equal(pubResp.headers.get('access-control-allow-origin'), '*');
+  const pub = await pubResp.json();
+  assert.equal(pub.alg, 'Ed25519');
+  assert.equal(pub.role, 'nordic');
+  assert.equal('d' in pub.publicKeyJwk, false, 'private key material must never be served');
+
+  const crossOrigin = await nordicWorker(
+    new Request('https://nordic-biovault.pages.dev/api/sign-attestation', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Sec-Fetch-Site': 'cross-site' },
+      body: JSON.stringify({}),
+    }),
+    env,
+  );
+  assert.equal(crossOrigin.status, 403);
+
+  const badPrice = await nordicWorker(
+    new Request('https://nordic-biovault.pages.dev/api/sign-attestation', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-ColdRelay-Bridge': '1',
+        'Sec-Fetch-Site': 'same-origin',
+        Origin: 'https://nordic-biovault.pages.dev',
+      },
+      body: JSON.stringify({
+        kind: 'hold',
+        reference: 'HOLD-NB-1234ABCD',
+        lotId: 'NB-INS-01',
+        units: 250,
+        agreedUnitPrice: 1.0,
+        totalUsd: 250,
+        mandateHash: '0be8c6f7',
+        newVersion: 2,
+      }),
+    }),
+    env,
+  );
+  assert.equal(badPrice.status, 400);
+
+  const signedResp = await nordicWorker(
+    new Request('https://nordic-biovault.pages.dev/api/sign-attestation', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-ColdRelay-Bridge': '1',
+        'Sec-Fetch-Site': 'same-origin',
+        Origin: 'https://nordic-biovault.pages.dev',
+      },
+      body: JSON.stringify({
+        kind: 'hold',
+        reference: 'HOLD-NB-1234ABCD',
+        lotId: 'NB-INS-01',
+        units: 250,
+        agreedUnitPrice: 8.59,
+        totalUsd: 2147.5,
+        mandateHash: '0be8c6f7',
+        newVersion: 2,
+      }),
+    }),
+    env,
+  );
+  assert.equal(signedResp.status, 200);
+  const signedBody = await signedResp.json();
+  assert.equal(signedBody.ok, true);
+  assert.deepEqual(
+    await verifyPeerAttestation(signedBody.attestation, pub.publicKeyJwk, {
+      expectedOrigin: 'https://nordic-biovault.pages.dev',
+    }),
+    { valid: true },
+  );
+
+  const dispatchResp = await carrierWorker(
+    new Request('https://cryoroute-carrier.pages.dev/api/sign-attestation', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-ColdRelay-Bridge': '1',
+        'Sec-Fetch-Site': 'same-origin',
+        Origin: 'https://cryoroute-carrier.pages.dev',
+      },
+      body: JSON.stringify({
+        kind: 'dispatch',
+        reference: 'DISPATCH-CR-1234ABCD',
+        legId: 'CR-MILKRUN-28',
+        agreedFreightUsd: 695.56,
+        mandateHash: '0be8c6f7',
+        newVersion: 2,
+      }),
+    }),
+    env,
+  );
+  assert.equal(dispatchResp.status, 200);
+  const dispatchBody = await dispatchResp.json();
+  assert.deepEqual(
+    await verifyPeerAttestation(dispatchBody.attestation, pub.publicKeyJwk, {
+      expectedOrigin: 'https://cryoroute-carrier.pages.dev',
+    }),
+    { valid: true },
+  );
 });

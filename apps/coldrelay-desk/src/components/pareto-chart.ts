@@ -11,8 +11,8 @@ import { formatBand, formatUsd } from '../lib/format.ts';
 
 const SVG = 'http://www.w3.org/2000/svg';
 const W = 460;
-const H = 320;
-const PAD = 48;
+const H = 264;
+const PAD = 50;
 /** Anchor labels within this distance of the right edge flip to sit left of their dot. */
 const EDGE_FLIP = 150;
 
@@ -195,6 +195,45 @@ export function renderParetoChart(
     root.append(text('The last solve was feasible but returned no coalitions.', 'muted'));
     renderRogueDefenseBanner(root, rogueReport);
     return;
+  }
+
+  // Compact headline outcome strip ABOVE the SVG so savings and shelf-life gain are
+  // immediately visible above the fold on 1440×900 without scrolling.
+  if (result.nashWinner) {
+    const soloForStrip = bestSolo(result);
+    const strip = document.createElement('div');
+    strip.className = 'pareto-kpi-strip';
+    strip.setAttribute('aria-label', 'Winning coalition summary');
+    const items: Array<{ label: string; value: string; accent?: 'orange' | 'green' }> = [
+      { label: 'Nash-style pick', value: formatUsd(result.nashWinner.totalCostUsd), accent: 'orange' },
+      { label: 'Shelf-life', value: `${result.nashWinner.effectiveShelfLifeDays} d` },
+    ];
+    if (soloForStrip && soloForStrip.coalitionId !== result.nashWinner.coalitionId) {
+      const saved = soloForStrip.totalCostUsd - result.nashWinner.totalCostUsd;
+      const pct = soloForStrip.totalCostUsd > 0 ? ((saved / soloForStrip.totalCostUsd) * 100).toFixed(1) : '0.0';
+      const freshGain = result.nashWinner.effectiveShelfLifeDays - soloForStrip.effectiveShelfLifeDays;
+      items.push({
+        label: 'vs best solo',
+        value: `${saved >= 0 ? '−' : '+'}${formatUsd(Math.abs(saved))} (${pct}%)`,
+        accent: 'green',
+      });
+      items.push({ label: 'Freshness gain', value: `${freshGain >= 0 ? '+' : ''}${freshGain} d` });
+    } else {
+      items.push({ label: 'Transit', value: `${result.nashWinner.transitHours} h` });
+    }
+    for (const item of items) {
+      const cell = document.createElement('div');
+      cell.className = `kpi-cell${item.accent ? ` kpi-${item.accent}` : ''}`;
+      const lbl = document.createElement('span');
+      lbl.className = 'kpi-label';
+      lbl.textContent = item.label;
+      const val = document.createElement('strong');
+      val.className = 'kpi-value';
+      val.textContent = item.value;
+      cell.append(lbl, val);
+      strip.append(cell);
+    }
+    root.append(strip);
   }
 
   const costs = result.candidates.map((c) => c.totalCostUsd);
@@ -393,37 +432,62 @@ export function renderParetoChart(
   if (solo && solo.coalitionId !== winnerId && solo.coalitionId !== selected?.coalitionId) {
     anchors.push({ candidate: solo, text: `Best solo (${solo.hubs.join('+')})` });
   }
-  const placed: Array<{ left: number; right: number; y: number }> = [];
+  const placed: Array<{ left: number; right: number; top: number; bottom: number }> = [];
   const MIN_LABEL_Y = PAD + 14;
   const MAX_LABEL_Y = H - PAD - 8;
+  const LABEL_HALF_H = 7;
+  const hitsDot = (left: number, right: number, top: number, bottom: number, ownX: number, ownY: number) =>
+    placedDots.some((d) => {
+      if (Math.hypot(d.cx - ownX, d.cy - ownY) < 1) return false;
+      const nearestX = Math.max(left, Math.min(d.cx, right));
+      const nearestY = Math.max(top, Math.min(d.cy, bottom));
+      return Math.hypot(d.cx - nearestX, d.cy - nearestY) < 8.5;
+    });
   for (const anchor of anchors) {
     const coords = coordsById.get(anchor.candidate.coalitionId);
     const cx = coords ? coords.cx : sx(anchor.candidate.totalCostUsd);
     const cy = coords ? coords.cy : sy(anchor.candidate.effectiveShelfLifeDays);
-    const flip = cx > W - EDGE_FLIP;
+    const isBottomDot = cy > H - PAD - 34;
     const estWidth = Math.max(54, anchor.text.length * 6.8);
-    const x = flip
-      ? Math.max(PAD + estWidth + 4, Math.min(cx - 12, W - 8))
-      : Math.min(W - estWidth - 8, Math.max(cx + 12, PAD + 8));
-    const boxLeft = flip ? x - estWidth : x;
-    const boxRight = flip ? x : x + estWidth;
-    const baseY = Math.min(Math.max(cy + 4, MIN_LABEL_Y), MAX_LABEL_Y);
-    const overlaps = (candY: number) => placed.some(
-      (spot) => Math.abs(candY - spot.y) < 16 && !(boxRight < spot.left - 6 || spot.right < boxLeft - 6),
-    );
-    let y = baseY;
-    if (overlaps(y)) {
-      for (const dy of [-16, 16, -32, 32, -48, 48]) {
-        const candY = baseY + dy;
-        if (candY < MIN_LABEL_Y || candY > MAX_LABEL_Y) continue;
-        if (!overlaps(candY)) {
-          y = candY;
-          break;
-        }
+    const candidates: Array<{ x: number; y: number; flip: boolean; left: number; right: number }> = [];
+    for (const flip of cx > W - EDGE_FLIP ? [true, false] : [false, true]) {
+      const x = flip
+        ? Math.max(PAD + estWidth + 4, Math.min(cx - 12, W - 8))
+        : Math.min(W - estWidth - 8, Math.max(cx + 12, PAD + 8));
+      const left = flip ? x - estWidth : x;
+      const right = flip ? x : x + estWidth;
+      const dys = isBottomDot ? [-20, -34, -48, -62, 4, -14, 16] : [4, -16, 18, -32, 34, -48];
+      for (const dy of dys) {
+        const y = Math.min(Math.max(cy + dy, MIN_LABEL_Y), MAX_LABEL_Y);
+        candidates.push({ x, y, flip, left, right });
       }
     }
-    placed.push({ left: boxLeft, right: boxRight, y });
-    const label = svgEl('text', { x, y, class: 'dot-label', 'text-anchor': flip ? 'end' : 'start' });
+    const overlapsLabel = (left: number, right: number, top: number, bottom: number) =>
+      placed.some((spot) => !(right < spot.left - 6 || spot.right < left - 6 || bottom < spot.top - 3 || spot.bottom < top - 3));
+    const chosen = candidates.find((cand) => {
+      const top = cand.y - LABEL_HALF_H - 2;
+      const bottom = cand.y + LABEL_HALF_H;
+      return !overlapsLabel(cand.left, cand.right, top, bottom) && !hitsDot(cand.left, cand.right, top, bottom, cx, cy);
+    }) ?? candidates.find((cand) => {
+      const top = cand.y - LABEL_HALF_H - 2;
+      const bottom = cand.y + LABEL_HALF_H;
+      return !overlapsLabel(cand.left, cand.right, top, bottom);
+    }) ?? candidates[0];
+    const top = chosen.y - LABEL_HALF_H - 2;
+    const bottom = chosen.y + LABEL_HALF_H;
+    placed.push({ left: chosen.left, right: chosen.right, top, bottom });
+    if (Math.hypot((chosen.left + chosen.right) / 2 - cx, chosen.y - cy) > 40) {
+      const targetX = chosen.flip ? chosen.right + 2 : chosen.left - 2;
+      svg.append(svgEl('line', {
+        x1: cx,
+        y1: cy,
+        x2: targetX,
+        y2: chosen.y - 3,
+        class: 'dot-tether',
+        'aria-hidden': 'true',
+      }));
+    }
+    const label = svgEl('text', { x: chosen.x, y: chosen.y, class: 'dot-label', 'text-anchor': chosen.flip ? 'end' : 'start' });
     label.textContent = anchor.text;
     svg.append(label);
   }

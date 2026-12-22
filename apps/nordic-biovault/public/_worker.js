@@ -324,9 +324,169 @@ async function handleMcp(request) {
   return json({ jsonrpc: '2.0', id, error: { code: -32601, message: `Method not found: ${method}` } }, 200, MCP_HEADERS);
 }
 
+const MAX_SIGN_BODY_BYTES = 8 * 1024;
+const ATTESTATION_TTL_MS = 24 * 60 * 60 * 1000;
+const SIGNING_KEY_HEADERS = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Methods': 'GET, OPTIONS',
+  'Access-Control-Allow-Headers': 'Content-Type',
+  'Cache-Control': 'public, max-age=300',
+  'X-Content-Type-Options': 'nosniff',
+  'Referrer-Policy': 'no-referrer',
+  'X-Frame-Options': 'DENY',
+  'Content-Security-Policy': "default-src 'none'; frame-ancestors 'none'",
+};
+
+function sortCanonical(value) {
+  if (value === null || typeof value !== 'object') return value;
+  if (Array.isArray(value)) return value.map(sortCanonical);
+  const sorted = {};
+  for (const key of Object.keys(value).sort()) sorted[key] = sortCanonical(value[key]);
+  return sorted;
+}
+
+function bytesToBase64(bytes) {
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += 1) binary += String.fromCharCode(bytes[i]);
+  return btoa(binary);
+}
+
+async function loadSigningKey(env) {
+  const raw = env?.SIGNING_KEY_JWK;
+  if (typeof raw !== 'string' || raw.trim() === '') return null;
+  let jwk;
+  try {
+    jwk = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (!jwk || typeof jwk !== 'object' || jwk.kty !== 'OKP' || jwk.crv !== 'Ed25519' || typeof jwk.x !== 'string' || typeof jwk.d !== 'string') {
+    return null;
+  }
+  try {
+    const privateKey = await crypto.subtle.importKey('jwk', jwk, { name: 'Ed25519' }, false, ['sign']);
+    const publicKeyJwk = { kty: 'OKP', crv: 'Ed25519', x: jwk.x };
+    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(jwk.x));
+    const keyId = [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('').slice(0, 12);
+    return { privateKey, publicKeyJwk, keyId };
+  } catch {
+    return null;
+  }
+}
+
+async function handleSigningKey(request, url, env) {
+  if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: SIGNING_KEY_HEADERS });
+  if (request.method !== 'GET') {
+    return json({ ok: false, reason: 'Method not allowed.' }, 405, { ...SIGNING_KEY_HEADERS, Allow: 'GET, OPTIONS' });
+  }
+  const key = await loadSigningKey(env);
+  if (!key) {
+    return json({ ok: false, reason: 'Edge signing key is not configured.' }, 503, { ...SIGNING_KEY_HEADERS, 'Cache-Control': 'no-store' });
+  }
+  return json(
+    { origin: url.origin, role: PICKUP_HUB, alg: 'Ed25519', keyId: key.keyId, publicKeyJwk: key.publicKeyJwk },
+    200,
+    SIGNING_KEY_HEADERS,
+  );
+}
+
+const HOLD_ATTESTATION_KEYS = new Set(['kind', 'reference', 'lotId', 'units', 'agreedUnitPrice', 'totalUsd', 'mandateHash', 'newVersion']);
+
+async function handleSignAttestation(request, url, env) {
+  if (request.method !== 'POST') {
+    return json({ ok: false, reason: 'Method not allowed.' }, 405, { ...SEALED_HEADERS, Allow: 'POST' });
+  }
+  if (!isSameOriginBridgeRequest(request, url)) {
+    return json(
+      { ok: false, reason: 'Attestation signing is restricted to same-origin bridge execution.' },
+      403,
+      SEALED_HEADERS,
+    );
+  }
+  const contentType = request.headers.get('Content-Type');
+  if (contentType === null || contentType.split(';', 1)[0].trim().toLowerCase() !== 'application/json') {
+    return json({ ok: false, reason: 'Content-Type must be application/json.' }, 415, SEALED_HEADERS);
+  }
+  const key = await loadSigningKey(env);
+  if (!key) {
+    return json({ ok: false, reason: 'Edge signing key is not configured.' }, 503, SEALED_HEADERS);
+  }
+  const rawBuffer = await readCappedBody(request);
+  if (rawBuffer === null || rawBuffer.byteLength > MAX_SIGN_BODY_BYTES) {
+    return json({ ok: false, reason: 'Request body exceeds 8 KB limit.' }, 413, SEALED_HEADERS);
+  }
+  let body;
+  try {
+    body = JSON.parse(new TextDecoder().decode(rawBuffer));
+  } catch {
+    return json({ ok: false, reason: 'Invalid JSON.' }, 400, SEALED_HEADERS);
+  }
+  if (!isPlainObject(body) || body.kind !== 'hold') {
+    return json({ ok: false, reason: 'Invalid attestation kind; expected "hold".' }, 400, SEALED_HEADERS);
+  }
+  if (Object.keys(body).some((k) => !HOLD_ATTESTATION_KEYS.has(k))) {
+    return json({ ok: false, reason: 'Unexpected attestation field.' }, 400, SEALED_HEADERS);
+  }
+  if (
+    typeof body.reference !== 'string' || !/^HOLD-NB-[A-F0-9]{8}$/.test(body.reference)
+    || typeof body.lotId !== 'string' || body.lotId.length === 0 || body.lotId.length > 64
+    || !Number.isSafeInteger(body.units) || body.units <= 0
+    || typeof body.agreedUnitPrice !== 'number' || !Number.isFinite(body.agreedUnitPrice) || body.agreedUnitPrice < 0
+    || typeof body.totalUsd !== 'number' || !Number.isFinite(body.totalUsd) || body.totalUsd < 0
+    || typeof body.mandateHash !== 'string' || body.mandateHash.trim() === '' || body.mandateHash.length > 128
+    || !Number.isSafeInteger(body.newVersion) || body.newVersion < 0
+  ) {
+    return json({ ok: false, reason: 'Invalid hold attestation fields.' }, 400, SEALED_HEADERS);
+  }
+  const lot = PUBLIC_LOTS.find((candidate) => candidate.lotId === body.lotId);
+  const floor = lot ? SEALED_FLOORS[lot.lotId] : undefined;
+  if (!lot || !Number.isFinite(floor) || body.agreedUnitPrice < floor || body.agreedUnitPrice > lot.listUnitPrice) {
+    return json({ ok: false, reason: 'Hold price is outside the authoritative lot bounds.' }, 400, SEALED_HEADERS);
+  }
+  const expectedTotalCents = Math.round(body.units * Math.round(body.agreedUnitPrice * 100));
+  if (Math.round(body.totalUsd * 100) !== expectedTotalCents) {
+    return json({ ok: false, reason: 'Hold total does not match units × agreedUnitPrice.' }, 400, SEALED_HEADERS);
+  }
+  const now = Date.now();
+  const payload = sortCanonical({
+    kind: 'hold',
+    origin: url.origin,
+    role: PICKUP_HUB,
+    hubId: HUB_ID,
+    reference: body.reference,
+    lotId: body.lotId,
+    sku: lot.sku,
+    units: body.units,
+    agreedUnitPrice: body.agreedUnitPrice,
+    totalUsd: body.totalUsd,
+    mandateHash: body.mandateHash,
+    newVersion: body.newVersion,
+    issuedAt: new Date(now).toISOString(),
+    expiresAt: new Date(now + ATTESTATION_TTL_MS).toISOString(),
+  });
+  const canonical = JSON.stringify(payload);
+  const sig = await crypto.subtle.sign({ name: 'Ed25519' }, key.privateKey, new TextEncoder().encode(canonical));
+  return json(
+    {
+      ok: true,
+      attestation: {
+        algorithm: 'Ed25519',
+        keyId: key.keyId,
+        origin: url.origin,
+        payload,
+        signatureBase64: bytesToBase64(new Uint8Array(sig)),
+      },
+    },
+    200,
+    SEALED_HEADERS,
+  );
+}
+
 export async function handleRequest(request, env = null) {
   const url = new URL(request.url);
   if (url.pathname === '/api/sealed-offers') return handleSealedOffers(request, url);
+  if (url.pathname === '/api/sign-attestation') return handleSignAttestation(request, url, env);
+  if (url.pathname === '/.well-known/coldrelay-signing-key.json') return handleSigningKey(request, url, env);
   if (url.pathname === '/mcp') return handleMcp(request);
   if (url.pathname.startsWith('/api/')) return json({ ok: false, reason: 'Not found.' }, 404, SEALED_HEADERS);
   if (url.pathname.startsWith('/mcp')) return json({ ok: false, reason: 'Not found.' }, 404, MCP_HEADERS);

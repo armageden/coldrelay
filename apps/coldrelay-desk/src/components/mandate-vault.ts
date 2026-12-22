@@ -128,7 +128,7 @@ function text(id: string, value: string, placeholder: string, onChange: (value: 
   return node;
 }
 
-function fdaSignalElement(fdaSignal: FdaSignal): HTMLElement {
+function fdaSignalElement(fdaSignal: FdaSignal, onApplyShortage?: () => void): HTMLElement {
   const fda = document.createElement('div');
   fda.className = 'fda-signal';
   fda.setAttribute('aria-label', 'Live U.S. FDA clinical signal');
@@ -152,22 +152,35 @@ function fdaSignalElement(fdaSignal: FdaSignal): HTMLElement {
   meta.className = 'fda-signal-meta';
   const detail = document.createElement('span');
   detail.textContent = fdaSignal.detail;
+  meta.append(detail);
   const updated = document.createElement('span');
   updated.className = 'fda-signal-updated';
-  updated.textContent = fdaSignal.updated;
-  meta.append(detail, updated);
+  updated.textContent = `Updated ${fdaSignal.updated}`;
+  meta.append(updated);
+
+  const isShortage = /discontinued|current|shortage/i.test(fdaSignal.detail);
+  fda.append(head, prod, meta);
+  if (isShortage && onApplyShortage) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'fda-shortage-btn';
+    btn.textContent = 'Apply shortage weights';
+    btn.title = 'Shift mandate weights toward freshness (0.35) and speed (0.25) in response to the FDA shortage signal.';
+    btn.addEventListener('click', onApplyShortage);
+    fda.append(btn);
+  }
 
   const note = document.createElement('p');
   note.className = 'fda-signal-note';
   note.textContent = 'Demo inventory & openFDA informational signal — not clinical guidance';
-  fda.append(head, prod, meta, note);
+  fda.append(note);
   return fda;
 }
 
-export function updateFdaSignal(root: HTMLElement, fdaSignal: FdaSignal): boolean {
+export function updateFdaSignal(root: HTMLElement, fdaSignal: FdaSignal, onApplyShortage?: () => void): boolean {
   const current = root.querySelector<HTMLElement>('.fda-signal');
   if (!current) return false;
-  const updated = fdaSignalElement(fdaSignal);
+  const updated = fdaSignalElement(fdaSignal, onApplyShortage);
   current.replaceChildren(...Array.from(updated.childNodes));
   return true;
 }
@@ -253,7 +266,7 @@ export function renderMandateVault(
   root.append(grid);
 
   if (fdaSignal) {
-    root.append(fdaSignalElement(fdaSignal));
+    root.append(fdaSignalElement(fdaSignal, () => commit({ wCost: 0.25, wFreshness: 0.35, wSpeed: 0.25, wThermal: 0.15 })));
   }
 
   const weights = document.createElement('div');

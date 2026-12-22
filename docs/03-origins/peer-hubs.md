@@ -43,7 +43,7 @@ symbols:
   - resetDemoState
   - BridgeActions
   - WriteWindow
-last_verified: 2026-12-18
+last_verified: 2026-12-21
 ---
 
 **Back:** [00-overview](./00-overview.md)
@@ -128,7 +128,7 @@ Registered by `BridgeActions.registerActions` in each hub's
   `apps/meridian-pharmahub/public/js/hub-store.js`, `apps/cryoroute-carrier/public/js/carrier-store.js`); the
   desk's `stripSealedReserves` (`apps/coldrelay-desk/public/site.js:76-98`) omits
   those keys entirely rather than rewriting them to `null`. Each peer's route map (for example `apps/nordic-biovault/public/_routes.json`)
-  includes `["/api/*", "/mcp*", "/_worker.js"]` for its edge worker
+  includes `["/api/*", "/mcp*", "/_worker.js", "/.well-known/coldrelay-signing-key.json"]` for its edge worker
   (`apps/nordic-biovault/public/_worker.js`, `apps/meridian-pharmahub/public/_worker.js`,
   `apps/cryoroute-carrier/public/_worker.js`), and `/_worker.js` answers a secured
   JSON `404` instead of the SPA fallback. `GET /api/sealed-offers` (hubs) and
@@ -176,7 +176,12 @@ Registered by `BridgeActions.registerActions` in each hub's
 - **Reset.** `resetDemoState()` restores `INITIAL_LOTS`, clears holds, and resets the version. The desk `Reset Demo` control calls each peer's `reset_demo_state` bridge action so desk and peer browser-local state reset together; peers expose their own `Reset Demo State` button for manual recovery.
 - **Confirmation popup.** `WriteWindow.showForm()` adds a viewport meta tag when
   absent, replaces the body with only its header and form, and cancels an unfinished
-  write on `pagehide`. `.panel p` wraps long mandate hashes.
+  write on `pagehide`. `apps/nordic-biovault/public/bridge/write-window.js` (and
+  twins) renders a muted metadata footer, formats USD with `Intl.NumberFormat`
+  (matching `apps/nordic-biovault/app.js` and twins), and requests a same-origin
+  Ed25519 attestation from `POST /api/sign-attestation` (`503` if
+  `SIGNING_KEY_JWK` is unset, `403` cross-origin), verifiable against the public
+  key at `GET /.well-known/coldrelay-signing-key.json`. `.panel p` wraps long mandate hashes.
 
 ## Change Impact
 

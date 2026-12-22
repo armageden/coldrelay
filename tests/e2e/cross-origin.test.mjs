@@ -339,7 +339,7 @@ async function placeNordicHold(page, expectedVersion) {
   if (expectedVersion !== undefined) {
     await popup.waitForSelector('button:has-text("Place this hold")', { timeout: 30000 });
     const text = (await popup.locator('body').textContent()) ?? '';
-    assert.match(text, new RegExp(`Expected version: ${expectedVersion}`));
+    assert.match(text, new RegExp(`Version ${expectedVersion} · Mandate `));
     await popup.click('button:has-text("Place this hold")');
     await waitForNordicStatus(page, /Confirmed|Failed/);
     const status = await nordicStatus(page);
@@ -528,8 +528,8 @@ describe('ColdRelay 4-origin E2E (local cluster)', () => {
         const maxCost = Math.max(...costs) || minCost + 1;
         const minShelf = Math.min(...shelves);
         const maxShelf = Math.max(...shelves) || minShelf + 1;
-        const expectedX = Math.max(58, Math.min(402, 48 + ((solo.totalCostUsd - minCost) / (maxCost - minCost || 1)) * 364));
-        const expectedY = Math.max(58, Math.min(272, 272 - ((solo.effectiveShelfLifeDays - minShelf) / (maxShelf - minShelf || 1)) * 224));
+        const expectedX = Math.max(60, Math.min(400, 50 + ((solo.totalCostUsd - minCost) / (maxCost - minCost || 1)) * 360));
+        const expectedY = Math.max(60, Math.min(204, 214 - ((solo.effectiveShelfLifeDays - minShelf) / (maxShelf - minShelf || 1)) * 164));
         const dot = [...document.querySelectorAll('#pareto svg circle.dot')]
           .find((candidate) => candidate.dataset.coalitionId === solo.coalitionId);
         return {
@@ -658,7 +658,8 @@ describe('ColdRelay 4-origin E2E (local cluster)', () => {
       );
       const ledger = (await page.locator('#ledger').textContent()) ?? '';
       assert.match(ledger, /Local ECDSA P-256 verified \(self-signed\)/);
-      assert.match(ledger, /SHA-256: [0-9a-f]{64}/);
+      assert.match(ledger, /SHA-256: [0-9a-f]{10}…[0-9a-f]{8}/);
+      assert.match((await page.locator('#ledger .digest').first().getAttribute('title')) ?? '', /^[0-9a-f]{64}$/);
       assert.match(ledger, /nordic \+ meridian, leg CR-MILKRUN-28/);
       assert.ok(
         await page.locator('#ledger button:has-text("Confirm hold on Nordic BioVault")').count(),
@@ -677,7 +678,7 @@ describe('ColdRelay 4-origin E2E (local cluster)', () => {
       assert.match(popupText, /Confirm this lot hold/);
       const popupLayout = await popup.evaluate(() => {
         const viewport = document.head.querySelector('meta[name="viewport"]');
-        const hash = [...document.querySelectorAll('.panel p')].find((paragraph) => paragraph.textContent?.startsWith('Mandate hash:'));
+        const hash = [...document.querySelectorAll('.panel p')].find((paragraph) => paragraph.textContent?.includes('Mandate '));
         return {
           viewport: viewport?.getAttribute('content'),
           bodyChildren: [...document.body.children].map((child) => child.tagName),
@@ -695,7 +696,7 @@ describe('ColdRelay 4-origin E2E (local cluster)', () => {
       for (const allocation of nordicLots) {
         assert.ok(popupText.includes(allocation.lotId), `the hub window shows ${allocation.lotId}`);
       }
-      assert.match(popupText, /Mandate hash:/);
+      assert.match(popupText, /Mandate [0-9a-f]+/);
       await popup.click('button:has-text("Place this hold")');
       await waitForNordicStatus(page, /^Confirmed: HOLD-NB-/);
       await popup.close().catch(() => {});
@@ -763,7 +764,17 @@ describe('ColdRelay 4-origin E2E (local cluster)', () => {
           `the ledger shows one "${label}" button`,
         );
       }
-      assert.match(ledger, /Coalition: CR-MILKRUN-28\|/, 'the ledger names the sealed milk-run coalition');
+      assert.match(ledger, /250× NB-INS-01 \+ 150× MP-INS-01 · CR-MILKRUN-28/, 'the ledger names the sealed milk-run coalition');
+
+      // Verify 1-click Tamper Test flips badge red and Restore brings it back green.
+      await page.click('#ledger button[data-action="tamper-receipt"]');
+      await page.waitForSelector('#ledger .badge.invalid', { timeout: 10000 });
+      assert.match(
+        (await page.locator('#ledger .badge.invalid').first().textContent()) ?? '',
+        /Receipt tampered: digest mismatch/,
+      );
+      await page.click('#ledger button[data-action="restore-receipt"]');
+      await page.waitForSelector('#ledger .badge.verified', { timeout: 10000 });
 
       // Nordic hub hold.
       const nordic = await confirmPeerWrite(page, 'Nordic', 'Place this hold');
@@ -1150,7 +1161,7 @@ describe('ColdRelay 4-origin E2E (local cluster)', () => {
           inputs,
           svgRight: svg.right,
           labels,
-          digestLength: digest ? (digest.textContent.match(/[0-9a-f]{64}/) ?? [''])[0].length : 0,
+          digestLength: digest ? ((digest.getAttribute('title') || digest.textContent).match(/[0-9a-f]{64}/) ?? [''])[0].length : 0,
           cohortWidth: cohort ? cohort.getBoundingClientRect().width : 0,
           vaultGridWidth: grid ? grid.getBoundingClientRect().width : 0,
         };
@@ -1401,7 +1412,7 @@ describe('ColdRelay 4-origin E2E (local cluster)', () => {
       const popup = await secondPopupPromise;
       await popup.waitForSelector('button:has-text("Place this hold")', { timeout: 30000 });
       const popupText = (await popup.locator('body').textContent()) ?? '';
-      assert.match(popupText, /Expected version: 2/, 'repeat hold carries bumped Nordic version 2');
+      assert.match(popupText, /Version 2 · Mandate /, 'repeat hold carries bumped Nordic version 2');
       await popup.click('button:has-text("Place this hold")');
       await page.waitForFunction(
         () => {

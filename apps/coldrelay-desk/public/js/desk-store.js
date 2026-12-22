@@ -564,6 +564,17 @@ export class ColdRelayDesk {
       target.status = 'confirmed';
       target.reference = result.reference;
       delete target.error;
+      const att = result.attestation;
+      if (
+        att && typeof att === 'object' && !Array.isArray(att)
+        && att.algorithm === 'Ed25519'
+        && typeof att.keyId === 'string' && att.keyId.length > 0
+        && typeof att.origin === 'string' && att.origin.length > 0
+        && typeof att.signatureBase64 === 'string' && att.signatureBase64.length > 0
+        && att.payload && typeof att.payload === 'object' && !Array.isArray(att.payload)
+      ) {
+        target.attestation = att;
+      }
       if (hasNewVersion && !outcomeUnknown && typeof target.peerRole === 'string') {
         this.knownPeerVersions[target.peerRole] = result.newVersion;
         for (const sibling of this.peerWrites) {

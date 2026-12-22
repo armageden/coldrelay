@@ -4,6 +4,17 @@
 
 import { HUB_NAME, STORAGE_KEY, store } from './js/hub-store.js';
 
+const USD_FORMAT = new Intl.NumberFormat('en-US', {
+  style: 'currency',
+  currency: 'USD',
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+});
+
+function formatUsd(value) {
+  return USD_FORMAT.format(Number(value));
+}
+
 export class App {
   /** The page's store, shared with site-actions.js through one module URL. */
   static store = store;
@@ -35,7 +46,7 @@ export class App {
         lot.lotId,
         lot.sku,
         String(lot.unitsAvailable),
-        `$${lot.listUnitPrice.toFixed(2)}`,
+        formatUsd(lot.listUnitPrice),
         `${lot.remainingShelfLifeDays} d`,
         lot.tempBand,
         lot.pickupHub,
@@ -64,7 +75,7 @@ export class App {
     }
     for (const hold of state.holds) {
       const item = document.createElement('li');
-      item.textContent = `${hold.holdCode}: ${hold.units} x ${hold.lotId} ($${hold.totalUsd.toFixed(2)})`;
+      item.textContent = `${hold.holdCode}: ${hold.units} x ${hold.lotId} (${formatUsd(hold.totalUsd)})`;
       list.append(item);
     }
   }

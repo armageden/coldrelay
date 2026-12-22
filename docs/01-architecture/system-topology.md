@@ -6,7 +6,7 @@ covers:
 symbols:
   - resolveOrigins
   - buildHeadersFile
-last_verified: 2026-12-17
+last_verified: 2026-12-21
 ---
 
 **Back:** [00-overview](./00-overview.md)
@@ -43,6 +43,7 @@ four hostnames stay distinct, so cookie/localStorage isolation is preserved.
 - `buildHeadersFile(allowedPeers, protocolName, networkJsonPath, framableBridge)`
   marks the public agent JSON artifacts (`/agent-manifest.json`, `/links.json`,
   `/agent-mcp.json`, `/.well-known/<protocol>.json`, `/.well-known/<protocol>-agent.json`,
+  `/.well-known/coldrelay-signing-key.json`,
   plus an optional network JSON path) as cross-origin readable. Its global `/*`
   rule anti-frames ordinary pages with `X-Frame-Options: DENY` and a real CSP. The
   `frame-src` allowlist contains `'self'` plus the exact `allowedPeers` origins

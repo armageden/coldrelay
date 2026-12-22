@@ -196,10 +196,18 @@ async function main() {
     await popup.waitForLoadState('load');
     await popup.setViewportSize(DESKTOP);
     await popup.waitForSelector('button:has-text("Place this hold")', { timeout: 30000 });
+    await popup.waitForFunction(
+      () => {
+        const sheet = document.head.querySelector('link[rel="stylesheet"]');
+        return Boolean(sheet && sheet.sheet);
+      },
+      null,
+      { timeout: 10000 },
+    ).catch(() => {});
     await popup.evaluate(() => {
       if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
     });
-    await popup.waitForTimeout(150);
+    await popup.waitForTimeout(250);
     await screenshotFile(popup, '03-peer-write-window.png', args.outDir);
     await popup.close().catch(() => {});
     await desktop.close();

@@ -211,6 +211,11 @@ async function latestBotText(page) {
   return (await messages.last().textContent()) ?? '';
 }
 
+/** Parse `250x NB-INS-01, 150x MP-INS-01` lot lines without swallowing adjacent `<dt>` text. */
+export function extractReviewLots(text) {
+  return [...new Set(String(text ?? '').match(/\d+x [A-Z]{2,3}-[A-Z0-9-]+/g) ?? [])];
+}
+
 /** Run the two turns and every assertion with one model. Throws on the first failure. */
 async function smoke(config, model) {
   const browser = await chromium.launch({ headless: true });
@@ -328,8 +333,10 @@ async function smoke(config, model) {
     const dialog = page.locator('dialog.assistant-review');
     await dialog.waitFor({ timeout: NAV_TIMEOUT_MS });
     const dialogText = (await dialog.textContent()) ?? '';
-    summary.reviewLots = [...new Set(dialogText.match(/\b\d+x [A-Z]{2,3}-[A-Z0-9-]+/g) ?? [])];
-    summary.reviewTotal = dialogText.match(/\$\d+(?:\.\d{2})?/)?.[0] ?? null;
+    const lotsDd = dialog.locator('dt:text-is("Lots") + dd');
+    const lotsText = (await lotsDd.count()) > 0 ? ((await lotsDd.first().textContent()) ?? '') : dialogText;
+    summary.reviewLots = extractReviewLots(lotsText);
+    summary.reviewTotal = dialogText.match(/\$\d[\d,]*(?:\.\d{2})?/)?.[0] ?? null;
     assert.ok(summary.reviewLots.length > 0, `the review dialog names the lots: "${dialogText}"`);
     assert.ok(summary.reviewTotal, `the review dialog states the total: "${dialogText}"`);
     await dialog.locator('button:has-text("Commit the hold")').click();

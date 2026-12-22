@@ -6,7 +6,8 @@ covers:
   - scripts/smoke-flow2.mjs
   - scripts/capture-screenshots.mjs
   - scripts/verify-submission.mjs
-last_verified: 2026-12-19
+  - scripts/setup-signing-keys.mjs
+last_verified: 2026-12-21
 ---
 
 **Back:** [00-overview](./00-overview.md)
@@ -58,6 +59,8 @@ leftover placeholder.
 
 ## Deploy each project
 
+Generate per-peer Ed25519 keys outside the repo (`0600`) and upload each `SIGNING_KEY_JWK` secret first via `node scripts/setup-signing-keys.mjs`, then deploy:
+
 ```
 npx wrangler pages deploy apps/nordic-biovault/dist --project-name=nordic-biovault --branch=main
 npx wrangler pages deploy apps/meridian-pharmahub/dist --project-name=meridian-pharmahub --branch=main
@@ -65,24 +68,7 @@ npx wrangler pages deploy apps/cryoroute-carrier/dist --project-name=cryoroute-c
 npx wrangler pages deploy apps/coldrelay-desk/dist --project-name=coldrelay-desk --branch=main
 ```
 
-Each project serves its `dist` as-is. Pages honors `dist/_headers`
-(`scripts/origins.mjs`, `buildHeadersFile`) for all static paths because each peer's
-route map (`apps/nordic-biovault/public/_routes.json` and its peers') includes
-`["/api/*", "/mcp*", "/_worker.js"]` for its edge worker (`apps/nordic-biovault/public/_worker.js`
-and its peers'), so the worker also answers `/_worker.js` with a secured JSON `404`:
-the public agent JSONs get `Access-Control-Allow-Origin: *`, each peer's `/bridge/*`
-stays framable with CORS and no `X-Frame-Options`, `/runtime/sandbox-worker.js` keeps
-its blob-only worker CSP, `/api/sealed-offers` and `/api/sealed-routes` stay
-same-origin edge-only (403 cross-origin), and `POST /mcp` is a stateless,
-read-only JSON-RPC endpoint (no SSE) serving public catalogs/lanes with CORS `*`
-and zero reserve floors. The global page rule emits `nosniff`, `no-referrer`,
-`X-Frame-Options: DENY`, HSTS, Permissions-Policy, and a real CSP
-(`default-src 'self'; script-src 'self'; …`, with `frame-ancestors 'none'` and
-`frame-src` limited to `'self'` plus the configured peer origins);
-`coldrelay-desk` passes `framableBridge: false`, has no desk bridge action module,
-and ships a not-found page (`apps/coldrelay-desk/public/404.html`), so its `/bridge/*` keeps the global anti-framing headers
-instead of the peer bridge exception. Never add a dashboard `X-Frame-Options` or
-`frame-ancestors` override on a peer: it would block the cross-origin action bridge.
+Each project serves its `dist` as-is. Each peer's `apps/nordic-biovault/public/_routes.json` (and peers') maps `["/api/*", "/mcp*", "/_worker.js", "/.well-known/coldrelay-signing-key.json"]` to `apps/nordic-biovault/public/_worker.js` (and peers') — returning JSON `404` for `/_worker.js`, same-origin `403` cross-origin for `/api/sealed-*` and `/api/sign-attestation`, and CORS `*` for `POST /mcp` and the Ed25519 public key. Static `_headers` enforce CSP, HSTS, `X-Frame-Options: DENY` (detached on peer `/bridge/*`, kept on `coldrelay-desk` with `framableBridge: false`), and blob-only `/runtime/sandbox-worker.js`. Never add a dashboard `X-Frame-Options` or `frame-ancestors` override on a peer.
 
 ## When a slug differs
 

@@ -5,10 +5,76 @@
 //
 // No innerHTML: nodes are built with createElement/textContent.
 
-import { verifyCoalitionReceipt } from '/vendor/multi-arbiter/index.js';
-import type { DeskLike, PeerWrite } from '../lib/types';
+import { buildProofBundle, verifyCoalitionReceipt, verifyPeerAttestation } from '/vendor/multi-arbiter/index.js';
+import type { DeskLike, PeerAttestationLike, PeerWrite } from '../lib/types';
 import { writeMatchesReceipt, writesMatchReceipt } from '../lib/receipt-write-binding';
 import { PEERS } from '../lib/zero-key-runner';
+
+const tamperedDigests = new Set<string>();
+const peerKeyCache = new Map<string, Promise<JsonWebKey | null>>();
+
+function shortDigest(hex: string): string {
+  return hex.length > 20 ? `${hex.slice(0, 10)}…${hex.slice(-8)}` : hex;
+}
+
+function summarizeReceiptPlan(receipt: ReceiptLike): string {
+  const plan = receipt?.payload?.coalitionPlan;
+  const legId = typeof plan?.legId === 'string' && plan.legId ? plan.legId : 'unknown leg';
+  const allocations = Array.isArray(plan?.allocations) ? plan.allocations : [];
+  if (allocations.length > 0) {
+    const parts = allocations
+      .filter((a) => a && typeof a === 'object')
+      .map((a) => `${(a as Record<string, unknown>).units}× ${(a as Record<string, unknown>).lotId}`);
+    if (parts.length > 0) return `${parts.join(' + ')} · ${legId}`;
+  }
+  return text(plan?.coalitionId, 'unknown coalition');
+}
+
+function peerOrigin(role: string): string | null {
+  return PEERS.find((peer) => peer.role === role)?.origin ?? null;
+}
+
+function fetchPeerSigningKey(origin: string): Promise<JsonWebKey | null> {
+  const cached = peerKeyCache.get(origin);
+  if (cached) return cached;
+  const promise = (async () => {
+    try {
+      const response = await fetch(`${origin.replace(/\/$/, '')}/.well-known/coldrelay-signing-key.json`);
+      if (!response.ok) return null;
+      const body = await response.json();
+      const jwk = body?.publicKeyJwk;
+      return jwk && typeof jwk === 'object' && jwk.kty === 'OKP' && jwk.crv === 'Ed25519' && typeof jwk.x === 'string'
+        ? (jwk as JsonWebKey)
+        : null;
+    } catch {
+      return null;
+    }
+  })();
+  peerKeyCache.set(origin, promise);
+  return promise;
+}
+
+function tamperClone(receipt: ReceiptLike): ReceiptLike {
+  const cloned = JSON.parse(JSON.stringify(receipt)) as Record<string, unknown>;
+  const payload = cloned.payload as Record<string, unknown> | undefined;
+  if (payload && typeof payload.totalCostUsd === 'number') {
+    payload.totalCostUsd = Math.round((payload.totalCostUsd + 0.01) * 100) / 100;
+  }
+  return cloned as ReceiptLike;
+}
+
+function downloadJsonFile(filename: string, data: unknown): void {
+  if (typeof document === 'undefined' || typeof Blob === 'undefined' || typeof URL === 'undefined') return;
+  const blob = new Blob([`${JSON.stringify(data, null, 2)}\n`], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
 
 interface ReceiptLike {
   digestHex?: unknown;
@@ -233,6 +299,37 @@ function renderPeerWritesBlock(
     status.setAttribute('role', 'status');
     status.setAttribute('aria-live', 'polite');
     paintWriteStatus(status, write);
+    const sigBadge = document.createElement('span');
+    sigBadge.className = 'peer-sig-badge';
+    sigBadge.hidden = true;
+    const attachAttestationCheck = (att?: PeerAttestationLike) => {
+      if (!att) return;
+      const origin = peerOrigin(write.peerRole);
+      if (!origin) return;
+      sigBadge.hidden = false;
+      sigBadge.className = 'peer-sig-badge pending';
+      sigBadge.textContent = 'Verifying Ed25519…';
+      void fetchPeerSigningKey(origin).then(async (pubJwk) => {
+        if (!sigBadge.isConnected) return;
+        if (!pubJwk) {
+          sigBadge.className = 'peer-sig-badge muted';
+          sigBadge.textContent = `Edge key unavailable (${att.keyId})`;
+          return;
+        }
+        const check = await verifyPeerAttestation(att, pubJwk, { expectedOrigin: origin });
+        if (!sigBadge.isConnected) return;
+        if (check.valid) {
+          sigBadge.className = 'peer-sig-badge verified';
+          let host = origin;
+          try { host = new URL(origin).host; } catch { /* keep origin */ }
+          sigBadge.textContent = `Ed25519 signed · ${host} (${att.keyId})`;
+        } else {
+          sigBadge.className = 'peer-sig-badge invalid';
+          sigBadge.textContent = `Ed25519 invalid: ${check.reason ?? 'failed'}`;
+        }
+      });
+    };
+    attachAttestationCheck(write.attestation);
     if (inFlightWrites.has(key)) {
       setWriteStatusKind(status, null);
       status.textContent = 'Waiting for confirmation…';
@@ -299,7 +396,7 @@ function renderPeerWritesBlock(
     });
     const row = document.createElement('div');
     row.className = 'peer-row';
-    row.append(button, req, status);
+    row.append(button, req, status, sigBadge);
     actions.append(row);
   }
   return actions;
@@ -340,21 +437,87 @@ export function renderReceiptLedger(
     const hubs = Array.isArray(plan?.hubs)
       ? plan.hubs.filter((hub): hub is string => typeof hub === 'string').join(' + ')
       : '';
+    const receiptDigest = typeof receipt?.digestHex === 'string' && receipt.digestHex ? receipt.digestHex : null;
+    const isTampered = Boolean(receiptDigest && tamperedDigests.has(receiptDigest));
+    const displayReceipt = isTampered ? tamperClone(receipt) : receipt;
+
+    const planLine = line(summarizeReceiptPlan(receipt), 'ledger-line ledger-plan');
+    if (typeof plan?.coalitionId === 'string') planLine.title = plan.coalitionId;
+
+    const digestRow = document.createElement('div');
+    digestRow.className = 'digest-row';
+    const digestText = document.createElement('span');
+    digestText.className = 'digest';
+    digestText.textContent = receiptDigest ? `SHA-256: ${shortDigest(receiptDigest)}` : 'SHA-256: missing digest';
+    if (receiptDigest) digestText.title = receiptDigest;
+    digestRow.append(digestText);
+    if (receiptDigest) {
+      const copyBtn = document.createElement('button');
+      copyBtn.type = 'button';
+      copyBtn.className = 'ledger-mini-btn';
+      copyBtn.textContent = 'Copy';
+      copyBtn.addEventListener('click', () => {
+        void navigator.clipboard?.writeText(receiptDigest).then(() => {
+          copyBtn.textContent = 'Copied';
+          setTimeout(() => { if (copyBtn.isConnected) copyBtn.textContent = 'Copy'; }, 1500);
+        }).catch(() => {});
+      });
+      digestRow.append(copyBtn);
+    }
+
     card.append(
       badge,
-      line(`Coalition: ${text(plan?.coalitionId, 'unknown coalition')}`),
+      planLine,
       line(`Hubs: ${hubs || 'unknown hubs'}, leg ${text(plan?.legId, 'unknown leg')}`),
-      line(`SHA-256: ${text(receipt?.digestHex, 'missing digest')}`, 'digest'),
+      digestRow,
       line(`Algorithm: ${text(receipt?.algorithm, 'missing algorithm')}`),
     );
 
-    const receiptDigest = typeof receipt?.digestHex === 'string' && receipt.digestHex ? receipt.digestHex : null;
     const expired = isReceiptExpired(receipt);
     const receiptWrites = receiptDigest ? writes.filter((w) => w.receiptDigest === receiptDigest) : [];
     // Only a receipt with a bindable signed plan can accuse its writes of tampering;
     // a malformed receipt keeps its own "missing receipt payload" verdict.
     const bindablePlan = Array.isArray(receipt?.payload?.coalitionPlan?.allocations);
     const writeMismatch = bindablePlan && !writesMatchReceipt(receiptWrites, receipt);
+
+    if (receiptDigest && bindablePlan) {
+      const tools = document.createElement('div');
+      tools.className = 'ledger-tools';
+      const tamperBtn = document.createElement('button');
+      tamperBtn.type = 'button';
+      tamperBtn.className = `ledger-mini-btn${isTampered ? ' is-active' : ''}`;
+      tamperBtn.dataset.action = isTampered ? 'restore-receipt' : 'tamper-receipt';
+      tamperBtn.textContent = isTampered ? 'Restore receipt' : 'Test Tamper (+1¢)';
+      tamperBtn.addEventListener('click', () => {
+        if (tamperedDigests.has(receiptDigest)) tamperedDigests.delete(receiptDigest);
+        else tamperedDigests.add(receiptDigest);
+        renderReceiptLedger(root, desk, openWindow);
+      });
+      const exportBtn = document.createElement('button');
+      exportBtn.type = 'button';
+      exportBtn.className = 'ledger-mini-btn';
+      exportBtn.dataset.action = 'download-proof';
+      exportBtn.textContent = 'Download Proof JSON';
+      exportBtn.addEventListener('click', () => {
+        try {
+          const peerAttestations = receiptWrites
+            .filter((w) => w.status === 'confirmed' && w.reference && w.attestation)
+            .map((w) => ({
+              peerRole: w.peerRole,
+              reference: w.reference as string,
+              signingKeyUrl: `${peerOrigin(w.peerRole) ?? w.attestation!.origin}/.well-known/coldrelay-signing-key.json`,
+              attestation: w.attestation!,
+            }));
+          const bundle = buildProofBundle(receipt, peerAttestations);
+          downloadJsonFile(`coldrelay-proof-${receiptDigest.slice(0, 8)}.json`, bundle);
+        } catch {
+          // Invalid or tampered receipt cannot be exported as a valid proof bundle.
+        }
+      });
+      tools.append(tamperBtn, exportBtn);
+      card.append(tools);
+    }
+
     if (receiptDigest) {
       if (receiptWrites.length > 0) {
         for (const w of receiptWrites) matchedWrites.add(w);
@@ -362,10 +525,14 @@ export function renderReceiptLedger(
           receiptWrites,
           desk,
           openWindow,
-          expired,
+          expired || isTampered,
           true,
-          writeMismatch ? 'Receipt/write mismatch — confirmation disabled' : '',
-          receipt,
+          writeMismatch
+            ? 'Receipt/write mismatch — confirmation disabled'
+            : isTampered
+              ? 'Tamper test active — restore receipt to confirm'
+              : '',
+          displayReceipt,
           receiptWrites,
         ));
       }
@@ -373,7 +540,7 @@ export function renderReceiptLedger(
 
     root.append(card);
 
-    void verifyCoalitionReceipt(receipt).then((verification: ReceiptVerificationLike) => {
+    void verifyCoalitionReceipt(displayReceipt).then((verification: ReceiptVerificationLike) => {
       if (badge.isConnected) paintVerificationBadge(badge, verification, card, writeMismatch);
     }).catch((error: unknown) => {
       if (!badge.isConnected) return;

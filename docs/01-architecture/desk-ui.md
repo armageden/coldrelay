@@ -12,7 +12,7 @@ covers:
   - apps/coldrelay-desk/public/fonts/*
   - apps/coldrelay-desk/tests/ui-polish.test.mjs
   - tests/e2e/cross-origin.test.mjs
-last_verified: 2026-12-19
+last_verified: 2026-12-21
 ---
 
 **Back:** [00-overview](./00-overview.md)
@@ -64,12 +64,16 @@ tests pin.
   `temperatureBandSpan` (`apps/coldrelay-desk/src/components/mandate-vault.ts`)
   for the selected band (`2–8 °C` or `−20 °C`) and the band label in mono. The
   same band appears as a cobalt tag in the chart header.
-- **Chart marks.** `apps/coldrelay-desk/src/components/pareto-chart.ts` adds
-  faint quarter gridlines, a dashed cobalt step path through the 2D
-  cost-vs-shelf-life skyline of the frontier, a dashed orange crosshair from
-  the Nash winner to both axes, and a winner halo behind the amber-orange dot.
-  Dominated dots and their legend swatch share `#7b9395`; frontier is cobalt;
-  the winner is safety orange.
+- **Chart marks.** `apps/coldrelay-desk/src/components/pareto-chart.ts` renders
+  a compact `.pareto-kpi-strip` above the SVG (`Nash-style pick`, shelf-life,
+  savings vs best solo, freshness gain), quarter gridlines, a dashed cobalt
+  step skyline, a dashed orange winner crosshair, and a winner halo. Anchor
+  labels avoid both other labels and placed dots (with a tether line when pushed
+  clear). Axis labels/ticks are bumped for mobile legibility.
+- **Above-the-fold layout.** `.cta-row` sits directly above `#pareto` so both
+  primary buttons, the winner KPI strip, and the chart fit at 1440×900 without
+  scrolling; `.assistant-privacy-details` keeps the BYOK note collapsed above
+  the consent cards.
 - **Runtime glyph cleanup.** `AssistantMount.normalizeRuntimeGlyphs`
   (`apps/coldrelay-desk/public/site.js`, observed with a `MutationObserver`)
   strips the vendored runtime's decorative prefixes (consent link glyph, status
@@ -157,11 +161,14 @@ tests pin.
   value, both the Zero-Key button and the assistant's `solve_coalition` call
   enable the button, and any solver-affecting edit or commit disables it again.
 - The Receipt Ledger (`apps/coldrelay-desk/src/components/receipt-ledger.ts`)
-  shows `Confirmed: <ref>` / `Failed: <reason>` status text with CSS status
-  dots, peer buttons `Confirm hold on <peer>` / `Book dispatch with <peer>`,
-  and receipt metadata `Hubs: nordic + meridian, leg <legId>`. The digest is a
-  bordered mono block. Preset labels are `Insulin (400 u, 2–8 °C)`,
-  `Rabies IG (250 u, 2–8 °C)`, and `Ultra-Cold (180 u, −20 °C)`.
+  shows readable plan summaries, a truncated SHA-256 with `Copy`, `Test Tamper
+  (+1¢)` / `Restore receipt`, `Download Proof JSON`, Ed25519 peer signature
+  verification badges (`verifyPeerAttestation` against
+  `/.well-known/coldrelay-signing-key.json`), `Confirmed: <ref>` / `Failed:
+  <reason>` status text, and `Confirm hold on <peer>` / `Book dispatch with
+  <peer>` buttons. The Mandate Vault shows the live openFDA signal (without
+  manufacturer names) and a 1-click `Apply shortage weights` button when a
+  shortage/discontinued signal is present.
 - `runArbiter()` disables `#run-arbiter`, `#reset`, all `#vault` controls,
   `#presets button.chip`, and `#rogue-toggle` until federation settles; preset and
   rogue-toggle handlers are also guarded while running. Reset is guarded during

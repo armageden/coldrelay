@@ -30,17 +30,17 @@
             <li><span class="step-num" aria-hidden="true">3</span><span>Commit the hold — confirm each write on the supplier's own site</span></li>
           </ol>
         </section>
+        <div class="cta-row">
+          <button id="run-arbiter" type="button" class="primary">Run Coalition Arbiter (Zero-Key Live)</button>
+          <button id="commit-hold" type="button" class="secondary" disabled>Commit Coalition Hold</button>
+          <span id="status" role="status" class="status">Ready</span>
+        </div>
+        <div id="pareto" class="panel pareto"></div>
         <details id="arbiter-help" class="arbiter-help">
           <summary>How the arbiter scores coalitions</summary>
           <p>Every coalition is scored on four objectives: landed cost (lower), delivered shelf-life (higher), transit time (lower), and thermal safety margin (higher). The amber dot is the Nash-style pick — the highest 1:1 buyer-vs-coalition score (buyer utility × coalition surplus), not a multi-party Nash product.</p>
           <p>The frontier comes from a bounded heuristic candidate set (10% unit steps, lot caps, budget boundaries), not an exhaustive search or guaranteed global optimum.</p>
         </details>
-        <div id="pareto" class="panel pareto"></div>
-        <div class="cta-row">
-          <button id="run-arbiter" type="button" class="primary">Run Coalition Arbiter (Zero-Key Live)</button>
-          <button id="commit-hold" type="button" class="secondary" disabled>Commit Coalition Hold</button>
-        </div>
-        <p id="status" role="status" class="status">Ready</p>
         <ul id="run-log" class="run-log" aria-label="Run log"></ul>
         <details id="scope-note" class="scope-note">
           <summary>Demo scope &amp; limitations</summary>
@@ -56,7 +56,10 @@
               <h2 id="assistant-heading">Ask ColdRelay Desk</h2>
               <span class="assistant-hint">Optional AI. Consent cards appear here.</span>
             </summary>
-            <p class="assistant-note">Private mandate fields stay local in Zero-Key mode. Optional BYOK chat sends your conversation, tool calls, and sanitized tool results (excluding peer reserve floors) to your chosen LLM provider; every mandate edit or irreversible hold asks for confirmation.</p>
+            <details class="assistant-privacy-details">
+              <summary>BYOK privacy note</summary>
+              <p class="assistant-note">Private mandate fields stay local in Zero-Key mode. Optional BYOK chat sends your conversation, tool calls, and sanitized tool results (excluding peer reserve floors) to your chosen LLM provider; every mandate edit or irreversible hold asks for confirmation.</p>
+            </details>
             <p id="assistant-status" role="status">Connecting the assistant… If this message stays, the assistant could not load. You can still use the workbench directly.</p>
             <div id="agent-app">
               <div data-ns-slot="header"></div>

@@ -44,6 +44,14 @@ export interface SolverResult {
   publicSummary: unknown;
 }
 
+export interface PeerAttestationLike {
+  algorithm: string;
+  keyId: string;
+  origin: string;
+  payload: Record<string, unknown>;
+  signatureBase64: string;
+}
+
 export interface PeerWrite {
   peerRole: string;
   action: string;
@@ -55,6 +63,8 @@ export interface PeerWrite {
   status?: 'confirmed' | 'failed';
   reference?: string;
   error?: string;
+  /** Peer edge Ed25519 attestation returned on confirmed hold/dispatch. */
+  attestation?: PeerAttestationLike;
 }
 
 /** The subset of the shared desk the workbench calls. */
@@ -84,7 +94,14 @@ export interface DeskLike {
   resetDemoState(): Record<string, unknown>;
   recordPeerWriteResult?(
     write: PeerWrite,
-    result: { ok: boolean; reference?: string; reason?: string; newVersion?: number; currentVersion?: number },
+    result: {
+      ok: boolean;
+      reference?: string;
+      reason?: string;
+      newVersion?: number;
+      currentVersion?: number;
+      attestation?: PeerAttestationLike;
+    },
   ): boolean;
   peerWrites?: PeerWrite[];
 }
