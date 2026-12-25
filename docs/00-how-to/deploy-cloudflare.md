@@ -18,14 +18,17 @@ Each of the four origins is its own Cloudflare Pages project, built from its own
 `apps/<dir>/dist`. The deploy build targets production explicitly, because
 `scripts/build-all.mjs` defaults to `local`.
 
-> **Current deployment.** Update this note with the final deployed commit SHA on
-> `master` after redeploying all four Pages projects with the Phase 1 and Phase 2
+> **Current deployment.** All four Pages projects were rebuilt and deployed from
+> commit `8df03aa` on `master` on 2026-12-25 with the Phase 1 and Phase 2
 > workbench changes (live openFDA + CMS Medicaid NADAC signals, two-layer ECDSA +
 > Ed25519 proofs, peer-origin identity strips, mobile stage-first layout, and
-> Best solo diamond). Post-deploy checks: three partner checks `OK`, production
-> screenshot capture (`$4,199.06` / `$1,388.92` / `+20 d`, five exact-size PNGs),
-> roots `200` / unknown paths `404`, exact-peer CSP `frame-src`, `/mcp` `200`,
-> and cross-origin sealed GET `403`.
+> Best solo diamond). Post-deploy checks passed: roots `200` on all four origins,
+> all three `/.well-known/coldrelay-signing-key.json` endpoints `200`, all three
+> `/mcp` initialize + tools/list `200`, desk production assets byte-identical to
+> `apps/coldrelay-desk/dist/`, live write-window.js carries the
+> `.peer-origin-strip` header, upstream conformance/check_site.mjs returned
+> `PASS` (27 non-key checks), and production screenshot capture recaptured all
+> five exact-size PNGs (`$4,199.06` / `$1,388.92` / `+20 d`).
 
 ## Contents
 

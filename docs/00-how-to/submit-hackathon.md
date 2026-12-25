@@ -36,9 +36,10 @@ submission bundle. The deadline on the challenge page is January 11, 2027,
 
 ## Pre-submit human checklist
 
-- [ ] Redeploy all four Cloudflare Pages origins with the latest Phase 1 and
-      Phase 2 changes, then update the deployment note in this file with the final
-      deployed commit SHA.
+- [x] Redeployed all four Cloudflare Pages origins from commit `8df03aa` on
+      2026-12-25 with the latest Phase 1 and Phase 2 changes, and updated the
+      deployment notes in this file and
+      [Deploy to Cloudflare Pages](./deploy-cloudflare.md).
 - [ ] Record a **human-narrated** demo video under two minutes (target 100–105s,
       1080p) showing the live browser flow. Use the entrant's own voice; no
       AI/TTS narration. Follow the script below.
@@ -130,14 +131,15 @@ Repo-only evidence (not part of the Devpost paste block):
 - `npm run docs:check` and `npm run docs:diff` enforce the docs contract and line
   budget; `node scripts/verify-spec.mjs --target prod` verifies the production
   artifact build.
-- Deployment record: replace this note with the final deployed commit SHA after
-  redeploying all four origins with the Phase 1 and Phase 2 changes. Post-deploy
-  checks are the three partner `OK` checks, `node scripts/capture-screenshots.mjs`
-  (recaptures the five exact-size screenshots with KPI strip, Best solo diamond,
-  split breakdown, CMS NADAC reference, clean consent card, peer-origin write
-  window with origin strip, three bound Ed25519 badges, and mobile stage-first
-  fold), roots `200` / unknown paths `404`, exact-peer CSP `frame-src`, `/mcp`
-  initialize `200`, and cross-origin sealed GET `403`.
+- Deployment record: all four origins were rebuilt and deployed from commit
+  `8df03aa` on `master` on 2026-12-25. Production parity checks passed: four
+  origins `200`, three signing-key endpoints `200`, three `/mcp` initialize +
+  tools/list `200`, desk assets byte-identical to `apps/coldrelay-desk/dist/`,
+  live nordic-biovault.pages.dev/bridge/write-window.js includes
+  `.peer-origin-strip`, upstream conformance/check_site.mjs returned `PASS`
+  with 27 non-key checks, and `npm run capture:screenshots` recaptured all five
+  exact-size PNGs into `assets/screenshots/` (`$4,199.06` / `$1,388.92` /
+  `+20 d`).
 - Flow 2 status: passed live against `https://coldrelay-desk.pages.dev` via
   Token Harbor (`https://tokenharbor.ai/v1`, `deepseek-v4.1-flash:free`) on
   2026-12-22 (`ok: true`, all 3 peer consents sanitized under 140 chars,
