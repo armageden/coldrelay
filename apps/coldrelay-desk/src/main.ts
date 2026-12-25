@@ -4,11 +4,16 @@
 // assistant (/site.js), and wires the Mandate Vault, the Pareto Frontier, the receipt
 // ledger, the Zero-Key runner, and the commit CTA. Everything shares one desk instance.
 
-import { renderMandateVault, updateFdaSignal, type TemperatureBandCatalog } from './components/mandate-vault';
-import { renderParetoChart } from './components/pareto-chart';
+import { renderMandateVault, updateFdaSignal, updateNadacBenchmark, type TemperatureBandCatalog } from './components/mandate-vault';
+import { arbiterStatusMessage, maybeScrollParetoIntoView, renderParetoChart } from './components/pareto-chart';
 import { clearInFlightWrites, hasInFlightWrites, renderReceiptLedger } from './components/receipt-ledger';
 import './styles/workbench.css';
-import { fetchFdaSignal, getCachedFdaSignal, type FdaSignal } from './lib/fda-signal';
+import { createFdaSignalRefresher, getCachedFdaSignal, type FdaSignal } from './lib/fda-signal';
+import {
+  createNadacBenchmarkRefresher,
+  getCachedNadacBenchmark,
+  type NadacBenchmark,
+} from './lib/nadac-benchmark';
 import { evaluateRogueDefense, type RogueDefenseReport, type RogueGateCatalog } from './lib/rogue-peer';
 import { assistantCollapsedFor } from './lib/ui-mode';
 import {
@@ -41,7 +46,11 @@ let lastRogueReport: RogueDefenseReport | null = null;
 
 /** Active openFDA signal for the current mandate SKU. */
 let currentFdaSignal: FdaSignal | null = null;
-let lastFdaSku = '';
+const fdaRefresher = createFdaSignalRefresher();
+
+/** Active CMS Medicaid NADAC benchmark for the current mandate SKU. */
+let currentNadacBenchmark: NadacBenchmark | null = null;
+const nadacRefresher = createNadacBenchmarkRefresher();
 
 /** Whether one Zero-Key federation is already in flight. */
 let arbiterRunning = false;
@@ -67,19 +76,49 @@ function applyShortageWeights(): void {
 }
 
 function refreshFdaSignal(sku: string): void {
-  if (sku === lastFdaSku) return;
-  lastFdaSku = sku;
   currentFdaSignal = getCachedFdaSignal(sku);
-  fetchFdaSignal(sku).then((signal) => {
-    if (signal && desk.mandate().sku === sku) {
-      currentFdaSignal = signal;
-      // Update the existing signal without replacing the vault or dropping focus.
-      const vault = el('vault');
-      if (!updateFdaSignal(vault, currentFdaSignal, applyShortageWeights)) {
-        renderMandateVault(vault, desk, buildSanitizedPeerRequest, coldchainCatalog, render, currentFdaSignal, syncCommitButton);
-      }
+  void fdaRefresher.refresh(sku, (signal) => {
+    if (desk.mandate().sku !== sku) return;
+    currentFdaSignal = signal;
+    // Update the existing signal without replacing the vault or dropping focus.
+    const vault = el('vault');
+    if (!updateFdaSignal(vault, currentFdaSignal, applyShortageWeights)) {
+      renderMandateVault(
+        vault,
+        desk,
+        buildSanitizedPeerRequest,
+        coldchainCatalog,
+        render,
+        currentFdaSignal,
+        syncCommitButton,
+        applyShortageWeights,
+        currentNadacBenchmark,
+      );
     }
-  }).catch(() => {});
+  });
+}
+
+function refreshNadacBenchmark(sku: string): void {
+  currentNadacBenchmark = getCachedNadacBenchmark(sku);
+  void nadacRefresher.refresh(sku, (benchmark) => {
+    if (desk.mandate().sku !== sku) return;
+    currentNadacBenchmark = benchmark;
+    // Update the existing benchmark box without replacing the vault or dropping focus.
+    const vault = el('vault');
+    if (!updateNadacBenchmark(vault, benchmark)) {
+      renderMandateVault(
+        vault,
+        desk,
+        buildSanitizedPeerRequest,
+        coldchainCatalog,
+        render,
+        currentFdaSignal,
+        syncCommitButton,
+        applyShortageWeights,
+        currentNadacBenchmark,
+      );
+    }
+  });
 }
 
 function syncRogueButton(): void {
@@ -240,12 +279,24 @@ function syncPresetButtons(): void {
 
 function render(): void {
   const focus = captureFocus();
-  refreshFdaSignal(desk.mandate().sku);
+  const sku = desk.mandate().sku;
+  refreshFdaSignal(sku);
+  refreshNadacBenchmark(sku);
   syncRogueButton();
   syncPresetButtons();
-  renderMandateVault(el('vault'), desk, buildSanitizedPeerRequest, coldchainCatalog, render, currentFdaSignal, syncCommitButton);
+  renderMandateVault(
+    el('vault'),
+    desk,
+    buildSanitizedPeerRequest,
+    coldchainCatalog,
+    render,
+    currentFdaSignal,
+    syncCommitButton,
+    applyShortageWeights,
+    currentNadacBenchmark,
+  );
   syncVaultInputs();
-  renderParetoChart(el('pareto'), desk, selectCoalition, selectedCoalitionId, lastRogueReport);
+  renderParetoChart(el('pareto'), desk, selectCoalition, selectedCoalitionId, lastRogueReport, currentNadacBenchmark);
   renderReceiptLedger(el('ledger'), desk, (write: PeerWrite) =>
     openPeerConfirmationWindow(peerFor(write.peerRole), write.action, write.args));
   syncResetButton();
@@ -315,6 +366,7 @@ async function runArbiter(): Promise<void> {
   syncCommitButton();
   try {
     setStatus('Collecting peer quotes with your consent…');
+    let connected = 0;
     const result = await runZeroKeyFederation(
       engine,
       desk,
@@ -322,7 +374,10 @@ async function runArbiter(): Promise<void> {
       {
         onPending: (peer) => setStatus(`Asking ${peer.label}…`),
         onDeclined: (peer) => log(`Declined ${peer.label} — no contact made.`),
-        onConnected: (peer) => log(`${peer.label} answered.`),
+        onConnected: (peer) => {
+          connected += 1;
+          log(`${peer.label} answered.`);
+        },
         onError: (peer, error) => log(`${peer.label} error: ${error.message}`),
       },
       {},
@@ -336,12 +391,8 @@ async function runArbiter(): Promise<void> {
       log('Local rogue-bid simulation injected: bait lot ($1.50/u, 4 d, 6.5 h excursion) + inert injection text rejected by deterministic gates.');
     }
     render();
-    if (window.innerWidth <= 1100) {
-      el('pareto').scrollIntoView({ behavior: 'smooth', block: 'start' });
-    }
-    setStatus(result && result.feasible
-      ? `Coalition feasible: ${result.nashWinner ? result.nashWinner.hubs.join(' + ') : 'no winner'}.`
-      : 'No peer offers collected, or the mandate is infeasible.');
+    maybeScrollParetoIntoView(el('pareto'));
+    setStatus(arbiterStatusMessage(result, connected));
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     console.error('arbiter run failed', error);

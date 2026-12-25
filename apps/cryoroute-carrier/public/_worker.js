@@ -393,7 +393,15 @@ async function handleSigningKey(request, url, env) {
   );
 }
 
-const DISPATCH_ATTESTATION_KEYS = new Set(['kind', 'reference', 'legId', 'agreedFreightUsd', 'mandateHash', 'newVersion']);
+const DISPATCH_ATTESTATION_KEYS = new Set(['kind', 'reference', 'legId', 'agreedFreightUsd', 'totalUsd', 'mandateHash', 'newVersion']);
+
+function wholeUsdCents(value) {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) return null;
+  const scaled = value * 100;
+  const rounded = Math.round(scaled);
+  if (!(Math.abs(scaled - rounded) < 1e-9)) return null;
+  return Number.isSafeInteger(rounded) ? rounded : null;
+}
 
 async function handleSignAttestation(request, url, env) {
   if (request.method !== 'POST') {
@@ -434,6 +442,8 @@ async function handleSignAttestation(request, url, env) {
     typeof body.reference !== 'string' || !/^DISPATCH-CR-[A-F0-9]{8}$/.test(body.reference)
     || typeof body.legId !== 'string' || body.legId.length === 0 || body.legId.length > 64
     || typeof body.agreedFreightUsd !== 'number' || !Number.isFinite(body.agreedFreightUsd) || body.agreedFreightUsd < 0
+    || (body.totalUsd !== undefined
+      && (typeof body.totalUsd !== 'number' || !Number.isFinite(body.totalUsd) || body.totalUsd < 0))
     || typeof body.mandateHash !== 'string' || body.mandateHash.trim() === '' || body.mandateHash.length > 128
     || !Number.isSafeInteger(body.newVersion) || body.newVersion < 0
   ) {
@@ -443,6 +453,18 @@ async function handleSignAttestation(request, url, env) {
   const floor = leg ? SEALED_FLOORS[leg.legId] : undefined;
   if (!leg || !Number.isFinite(floor) || body.agreedFreightUsd < floor || body.agreedFreightUsd > leg.freightListUsd) {
     return json({ ok: false, reason: 'Dispatch freight is outside the authoritative leg bounds.' }, 400, SEALED_HEADERS);
+  }
+  const freightCents = wholeUsdCents(body.agreedFreightUsd);
+  if (freightCents === null) {
+    return json({ ok: false, reason: 'Dispatch freight must be a whole-cent USD amount.' }, 400, SEALED_HEADERS);
+  }
+  const totalUsd = body.totalUsd ?? body.agreedFreightUsd;
+  const totalCents = wholeUsdCents(totalUsd);
+  if (totalCents === null) {
+    return json({ ok: false, reason: 'Dispatch total must be a whole-cent USD amount.' }, 400, SEALED_HEADERS);
+  }
+  if (totalCents !== freightCents) {
+    return json({ ok: false, reason: 'Dispatch total does not match agreedFreightUsd.' }, 400, SEALED_HEADERS);
   }
   const now = Date.now();
   const payload = sortCanonical({
@@ -455,6 +477,7 @@ async function handleSignAttestation(request, url, env) {
     hubsCovered: [...leg.hubsCovered],
     transitHours: leg.transitHours,
     agreedFreightUsd: body.agreedFreightUsd,
+    totalUsd,
     mandateHash: body.mandateHash,
     newVersion: body.newVersion,
     issuedAt: new Date(now).toISOString(),

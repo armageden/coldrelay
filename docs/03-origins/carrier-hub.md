@@ -13,7 +13,7 @@ covers:
   - apps/cryoroute-carrier/app.js
   - apps/cryoroute-carrier/styles.css
   - apps/cryoroute-carrier/tests/carrier.test.mjs
-last_verified: 2026-12-21
+last_verified: 2026-12-24
 ---
 
 **Back:** [00-overview](./00-overview.md)
@@ -54,7 +54,8 @@ that rejects a non-finite or negative `agreedFreightUsd`, freight above
 `expectedVersion`, an `agreedFreightUsd`/`expectedTotalUsd` gap above `$0.01`,
 an unknown `legId`, or a leg with no free slot — mutating nothing — before a
 valid confirmation decrements `slotsAvailable`, bumps `version`, and records a
-`dispatchCode`.
+`dispatchCode`. Idempotent dispatch retries require a valid `resolvedFloor`,
+matching leg/freight/total cents, and the pre-commit or current store version.
 
 ## Bridge actions and tests
 
@@ -76,7 +77,10 @@ Registered by `BridgeActions.registerActions` in
   `resolvedFloor`. On confirmation, it requests a same-origin Ed25519 dispatch
   attestation via `POST /api/sign-attestation` (signed with `env.SIGNING_KEY_JWK`
   and verifiable via `GET /.well-known/coldrelay-signing-key.json`), omitting it
-  cleanly only when the endpoint is unavailable (`404` local dev). Both
+  cleanly only when the endpoint is unavailable (`404` local dev). The signing
+  handler requires whole-cent safe-integer `agreedFreightUsd` and `totalUsd`
+  (defaulting total to freight when omitted), rejects sub-cent/overflow/mismatch
+  values with `400`, and includes `totalUsd` in the signed payload. Both
   `apps/cryoroute-carrier/public/bridge/write-window.js` and
   `apps/cryoroute-carrier/app.js` format USD with `Intl.NumberFormat`.
 - `reset_demo_state({})` — desk-only administrative reset identical to the hub action,

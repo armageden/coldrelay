@@ -405,10 +405,20 @@ function normalizeExactOrigin(value) {
         return null;
     }
 }
+function wholeUsdCents(value) {
+    if (typeof value !== 'number' || !Number.isFinite(value) || value < 0)
+        return null;
+    const scaled = value * 100;
+    const rounded = Math.round(scaled);
+    if (!(Math.abs(scaled - rounded) < 1e-9))
+        return null;
+    return Number.isSafeInteger(rounded) ? rounded : null;
+}
 /**
  * Verify a peer origin's Ed25519-signed attestation against its published public JWK.
- * Fails closed on wrong algorithm, private JWK material, origin mismatch, sealed reserve
- * keys, tampered payload, expired `expiresAt`, or invalid WebCrypto signature.
+ * Fails closed on wrong algorithm, private JWK material, keyId mismatch, origin mismatch,
+ * sealed reserve keys, business-term mismatch, tampered payload, expired `expiresAt`, or
+ * invalid WebCrypto signature.
  */
 export async function verifyPeerAttestation(attestation, publicKeyJwk, options = {}) {
     const opts = options && typeof options === 'object' ? options : {};
@@ -444,6 +454,58 @@ export async function verifyPeerAttestation(attestation, publicKeyJwk, options =
     }
     if (!isValidEd25519PublicJwk(publicKeyJwk)) {
         return invalid('invalid Ed25519 public key JWK');
+    }
+    let expectedKeyId;
+    try {
+        expectedKeyId = (await sha256Hex(publicKeyJwk.x)).slice(0, 12);
+    }
+    catch {
+        return invalid('attestation keyId could not be computed');
+    }
+    if (attestation.keyId !== expectedKeyId) {
+        return invalid('attestation keyId mismatch');
+    }
+    if (opts.expectedKind !== undefined && payload.kind !== opts.expectedKind) {
+        return invalid('attestation kind mismatch');
+    }
+    if (opts.expectedReference !== undefined && payload.reference !== opts.expectedReference) {
+        return invalid('attestation reference mismatch');
+    }
+    if (opts.expectedMandateHash !== undefined && payload.mandateHash !== opts.expectedMandateHash) {
+        return invalid('attestation mandateHash mismatch');
+    }
+    if (opts.expectedLotId !== undefined && payload.lotId !== opts.expectedLotId) {
+        return invalid('attestation lotId mismatch');
+    }
+    if (opts.expectedLegId !== undefined && payload.legId !== opts.expectedLegId) {
+        return invalid('attestation legId mismatch');
+    }
+    if (opts.expectedUnits !== undefined) {
+        if (!Number.isSafeInteger(opts.expectedUnits) || opts.expectedUnits <= 0) {
+            return invalid('invalid expected units');
+        }
+        if (payload.units !== opts.expectedUnits) {
+            return invalid('attestation units mismatch');
+        }
+    }
+    if (opts.expectedPriceUsd !== undefined) {
+        const expectedPriceCents = wholeUsdCents(opts.expectedPriceUsd);
+        if (expectedPriceCents === null)
+            return invalid('invalid expected price');
+        const priceKey = payload.kind === 'dispatch' ? 'agreedFreightUsd' : 'agreedUnitPrice';
+        const actualPriceCents = wholeUsdCents(payload[priceKey]);
+        if (actualPriceCents === null || actualPriceCents !== expectedPriceCents) {
+            return invalid('attestation price mismatch');
+        }
+    }
+    if (opts.expectedTotalUsd !== undefined) {
+        const expectedTotalCents = wholeUsdCents(opts.expectedTotalUsd);
+        if (expectedTotalCents === null)
+            return invalid('invalid expected total');
+        const actualTotalCents = wholeUsdCents(payload.totalUsd);
+        if (actualTotalCents === null || actualTotalCents !== expectedTotalCents) {
+            return invalid('attestation total mismatch');
+        }
     }
     if (typeof attestation.signatureBase64 !== 'string' || attestation.signatureBase64.length === 0) {
         return invalid('missing attestation signature');
@@ -498,6 +560,89 @@ export async function verifyPeerAttestation(attestation, publicKeyJwk, options =
     }
     return { valid: true };
 }
+function validateProofBundleEntry(entry, payload) {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+        throw new Error('cannot export proof bundle: invalid peer attestation entry');
+    }
+    if (!isSafeEntityId(entry.peerRole)) {
+        throw new Error('cannot export proof bundle: invalid peerRole');
+    }
+    if (typeof entry.reference !== 'string' || entry.reference.length === 0) {
+        throw new Error('cannot export proof bundle: missing reference');
+    }
+    if (typeof entry.signingKeyUrl !== 'string' || entry.signingKeyUrl.trim() === '') {
+        throw new Error('cannot export proof bundle: missing signingKeyUrl');
+    }
+    if (!isValidEd25519PublicJwk(entry.publicKeyJwk)) {
+        throw new Error('cannot export proof bundle: invalid peer publicKeyJwk');
+    }
+    const attestation = entry.attestation;
+    if (!attestation || typeof attestation !== 'object' || attestation.algorithm !== 'Ed25519') {
+        throw new Error('cannot export proof bundle: invalid peer attestation');
+    }
+    if (typeof attestation.keyId !== 'string' || attestation.keyId.trim() === '') {
+        throw new Error('cannot export proof bundle: missing attestation keyId');
+    }
+    const attOrigin = normalizeExactOrigin(attestation.origin);
+    if (!attOrigin) {
+        throw new Error('cannot export proof bundle: invalid attestation origin');
+    }
+    const attPayload = attestation.payload;
+    if (!attPayload || typeof attPayload !== 'object' || Array.isArray(attPayload)) {
+        throw new Error('cannot export proof bundle: missing attestation payload');
+    }
+    if (normalizeExactOrigin(attPayload.origin) !== attOrigin) {
+        throw new Error('cannot export proof bundle: attestation payload origin mismatch');
+    }
+    if (attPayload.reference !== entry.reference) {
+        throw new Error('cannot export proof bundle: attestation reference does not match write record');
+    }
+    if (attPayload.mandateHash !== payload.mandateHash) {
+        throw new Error('cannot export proof bundle: attestation mandateHash mismatch');
+    }
+    if (attPayload.kind === 'hold') {
+        const allocation = payload.coalitionPlan.allocations.find((candidate) => candidate.hubId === entry.peerRole && candidate.lotId === attPayload.lotId);
+        if (!allocation) {
+            throw new Error('cannot export proof bundle: attestation has no matching receipt allocation');
+        }
+        const allocationPriceCents = wholeUsdCents(allocation.agreedUnitPrice);
+        const attestationPriceCents = wholeUsdCents(attPayload.agreedUnitPrice);
+        const attestationTotalCents = wholeUsdCents(attPayload.totalUsd);
+        const expectedTotalCents = allocationPriceCents === null ? null : allocationPriceCents * allocation.units;
+        if (attPayload.units !== allocation.units
+            || allocationPriceCents === null
+            || attestationPriceCents === null
+            || attestationPriceCents !== allocationPriceCents
+            || expectedTotalCents === null
+            || !Number.isSafeInteger(expectedTotalCents)
+            || attestationTotalCents === null
+            || attestationTotalCents !== expectedTotalCents) {
+            throw new Error('cannot export proof bundle: attestation write terms do not match receipt allocation');
+        }
+        return;
+    }
+    if (attPayload.kind === 'dispatch') {
+        if (entry.peerRole !== 'cryoroute') {
+            throw new Error('cannot export proof bundle: dispatch peerRole must be cryoroute');
+        }
+        const receiptFreightCents = wholeUsdCents(payload.exactPrices.agreedFreightUsd);
+        const attestationFreightCents = wholeUsdCents(attPayload.agreedFreightUsd);
+        if (attPayload.legId !== payload.coalitionPlan.legId
+            || receiptFreightCents === null
+            || attestationFreightCents === null
+            || attestationFreightCents !== receiptFreightCents) {
+            throw new Error('cannot export proof bundle: dispatch attestation write terms do not match receipt');
+        }
+        if (attPayload.totalUsd !== undefined) {
+            const totalCents = wholeUsdCents(attPayload.totalUsd);
+            if (totalCents === null || totalCents !== attestationFreightCents) {
+                throw new Error('cannot export proof bundle: dispatch attestation total mismatch');
+            }
+        }
+        return;
+    }
+    throw new Error('cannot export proof bundle: unsupported attestation kind');
+}
 /**
  * Assemble a portable, floor-free JSON proof bundle containing the desk receipt and
  * any peer-signed Ed25519 attestations captured on the peer origins.
@@ -505,6 +650,9 @@ export async function verifyPeerAttestation(attestation, publicKeyJwk, options =
 export function buildProofBundle(receipt, peerAttestations = [], exportedAt = new Date().toISOString()) {
     if (!hasValidPayloadShape(receipt?.payload)) {
         throw new Error('cannot export proof bundle: invalid receipt payload');
+    }
+    for (const entry of peerAttestations) {
+        validateProofBundleEntry(entry, receipt.payload);
     }
     const bundle = {
         format: 'coldrelay-proof-bundle/v1',

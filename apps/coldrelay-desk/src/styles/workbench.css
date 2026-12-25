@@ -128,12 +128,15 @@ body {
 }
 
 .chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   border: 0;
   border-right: 1px solid rgba(232, 240, 238, 0.18);
   background: transparent;
   color: #cfe0dc;
   border-radius: 0;
-  padding: 6px 11px;
+  padding: 7px 12px;
   font: 500 12.5px/1.25 var(--font-sans);
   cursor: pointer;
   white-space: nowrap;
@@ -215,7 +218,7 @@ button.ghost {
   background: transparent;
   color: #dbe8e5;
   border: 1px solid rgba(232, 240, 238, 0.24);
-  padding: 6px 10px;
+  padding: 7px 12px;
   font-size: 12.5px;
   border-radius: 3px;
 }
@@ -400,8 +403,56 @@ button.ghost:hover:not(:disabled) {
     padding: 12px 14px 40px;
   }
 
+  .stage {
+    order: 1;
+  }
+
+  .drawer {
+    order: 2;
+  }
+
+  #vault {
+    order: 3;
+  }
+
   .stage-intro h2 {
     font-size: 23px;
+  }
+
+  .chip,
+  button.ghost,
+  button.primary,
+  button.secondary,
+  .vault-field input,
+  .vault-field select,
+  .vault-weight-row input[type="range"],
+  .peer-button,
+  .ledger-mini-btn,
+  .inspect-chip,
+  #agent-app button,
+  #agent-app summary {
+    min-height: 36px;
+  }
+
+  .chip,
+  button.ghost,
+  button.primary,
+  button.secondary,
+  .peer-button,
+  .ledger-mini-btn,
+  .inspect-chip {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .chip {
+    padding: 8px 12px;
+  }
+
+  .vault-field input,
+  .vault-field select {
+    padding: 8px 9px;
   }
 
   .stepper {
@@ -491,7 +542,7 @@ strong {
   font: 400 13.5px/1.3 var(--font-sans);
   color: var(--ink);
   background: #ffffff;
-  padding: 7px 8px;
+  padding: 8px 9px;
   border: 1px solid var(--line-strong);
   border-radius: 3px;
   font-variant-numeric: tabular-nums;
@@ -732,6 +783,111 @@ strong {
   font-size: 11.5px;
 }
 
+/* ---------------------- CMS NADAC price benchmark --------------------- */
+
+.nadac-benchmark {
+  margin-top: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--green);
+  border-radius: 0 3px 3px 0;
+  background: var(--raised);
+  font-size: 12.5px;
+  min-width: 0;
+}
+
+.nadac-benchmark[data-source="snapshot"] {
+  border-left-color: var(--orange);
+}
+
+.nadac-benchmark[data-source="not-listed"] {
+  border-left-color: var(--muted);
+}
+
+.nadac-benchmark-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+
+.nadac-benchmark-head .badge {
+  margin-bottom: 0;
+}
+
+.nadac-benchmark-head a {
+  color: var(--cobalt-ink);
+  font-weight: 500;
+  font-size: 12px;
+  text-decoration: none;
+}
+
+.nadac-benchmark-head a:hover {
+  text-decoration: underline;
+}
+
+.nadac-status-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--green);
+  flex: none;
+}
+
+.nadac-benchmark[data-source="snapshot"] .nadac-status-dot {
+  background: var(--orange);
+}
+
+.nadac-benchmark[data-source="not-listed"] .nadac-status-dot {
+  background: var(--muted);
+}
+
+.nadac-benchmark-label {
+  margin: 4px 0 0;
+  font-weight: 600;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+  font-size: 12.5px;
+}
+
+.nadac-benchmark-product {
+  margin: 3px 0 0;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+  font-size: 12px;
+}
+
+.nadac-benchmark-meta {
+  margin: 3px 0 0;
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.nadac-benchmark-note {
+  margin: 6px 0 0;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.breakdown-line.breakdown-benchmark {
+  margin-top: 8px;
+  padding: 6px 9px;
+  border-left: 3px solid var(--green);
+  background: var(--raised);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.breakdown-benchmark[data-benchmark-source="snapshot"] {
+  border-left-color: var(--orange);
+}
+
 .rogue-defense {
   margin-top: 12px;
   border: 1px solid var(--line);
@@ -945,6 +1101,13 @@ strong {
 .dot.winner { fill: var(--orange); stroke: var(--ink); }
 .dot.is-selected { stroke: var(--ink); stroke-width: 2.5; }
 
+.solo-marker {
+  fill: none;
+  stroke: var(--cobalt);
+  stroke-width: 1.75;
+  pointer-events: none;
+}
+
 .dot-label {
   fill: var(--ink);
   font-family: var(--font-sans);
@@ -977,6 +1140,14 @@ strong {
 .pareto-legend .swatch.winner { background: var(--orange); }
 .pareto-legend .swatch.frontier { background: var(--cobalt); }
 .pareto-legend .swatch.dominated { background: #7b9395; }
+.pareto-legend .swatch.solo {
+  width: 7px;
+  height: 7px;
+  border: 1.5px solid var(--cobalt);
+  border-radius: 0;
+  background: transparent;
+  transform: rotate(45deg);
+}
 
 .pareto-inspect {
   display: flex;
@@ -990,7 +1161,7 @@ strong {
   background: var(--card);
   color: var(--secondary);
   border-radius: 3px;
-  padding: 5px 8px;
+  padding: 6px 9px;
   font: 500 11.5px/1.35 var(--font-sans);
   font-variant-numeric: tabular-nums;
   cursor: pointer;
@@ -1317,7 +1488,7 @@ button.ghost:active:not(:disabled) {
   background: var(--card);
   color: var(--secondary);
   border-radius: 3px;
-  padding: 4px 8px;
+  padding: 5px 9px;
   font: 500 11.5px/1.2 var(--font-sans);
   cursor: pointer;
 }
@@ -1384,7 +1555,7 @@ button.ghost:active:not(:disabled) {
   color: var(--ink);
   border: 1px solid var(--line-strong);
   border-radius: 3px;
-  padding: 7px 10px;
+  padding: 8px 11px;
   font: 500 12.5px/1.2 var(--font-sans);
   cursor: pointer;
   transition: background-color 140ms var(--ease), border-color 140ms var(--ease), color 140ms var(--ease);
@@ -1658,6 +1829,22 @@ dialog.assistant-review > button.assistant-decline:hover {
   color: var(--secondary);
   border-color: var(--line);
   font-weight: 500;
+}
+
+html[data-coldrelay-key="missing"] #agent-app .ns-llmbadge.error {
+  background: var(--raised);
+  color: var(--muted);
+  border-color: var(--line);
+  font-size: 0;
+  font-weight: 500;
+}
+
+html[data-coldrelay-key="missing"] #agent-app .ns-llmbadge.error::after {
+  content: "Optional BYOK";
+  font-size: 11px;
+  line-height: 1.3;
+  color: var(--muted);
+  white-space: nowrap;
 }
 
 #agent-app .ns-agents h3 {

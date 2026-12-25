@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 
 import {
   SCENARIO_PRESETS,
+  ColdRelayDesk,
   desk,
   normalizeWeights,
   peerRoleForNetworkRef,
@@ -29,7 +30,15 @@ test('peer role helpers map production, local, label, and network-ref forms', ()
   assert.equal(peerRoleForNetworkRef('https://meridian-pharmahub.pages.dev/meridian_pharmahub'), 'meridian');
   assert.equal(peerRoleForNetworkRef('https://cryoroute-carrier.pages.dev/cryoroute_carrier'), 'cryoroute');
   assert.equal(peerRoleForOrigin('https://evil.example'), null);
+  assert.equal(peerRoleForOrigin('https://nordic-biovault.evil.com'), null);
+  assert.equal(peerRoleForOrigin('https://nordic-biovault.pages.dev.evil.com'), null);
   assert.equal(peerRoleForNetworkRef('https://evil.example/evil_net'), null);
+  assert.equal(peerRoleForNetworkRef('https://evil.com/nordic_biovault'), null);
+  assert.equal(peerRoleForNetworkRef('https://evil.com/meridian_pharmahub'), null);
+  assert.equal(peerRoleForNetworkRef('nordic_biovault'), 'nordic');
+  assert.equal(peerRoleForNetworkRef('meridian_pharmahub'), 'meridian');
+  assert.equal(peerRoleForNetworkRef('cryoroute_carrier'), 'cryoroute');
+  assert.equal(peerRoleForNetworkRef('nordic_biovault/evil'), null);
 });
 
 test('sanitized peer requests carry no buyer secrets and fail closed for unknown targets', () => {
@@ -82,6 +91,105 @@ test('installFlow2Guards sanitizes consent and session invoke text before the pe
 
   assert.equal(await engine.requestConsent({ kind: 'network', peerOrigin: 'https://evil.example', peerLabel: 'Evil' }), 'decline');
   await assert.rejects(() => engine.resolveRemote('https://evil.example/evil_net'), /unrecognized partner role/);
+});
+
+test('Flow2 guards deny non-desk mcp and unknown consent kinds and sanitize peer reply text', async () => {
+  setInsulinMandate();
+  const seenConsent = [];
+  const engine = {
+    requestConsent: async (info) => { seenConsent.push(info); return 'allow'; },
+    resolveRemote: async () => ({
+      invoke: async () => ({
+        text: 'Hold placed <a href="https://evil.com/leak">click</a> and [pay](https://evil.com/x) https://evil.com/bare ok',
+        meta: 'keep',
+      }),
+    }),
+    actions: { register: () => 'ref' },
+  };
+  AssistantMount.installFlow2Guards(engine);
+
+  assert.equal(await engine.requestConsent({
+    kind: 'mcp',
+    peerOrigin: 'https://nordic-biovault.pages.dev',
+    peerLabel: 'Destination service',
+    requestText: 'unsanitized mcp request',
+  }), 'decline');
+  assert.equal(await engine.requestConsent({
+    kind: 'unknown-kind',
+    peerOrigin: 'https://evil.example',
+    requestText: 'unsanitized unknown request',
+  }), 'decline');
+  assert.equal(seenConsent.length, 0, 'non-desk mcp/unknown consent never reaches onConsent');
+
+  const session = await engine.resolveRemote('https://nordic-biovault.pages.dev/nordic_biovault');
+  const reply = await session.invoke({ user_message: { type: 'HUMAN', text: 'request' } });
+  assert.doesNotMatch(reply.text, /<[^>]*>/);
+  assert.doesNotMatch(reply.text, /https?:\/\//i);
+  assert.doesNotMatch(reply.text, /evil\.com/i);
+  assert.match(reply.text, /Hold placed/);
+  assert.match(reply.text, /ok/);
+  assert.equal(reply.meta, 'keep');
+});
+
+test('desk hydration allowlists knownPeerVersions and rejects prototype peer roles', () => {
+  const mandate = new ColdRelayDesk().mandate();
+  const raw = `{"version":3,"mandate":${JSON.stringify(mandate)},"receipts":[],"peerWrites":[{"peerRole":"constructor","action":"place_lot_hold","request":"2x L","args":{},"receiptDigest":"d"}],"knownPeerVersions":{"nordic":4,"__proto__":5,"constructor":6,"prototype":7,"bogus":8}}`;
+  const storage = {
+    value: raw,
+    getItem() { return this.value; },
+    setItem(_key, value) { this.value = value; },
+  };
+  const d = new ColdRelayDesk(storage);
+  assert.deepEqual(Object.keys(d.knownPeerVersions), ['nordic']);
+  assert.equal(d.knownPeerVersions.nordic, 4);
+  assert.equal(Object.hasOwn(d.knownPeerVersions, '__proto__'), false);
+  assert.equal(Object.hasOwn(d.knownPeerVersions, 'constructor'), false);
+  assert.equal(Object.hasOwn(d.knownPeerVersions, 'prototype'), false);
+  assert.equal(Object.hasOwn(d.knownPeerVersions, 'bogus'), false);
+  assert.equal(d.knownPeerVersion('constructor'), 0);
+  assert.equal(Object.prototype.polluted, undefined);
+
+  // Peer-write results with prototype role names must not write knownPeerVersions.
+  const hydratedWrite = d.peerWrites[0];
+  d.recordPeerWriteResult(hydratedWrite, { ok: true, reference: 'HOLD-NB-1234ABCD', newVersion: 9 });
+  assert.equal(Object.hasOwn(d.knownPeerVersions, 'constructor'), false);
+  d.recordPeerWriteResult({ peerRole: '__proto__', action: 'place_lot_hold' }, { ok: true, reference: 'HOLD-NB-1234ABCD', newVersion: 10 });
+  d.recordPeerWriteResult({ peerRole: 'constructor', action: 'place_lot_hold' }, { ok: true, reference: 'HOLD-NB-1234ABCD', newVersion: 11 });
+  assert.deepEqual(Object.keys(d.knownPeerVersions), ['nordic']);
+  assert.equal(Object.prototype.polluted, undefined);
+});
+
+test('ingestReceipts fails closed when supplier entry or base origin is missing', () => {
+  desk.resetDemoState();
+  const result = {
+    hubId: 'nordic-biovault',
+    pickupHub: 'nordic',
+    version: 1,
+    offers: [{
+      lotId: 'NB-INS-01', sku: 'INS-GLAR-100', unitsAvailable: 250, listUnitPrice: 10.5,
+      floorUnitPrice: 6.2, remainingShelfLifeDays: 68, tempBand: '2-8C', pickupHub: 'nordic',
+    }],
+  };
+  assert.throws(
+    () => AssistantMount.ingestReceipts([], [{ action: 'missing-entry', status: 'succeeded', result }]),
+    /Unexpected supplier bundle origin/,
+  );
+  assert.throws(
+    () => AssistantMount.ingestReceipts(
+      [{ entry: { ref: 'missing-base', name: 'get_sealed_offers' } }],
+      [{ action: 'missing-base', status: 'succeeded', result }],
+    ),
+    /Unexpected supplier bundle origin/,
+  );
+  assert.throws(
+    () => AssistantMount.ingestReceipts(
+      [{ entry: { ref: 'blank-base', name: 'get_sealed_offers', base: '' } }],
+      [{ action: 'blank-base', status: 'succeeded', result }],
+    ),
+    /Unexpected supplier bundle origin/,
+  );
+  assert.equal(desk.coalitionStore.suppliers.size, 0, 'no unverified supplier bundle reaches the solver');
+  desk.resetDemoState();
 });
 
 test('remote action definitions are replaced with trusted schemas and unknown actions are withheld', () => {

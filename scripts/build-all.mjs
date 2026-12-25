@@ -117,6 +117,16 @@ function stripReservesInPeerDist(dist) {
   walk(dist);
 }
 
+/**
+ * Strip sealed reserve numbers from prod peer bundles only.
+ * The desk's bundled rogue-peer fixture needs its numeric floors for local simulation.
+ */
+export function stripReservesForApp(dist, appConfig, target) {
+  if (target !== 'prod' || appConfig?.role === 'desk') return false;
+  stripReservesInPeerDist(dist);
+  return true;
+}
+
 /** Build one app into its `dist/` directory. */
 export function buildApp(app, origins, rootDir = process.cwd(), target = 'local') {
   const dist = join(app.dir, 'dist');
@@ -137,7 +147,7 @@ export function buildApp(app, origins, rootDir = process.cwd(), target = 'local'
     filter: (src) => src === runtimeSrc || !basename(src).startsWith('.'),
   });
   renderTokensInTree(dist, origins);
-  if (target === 'prod') stripReservesInPeerDist(dist);
+  stripReservesForApp(dist, app.config, target);
 
   const peerOrigins = (app.config.partnerRoles ?? []).map((role) => origins[role]).filter(Boolean);
   const networkJsonPath = `/${app.config.network}.network.json`;

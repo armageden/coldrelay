@@ -5,6 +5,7 @@ import {
   buildProofBundle,
   canonicalJson,
   sealCoalitionReceipt,
+  sha256Hex,
   verifyPeerAttestation,
 } from '../src/receipt.js';
 import type { PeerAttestation } from '../src/types.js';
@@ -18,6 +19,7 @@ function bytesToBase64(bytes: Uint8Array): string {
 async function makeAttestation(origin: string, overrides: Record<string, unknown> = {}) {
   const keyPair = await globalThis.crypto.subtle.generateKey({ name: 'Ed25519' }, true, ['sign', 'verify']);
   const publicKeyJwk = await globalThis.crypto.subtle.exportKey('jwk', keyPair.publicKey);
+  const keyId = (await sha256Hex(publicKeyJwk.x as string)).slice(0, 12);
   const payload = {
     kind: 'hold',
     origin,
@@ -40,7 +42,7 @@ async function makeAttestation(origin: string, overrides: Record<string, unknown
   );
   const attestation: PeerAttestation = {
     algorithm: 'Ed25519',
-    keyId: 'a1b2c3d4e5f6',
+    keyId,
     origin,
     payload,
     signatureBase64: bytesToBase64(new Uint8Array(sig)),
@@ -99,9 +101,66 @@ test('verifyPeerAttestation accepts valid Ed25519 attestation and rejects tamper
   assert.match(floorReject.reason ?? '', /sealed reserves/);
 });
 
-test('buildProofBundle exports a floor-free portable JSON bundle and rejects reserve keys', async () => {
+test('verifyPeerAttestation rejects an attestation whose keyId does not match the public JWK', async () => {
   const origin = 'https://nordic-biovault.pages.dev';
-  const { attestation } = await makeAttestation(origin);
+  const { attestation, publicKeyJwk } = await makeAttestation(origin);
+  const wrongKeyId: PeerAttestation = { ...attestation, keyId: '000000000000' };
+  const result = await verifyPeerAttestation(wrongKeyId, publicKeyJwk, {
+    expectedOrigin: origin,
+    now: '2026-12-21T13:00:00.000Z',
+  });
+  assert.equal(result.valid, false);
+  assert.match(result.reason ?? '', /keyId/i);
+});
+
+test('verifyPeerAttestation binds expected business terms and rejects replay substitution', async () => {
+  const origin = 'https://nordic-biovault.pages.dev';
+  const now = '2026-12-21T13:00:00.000Z';
+  const { attestation, publicKeyJwk } = await makeAttestation(origin);
+  const expected: any = {
+    expectedOrigin: origin,
+    expectedKind: 'hold' as const,
+    expectedReference: 'HOLD-NB-1234ABCD',
+    expectedMandateHash: '0be8c6f7',
+    expectedLotId: 'NB-INS-01',
+    expectedUnits: 250,
+    expectedPriceUsd: 8.59,
+    expectedTotalUsd: 2147.5,
+    now,
+  };
+  assert.deepEqual(await verifyPeerAttestation(attestation, publicKeyJwk, expected), { valid: true });
+
+  const cases: Array<{
+    label: string;
+    overrides: Record<string, unknown>;
+    expectedOverride: Record<string, unknown>;
+    reason: RegExp;
+  }> = [
+    { label: 'reference', overrides: { reference: 'HOLD-NB-DEADBEEF' }, expectedOverride: {}, reason: /reference/i },
+    { label: 'units', overrides: { units: 251 }, expectedOverride: {}, reason: /units/i },
+    { label: 'agreedUnitPrice', overrides: { agreedUnitPrice: 8.6 }, expectedOverride: {}, reason: /price/i },
+    { label: 'totalUsd', overrides: { totalUsd: 2147.51 }, expectedOverride: {}, reason: /total/i },
+    { label: 'lotId', overrides: { lotId: 'NB-INS-02' }, expectedOverride: {}, reason: /lot/i },
+    { label: 'mandateHash', overrides: { mandateHash: 'other' }, expectedOverride: {}, reason: /mandate/i },
+    { label: 'kind', overrides: {}, expectedOverride: { expectedKind: 'dispatch' }, reason: /kind/i },
+    { label: 'legId', overrides: { kind: 'dispatch', legId: 'CR-NORDIC-28', agreedFreightUsd: 8.59, totalUsd: 2147.5 }, expectedOverride: { expectedKind: 'dispatch', expectedLegId: 'CR-MILKRUN-28' }, reason: /leg/i },
+  ];
+  for (const entry of cases) {
+    const { attestation: candidate, publicKeyJwk: pub } = await makeAttestation(origin, entry.overrides);
+    const result = await verifyPeerAttestation(candidate, pub, { ...expected, ...entry.expectedOverride });
+    assert.equal(result.valid, false, `${entry.label} mismatch must fail`);
+    assert.match(result.reason ?? '', entry.reason, `${entry.label} mismatch reason`);
+  }
+
+  const subCent = await verifyPeerAttestation(attestation, publicKeyJwk, { ...expected, expectedPriceUsd: 8.594 });
+  assert.equal(subCent.valid, false, 'sub-cent expected price must fail closed');
+  const nonFinite = await verifyPeerAttestation(attestation, publicKeyJwk, { ...expected, expectedTotalUsd: Number.NaN });
+  assert.equal(nonFinite.valid, false, 'non-finite expected total must fail closed');
+});
+
+test('buildProofBundle exports a floor-free portable JSON bundle with embedded public keys and rejects mismatches', async () => {
+  const origin = 'https://nordic-biovault.pages.dev';
+  const { attestation, publicKeyJwk } = await makeAttestation(origin);
   const receipt = await sealCoalitionReceipt({
     mandateHash: '0be8c6f7',
     coalitionPlan: {
@@ -118,25 +177,41 @@ test('buildProofBundle exports a floor-free portable JSON bundle and rejects res
     totalCostUsd: 4199.06,
     expiresAt: '2026-12-22T12:00:00.000Z',
   });
-  const bundle = buildProofBundle(receipt, [
-    {
-      peerRole: 'nordic',
-      reference: 'HOLD-NB-1234ABCD',
-      signingKeyUrl: `${origin}/.well-known/coldrelay-signing-key.json`,
-      attestation,
-    },
-  ]);
+  const goodEntry: any = {
+    peerRole: 'nordic',
+    reference: 'HOLD-NB-1234ABCD',
+    signingKeyUrl: `${origin}/.well-known/coldrelay-signing-key.json`,
+    publicKeyJwk,
+    attestation,
+  };
+  const bundle = buildProofBundle(receipt, [goodEntry]);
   assert.equal(bundle.format, 'coldrelay-proof-bundle/v1');
   assert.equal(bundle.peerAttestations.length, 1);
+  const embedded = (bundle.peerAttestations[0] as any).publicKeyJwk;
+  assert.deepEqual(embedded, publicKeyJwk);
+  assert.equal('d' in embedded, false);
   const serialized = JSON.stringify(bundle);
   assert.doesNotMatch(serialized, /floorUnitPrice|freightFloorUsd/);
 
-  assert.throws(() => buildProofBundle(receipt, [
-    {
-      peerRole: 'nordic',
-      reference: 'HOLD-NB-1234ABCD',
-      signingKeyUrl: `${origin}/.well-known/coldrelay-signing-key.json`,
-      attestation: { ...attestation, payload: { ...attestation.payload, floorUnitPrice: 6.2 } },
-    },
-  ]), /sealed reserve/);
+  assert.throws(() => buildProofBundle(receipt, [{
+    ...goodEntry,
+    publicKeyJwk: undefined as unknown as JsonWebKey,
+  }]), /publicKeyJwk|public key/i);
+
+  const { attestation: wrongMandate } = await makeAttestation(origin, { mandateHash: 'different-mandate' });
+  assert.throws(() => buildProofBundle(receipt, [{
+    ...goodEntry,
+    attestation: wrongMandate,
+  }]), /mandateHash/i);
+
+  const { attestation: wrongUnits } = await makeAttestation(origin, { units: 249 });
+  assert.throws(() => buildProofBundle(receipt, [{
+    ...goodEntry,
+    attestation: wrongUnits,
+  }]), /write terms|allocation|units/i);
+
+  assert.throws(() => buildProofBundle(receipt, [{
+    ...goodEntry,
+    attestation: { ...attestation, payload: { ...attestation.payload, floorUnitPrice: 6.2 } },
+  }]), /sealed reserve/);
 });

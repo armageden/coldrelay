@@ -1,8 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 
 import {
   EXPECTED_SCREENSHOTS,
+  FORBIDDEN_PUBLIC_COPY,
   extractDevpostBlock,
   isValidYouTubeUrl,
   placeholderTokens,
@@ -46,8 +48,47 @@ test('placeholderTokens flags uppercase bracket tokens only', () => {
   assert.deepEqual(placeholderTokens('clean text'), []);
 });
 
-test('validateDevpostCopy accepts a compliant pitch block', () => {
+test('validateDevpostCopy accepts a compliant pitch block and the shipped copy meets the contract', () => {
   assert.deepEqual(validateDevpostCopy(GOOD_COPY), []);
+
+  const submit = readFileSync(new URL('../docs/00-how-to/submit-hackathon.md', import.meta.url), 'utf8');
+  const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8');
+  const block = extractDevpostBlock(submit);
+  assert.ok(block, 'Devpost copy block exists');
+  const errors = validateDevpostCopy(block).filter(
+    (error) => !error.includes('[YOUTUBE_DEMO_URL]') && !error.includes('YouTube'),
+  );
+  assert.deepEqual(errors, [], 'only the intentional pre-upload YouTube placeholder may remain');
+  for (const forbidden of FORBIDDEN_PUBLIC_COPY) {
+    assert.ok(!readme.includes(forbidden), `README must not contain forbidden copy: ${forbidden}`);
+    assert.ok(!block.includes(forbidden), `Devpost copy must not contain forbidden copy: ${forbidden}`);
+  }
+  const allCopy = `${block}\n${submit}\n${readme}`;
+  for (const required of [
+    '56',
+    '241',
+    '297',
+    '20',
+    'Open Agentic Web',
+    'CMS Medicaid NADAC',
+    'Ed25519',
+    'options.catalog',
+    '/mcp',
+    'row 118',
+    'agentic_websites.md',
+  ]) {
+    assert.ok(allCopy.includes(required), `shipped copy should mention "${required}"`);
+  }
+  for (const stale of [
+    'next step is a pilot with a clinic network',
+    '48 tests',
+    '50 tests',
+    '215 tests',
+    '265 total',
+    '9187455',
+  ]) {
+    assert.ok(!allCopy.includes(stale), `shipped copy must not contain stale claim "${stale}"`);
+  }
 });
 
 test('validateDevpostCopy rejects placeholders, audit headings, missing numbers and no video', () => {

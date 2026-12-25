@@ -1,18 +1,19 @@
 # ColdRelay
 
-ColdRelay lets four independent websites negotiate one medical cold-chain order
-in the visitor's browser. A clinic's buyer workbench keeps its mandate private,
-asks two surplus-biologics hubs and a cold-chain carrier for reserve-anchored
-offers, solves a split-lot coalition across cost, shelf-life, transit time, and
-thermal margin, seals a local integrity receipt, and confirms every irreversible
-write on that supplier's own site. No API key, no central backend or database.
+ColdRelay lets **four independent live Cloudflare Pages origins** negotiate one
+split-lot medical cold-chain order **inside the visitor's browser** — zero central
+broker, zero central database, and zero API key required to run live. A clinic's
+buyer workbench keeps its budget and patient context private, obtains consent from
+two biologic hubs and a carrier on their own origins, solves a 4D Pareto split-lot
+coalition, and settles each irreversible hold or dispatch on the supplier's own
+website with two layers of verifiable proof.
 
 **Live demo:** [coldrelay-desk.pages.dev](https://coldrelay-desk.pages.dev) ·
 **Screenshots:** [assets/screenshots](assets/screenshots) ·
 **Demo video (public YouTube):** [YOUTUBE_DEMO_URL] ·
-**Package:** [`@open-agentic/multi-arbiter`](packages/multi-arbiter/README.md) (MIT)
+**Reusable package:** [`@open-agentic/multi-arbiter`](packages/multi-arbiter/README.md) (MIT)
 
-## Live production origins
+## Four live origins, one browser-side negotiation
 
 | Origin | App | Live URL |
 |---|---|---|
@@ -21,61 +22,84 @@ write on that supplier's own site. No API key, no central backend or database.
 | meridian | `meridian_pharmahub` | [meridian-pharmahub.pages.dev](https://meridian-pharmahub.pages.dev) |
 | cryoroute | `cryoroute_carrier` | [cryoroute-carrier.pages.dev](https://cryoroute-carrier.pages.dev) |
 
-Each origin is a separate Cloudflare Pages project on its own hostname, so
-cookies, localStorage, consent cards, and writes stay origin-isolated.
+Each origin is a separate Cloudflare Pages project on its own hostname, so cookies,
+localStorage, consent cards, writes, and Ed25519 signing keys stay origin-isolated.
+There is no central API server or shared database in the transaction path.
 
 ## Try it in 90 seconds (zero API key)
 
 1. Open [coldrelay-desk.pages.dev](https://coldrelay-desk.pages.dev), keep the
-   **Insulin** preset (400 units, 2–8°C), and watch the Mandate Vault fetch live
-   U.S. FDA Drug Shortages data.
-2. Click **Run Coalition Arbiter (Zero-Key Live)**. Allow the three consent
-   cards: Nordic BioVault, Meridian PharmaHub, CryoRoute Carrier. Each peer is
-   contacted on its own origin only after Allow.
-3. Read the result: `nordic + meridian` via `CR-MILKRUN-28` lands at
-   **$4,199.06**, 67 days shelf-life — **$1,388.92 (24.9%) cheaper** and **+20
-   days fresher** than the best single hub. The `$4,099.06` point is the
-   cheaper, slower frontier alternative.
-4. Click **Commit Coalition Hold**. The desk seals a local WebCrypto receipt
-   and shows one confirmation button per peer write. Each popup opens on the
-   supplier's own origin (`HOLD-NB-*`, `HOLD-MP-*`, `DISPATCH-CR-*`).
+   **Insulin** preset (400 units, 2–8°C), and watch the Mandate Vault load **live
+   openFDA Drug Shortages** and the **live CMS Medicaid NADAC** weekly pharmacy
+   acquisition cost benchmark from `data.medicaid.gov` (live federal reference:
+   `$6.09 / ML` for `INSULIN GLARGINE-YFGN U100 VL`, effective `2026-12-23`).
+2. Click **Run Coalition Arbiter (Zero-Key Live)** and allow the three independent
+   consent cards: Nordic BioVault, Meridian PharmaHub, and CryoRoute Carrier.
+3. Read the result: `nordic + meridian` via `CR-MILKRUN-28` at **$4,199.06** landed,
+   67 days shelf-life — **$1,388.92 (24.9%) cheaper** and **+20 days fresher** than
+   the best single hub. The KPI strip, **Best solo** diamond, winning split breakdown
+   (`250× NB-INS-01 + 150× MP-INS-01`), and the live **CMS Medicaid NADAC** reference
+   (`$6.09 / ML, effective 2026-12-23`) sit side by side; `$4,099.06` is the cheaper,
+   slower frontier trade-off.
+4. Click **Commit Coalition Hold**, then confirm each write in its real peer-origin
+   window (the window shows a `Supplier origin: https://…` identity strip and runs on
+   that peer's hostname, not the desk). The desk verifies the local **WebCrypto ECDSA
+   P-256** receipt plus all three bound **Ed25519** edge attestations
+   (`Ed25519 signed · <peer>.pages.dev (<keyId>)`), rejects a **+1¢** tamper click,
+   and exports an offline-verifiable **Download Proof JSON** bundle with peer public
+   JWKs embedded.
 
-Other presets: Rabies IG (`$7,966.31`) and Ultra-Cold (`$7,930.00`). A
-`$100` budget fails closed with `BUDGET_INSUFFICIENT`. `Reset Demo` restores the
-desk and all three peer demo origins.
+Other presets: Rabies IG (`$7,966.31`) and Ultra-Cold (`$7,930.00`). A `$100` budget
+fails closed with `BUDGET_INSUFFICIENT`; `Reset Demo` restores the desk and all
+three peer demo origins.
 
-## Why it is interesting
+## What makes it a winning product
 
-- **Broker-free multi-party negotiation.** Four live origins, three distinct
-  consents, one split-lot outcome — not a single-site agent wrapper.
-- **Private by default.** Buyer `sly_data` (budget, shelf-life floor, weights,
-  patient note) stays on the desk; each peer receives only a short sanitized
-  request line.
-- **Judge-testable with no key.** The browser does the federation through the
-  Open Agentic Web runtime and action bridge; an optional BYOK assistant runs
-  the same tools through an LLM.
-- **A real arbiter.** 4D Pareto frontier, cost-weighted `(2·wCost):1` split,
-  Nash-style buyer-vs-coalition ranking, ten fail-closed gates, and local
-  WebCrypto receipts.
-- **Reusable and open.** MIT solver package, public read-only MCP endpoints on
-  every peer, and a merged listing in the upstream `agentic-websites` table
-  (PR #185).
+- **Four-origin proof, not a single-site agent wrapper.** Three separate peer
+  origins each show their own consent card, run their own read/write window, and
+  sign their own holds or dispatch with a distinct key.
+- **Two live U.S. federal datasets ground the market context.** **openFDA Drug
+  Shortages / NDC** data and the weekly **CMS Medicaid NADAC** acquisition-cost file
+  (`data.medicaid.gov`, CORS-enabled) sit directly beside ColdRelay's settled
+  per-unit landed price, with honest `Not listed in retail Medicaid NADAC` notes for
+  hospital-only biologics and vaccines.
+- **Two-layer verifiable proofs.** A local WebCrypto ECDSA P-256 coalition receipt
+  seals terms in the browser; each peer's edge worker adds an **Ed25519** attestation
+  strictly bound to `keyId`, `mandateHash`, lot/leg, units, and cent-exact totals.
+  Verification is offline-portable via **Download Proof JSON**, and the **+1¢ tamper
+  test** turns the receipt invalid immediately.
+- **Reusable community tooling.** The zero-dependency MIT
+  `@open-agentic/multi-arbiter` package now accepts custom non-pharma
+  `options.catalog` definitions for freight, perishables, capacity, or other
+  multi-vendor markets — with the same 4D Pareto frontier, `(2·wCost):1` bilateral
+  split, fail-closed gates, receipt verification, and Ed25519 verification. All
+  three peer origins also expose public, read-only JSON-RPC `/mcp` endpoints for
+  catalogs and lanes with zero reserve floors.
+- **Zero-Key by default.** The browser performs the entire federation through the
+  Open Agentic Web runtime and action bridge; an optional BYOK/Otari assistant
+  drives the same tools through an LLM.
+- **An actual arbiter.** 4D Pareto search over cost, shelf-life, transit, and
+  thermal margin; `(2·wCost):1` cost-weighted price split; Nash-style 1:1
+  buyer-vs-coalition ranking; ten fail-closed gates; `$4,199.06` vs `$5,587.98`
+  best solo on Insulin.
 
-## How it uses the Open Agentic Web
+## Open Agentic Web fit
 
 - Each origin serves an agent manifest (for example
   `apps/nordic-biovault/public/agent-manifest.json`), a browser runtime under
   `vendor/agentic-web/runtime/`, and a cross-origin action bridge; the desk
   network is published at
   https://coldrelay-desk.pages.dev/coldrelay_desk.network.json.
-- The desk has no public bridge action module; only the three peer origins
-  expose read actions, and sealed/irreversible actions are restricted to the
-  desk origin. Cross-origin calls are consented per peer.
+- The desk exposes no public bridge action module; only the three peer origins
+  expose read actions, and sealed/irreversible actions are restricted to the desk
+  origin. Cross-origin calls are consented per peer.
 - All three peers expose a public, CORS-enabled, read-only, stateless POST
-  JSON-RPC `/mcp` endpoint (no SSE) for catalogs and lanes with zero reserve
-  floors.
+  JSON-RPC `/mcp` endpoint (no SSE) for catalogs and lanes with zero reserve floors.
+- Peer write windows explicitly display their live `window.location.origin` in a
+  high-contrast header strip, proving in screenshots that the irreversible action
+  executes on the peer host rather than the desk.
 - The optional assistant (Flow 2) uses the same tools with runtime guards that
-  rewrite peer consent/session text to the sanitized line, replace remote action
+  rewrite peer consent/session text to one sanitized line, replace remote action
   schemas with trusted definitions, and withhold unknown actions.
 
 See [Architecture overview](docs/01-architecture/00-overview.md) and
@@ -83,127 +107,128 @@ See [Architecture overview](docs/01-architecture/00-overview.md) and
 
 ## Screenshots
 
-![Pareto workbench after a Zero-Key federation, with the private-mandate panel and Nash-style pick](assets/screenshots/01-pareto-workbench.png)
+![Pareto workbench after a Zero-Key federation, with the KPI strip, Best solo diamond, winning split breakdown, and live CMS NADAC reference](assets/screenshots/01-pareto-workbench.png)
 
-![Consent card naming the Nordic BioVault origin beside the live openFDA signal](assets/screenshots/02-consent-card.png)
+![Consent card naming the Nordic BioVault origin beside the live openFDA and CMS NADAC signals](assets/screenshots/02-consent-card.png)
 
-![Nordic BioVault write window on its own origin](assets/screenshots/03-peer-write-window.png)
+![Nordic BioVault write window on its own origin with the Supplier origin identity strip](assets/screenshots/03-peer-write-window.png)
 
-![Receipt Ledger with a verified local ECDSA P-256 receipt and the three peer confirmation buttons](assets/screenshots/04-receipt-ledger.png)
+![Receipt Ledger with a verified local ECDSA P-256 receipt, three bound Ed25519 badges, Test Tamper (+1¢), and Download Proof JSON](assets/screenshots/04-receipt-ledger.png)
 
-![Mobile 390px layout after a full Zero-Key run](assets/screenshots/05-mobile-390.png)
+![Mobile 390×844 stage-first layout with the Run CTA, KPI strip, and Pareto chart](assets/screenshots/05-mobile-390.png)
 
-## The arbiter
-
-`@open-agentic/multi-arbiter` (`packages/multi-arbiter`) is a zero-dependency,
-browser-native library: a 4D Pareto frontier over landed cost, delivered
-shelf-life, transit time, and thermal margin; a cost-weighted `(2·wCost):1`
-bilateral price split; and a Nash-style 1:1 buyer-vs-coalition score (buyer
-utility × coalition surplus, not a multi-party Nash product). It applies ten
-fail-closed `RejectionReason` gates covering thermal band, excursion, shelf-life,
-budget, reserve/list validity, weights, carrier quotes, transit, capacity, and
-input limits. The frontier is extracted from a bounded heuristic candidate set
-(10% unit steps, lot caps, budget boundaries; all integer splits for 32 units or
-fewer) — not an exhaustive search or guaranteed global optimum. Receipts are
-browser-local SHA-256 + ephemeral ECDSA P-256 self-signed integrity proofs.
-
-## Reusable package
+## Reusable package and public `/mcp` endpoints
 
 `@open-agentic/multi-arbiter` lives in `packages/multi-arbiter` (zero dependencies,
-MIT-licensed, publish-ready). Until it is published to npmjs.org, consume it from
-this repository:
+MIT-licensed, publish-ready). It exports the solver, gates, catalog, receipt
+verification (`verifyCoalitionReceipt`), Ed25519 peer attestation verification
+(`verifyPeerAttestation`), and portable proof export (`buildProofBundle`).
+
+`solveCoalitions(mandate, suppliers, carriers, { catalog })` accepts a custom
+non-pharma catalog keyed by any non-empty SKU string, so the same fail-closed
+arbiter generalizes to multi-vendor freight, perishables, and capacity markets:
+
+```js
+import { solveCoalitions } from '@open-agentic/multi-arbiter';
+
+const catalog = {
+  'SALMON-CHILL-01': {
+    sku: 'SALMON-CHILL-01',
+    name: 'Chilled salmon portions',
+    tempBand: '0-4C',
+    maxExcursionHours: 2,
+    minRemainingShelfLifeDays: 5,
+  },
+};
+const result = solveCoalitions(mandate, suppliers, carriers, { catalog });
+```
+
+Until it is published to npmjs.org, build and consume it from this repository:
 
 ```bash
 npm --workspace @open-agentic/multi-arbiter run build
 ```
 
-It exports the solver, gates, catalog, receipt verification, Ed25519 peer
-attestation verification (`verifyPeerAttestation`), and portable proof export
-(`buildProofBundle`); see [packages/multi-arbiter/README.md](packages/multi-arbiter/README.md).
-The desk consumes the same source through `public/vendor/multi-arbiter`.
+The desk consumes the same source through `public/vendor/multi-arbiter`. Each peer
+also serves a public `/mcp` endpoint (`nordic-biovault.pages.dev/mcp`,
+`meridian-pharmahub.pages.dev/mcp`, `cryoroute-carrier.pages.dev/mcp`) for
+read-only catalogs and lanes.
 
-## Two ways to run the desk
-
-- **Zero-Key Live (default):** no provider key; per-peer consent cards, hidden
-  iframe action bridge, and peer-origin write popups.
-- **Otari / BYOK Live (optional):** add a provider key in AI model settings and
-  the assistant drives the same tools. Peer request text is rewritten to the
-  sanitized line before contact; peer reads are sanitized before returning to
-  the model.
-
-## Scope & limitations
-
-- **Buyer privacy boundary.** Zero-Key keeps `sly_data` off the wire. In Flow 2
-  the chosen provider receives chat history, tool definitions, calls, results,
-  and `set_mandate` values; peer reads are stripped of reserve floors before
-  returning to the model. This is not privacy from the provider.
-- **Reserve floors are demo fixtures.** Production strips `floorUnitPrice` /
-  `freightFloorUsd` from client JS and each peer's edge worker serves them only
-  to same-origin bridge fetches with `X-ColdRelay-Bridge: 1` and
-  `Sec-Fetch-Site: same-origin`. Cross-site pages get `403`, but a non-browser
-  client can forge those headers and the fixtures are in this public repository.
-  This browser boundary is not cryptographic secrecy; the desk JS heap holds
-  floors for solving.
-- **Price side-channel.** A peer can infer `wCost` from the accepted settlement
-  price against its own floor/list range, and `maxBudgetUsd` when the cap binds
-  below the coalition list total. The per-solve hash salt hides units/transit
-  only.
-- **Deterministic gates do not attest honesty.** They check declared
-  constraints; a lying peer with valid fields can win. The rogue-bid toggle is a
-  local Zero-Key fixture demo, not a live malicious-peer or LLM red-team defense.
-- **Receipts and peer attestations.** The desk seals a local self-signed
-  ECDSA P-256 integrity receipt (with a 1-click `+1¢` tamper test and portable
-  proof JSON export). On production Cloudflare Pages, each peer edge worker also
-  signs confirmed holds/dispatches with its origin-scoped **Ed25519** key
-  (`SIGNING_KEY_JWK` secret), publishing the public JWK at
-  `/.well-known/coldrelay-signing-key.json`. Because Cloudflare Pages workers
-  are stateless and demo stock lives in browser `localStorage`, those signatures
-  prove origin authenticity of the attested terms — not a global distributed
-  stock lock across two browsers.
-- **Demo data.** Inventories and lanes are fixtures; the openFDA box is an
-  informational signal, not clinical guidance or available stock.
-
-Full technical detail lives in [docs/](docs/01-architecture/00-overview.md).
-
-## Commands
+## Run and verify
 
 ```bash
 npm install
 npm run build:all          # build all 4 origins for the local target
 npm run verify:spec        # check each dist against the agentic-web profile
-npm test                   # unit tests (multi-arbiter, scripts, peers, desk)
+npm test                   # 56 package tests + 241 workspace tests = 297 unit tests
 npx playwright install chromium   # one-time: browser for the E2E suite
-npm run test:e2e           # 4-origin Chromium E2E; starts dev-cluster.mjs itself if needed
+npm run test:e2e           # 20 four-origin Chromium E2E tests
 npm run capture:screenshots   # recapture the five exact-size screenshots
 npm run verify:submission     # pre-submit gate (video, screenshots, Otari fields)
 npm run docs:check         # self-maintaining docs gate
 npm run docs:diff          # docs coverage check for changed sources
 ```
 
-Latest local verification is recorded by running those commands (unit tests,
-four-origin E2E including first-load guidance and zero-overflow layouts at
-390×844 and 1440×900, docs checks, and `verify-spec: 4 app(s) OK`). CI runs the
-full suite on every push to `master`; see [CI](.github/workflows/ci.yml).
+Current verification passes: **56 package tests + 241 workspace tests = 297 unit
+tests**, **20 cross-origin Playwright E2E tests**, `verify-spec: 4 app(s) OK`, and
+zero-overflow layouts at 390×844 and 1440×900. CI runs the full suite on every push
+to `master`; see [CI](.github/workflows/ci.yml).
 
-To keep a local cluster running in its own terminal, run:
+To keep a local cluster running in its own terminal:
 
 ```bash
 node scripts/dev-cluster.mjs
 ```
 
 The E2E suite reuses a cluster already serving the four origins; otherwise it
-spawns `scripts/dev-cluster.mjs` and stops it afterwards. On macOS the four
-loopback origins need `sudo ifconfig lo0 alias 127.0.0.2 up` once.
+spawns `scripts/dev-cluster.mjs` and stops it afterwards. On macOS the four loopback
+origins need `sudo ifconfig lo0 alias 127.0.0.2 up` once.
 
-For Cloudflare Pages deployment, the origin-slug override, the post-deploy
-partner checks, and the Flow 2 smoke test, see
-[docs/00-how-to/deploy-cloudflare.md](docs/00-how-to/deploy-cloudflare.md).
-The knowledge base starts at [docs/01-architecture/00-overview.md](docs/01-architecture/00-overview.md).
+For Cloudflare Pages deployment, origin-slug overrides, post-deploy partner checks,
+screenshot recapture, and the Flow 2 smoke test, see
+[docs/00-how-to/deploy-cloudflare.md](docs/00-how-to/deploy-cloudflare.md). The
+knowledge base starts at [docs/01-architecture/00-overview.md](docs/01-architecture/00-overview.md).
 
-The vendored `vendor/agentic-web/runtime` is a verbatim upstream copy and is
-never edited. Production `_headers` restrict `frame-src` to `'self'` plus the
-configured peer origins (while keeping `connect-src` open to https/http for
-visitor-chosen BYOK routers), and each origin ships a static not-found page.
+## Community listing
+
+ColdRelay Desk is listed at **row 118** of the upstream docs/agentic_websites.md
+table (PR #185, merged 2026-12-10, team `farhantanvir277`). Do not add a duplicate
+row; update that row in place for any future copy change.
+
+## Scope & Trust Boundaries
+
+- **Bounded heuristic search.** The 4D Pareto frontier comes from a bounded
+  heuristic candidate set (10% unit steps, lot caps, budget boundaries; every
+  integer split for 32 units or fewer), not an exhaustive search or guaranteed
+  global optimum. Ten fail-closed gates cover thermal band, excursion, shelf-life,
+  budget, reserve/list validity, weights, carrier quotes, transit, capacity, and
+  input limits.
+- **Demo fixtures, not a stock ledger.** Supplier inventories, lanes, reserve
+  floors, and local demo holds are fixtures and live in browser `localStorage` /
+  public repository data. Production strips numeric floors from client JS and gates
+  `/api/sealed-offers` and `/api/sign-attestation` with browser fetch metadata
+  (`Sec-Fetch-Site: same-origin` + `X-ColdRelay-Bridge: 1`), which blocks cross-site
+  browser pages but not a non-browser HTTP client that forges headers. These are
+  origin-scoped edge signatures and demo holds, not a notarized distributed stock
+  lock across two browsers.
+- **Two-layer proofs, honest scope.** The desk receipt is a browser-local
+  SHA-256 + ephemeral ECDSA P-256 self-signed integrity proof, not peer
+  countersignature or proof of acceptance. Peer edge workers add origin-scoped
+  Ed25519 attestations bound to `keyId`, `mandateHash`, lot/leg, units, and
+  cent-exact totals; verification checks the published
+  `/.well-known/coldrelay-signing-key.json` key and expected terms. Deterministic
+  gates check declared constraints and do not attest supplier honesty; peer content
+  remains untrusted.
+- **Buyer privacy boundary.** Zero-Key keeps `sly_data` (budget, shelf-life floor,
+  weights, patient note) on the desk; each peer receives only a short sanitized
+  request line. In optional BYOK Flow 2, the chosen provider receives chat history,
+  tool calls, results, and `set_mandate` values while peer reads are stripped of
+  reserve floors. A peer can infer `wCost` from the accepted price against its own
+  range; the per-solve hash salt hides units/transit only.
+- **Informational federal data.** openFDA and CMS Medicaid NADAC signals are
+  informational market/clinical context, not clinical guidance or available stock.
+
+Full technical detail lives in [docs/](docs/01-architecture/00-overview.md).
 
 ## License
 

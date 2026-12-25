@@ -194,7 +194,7 @@ async function answerConsentCards(page, decisionForOrigin) {
 /** Wait until the federation has settled into a final status line. */
 async function waitForSettled(page) {
   await page.waitForFunction(
-    () => /Coalition feasible|No peer offers collected|mandate is infeasible/.test(
+    () => /Coalition feasible|No peer offers collected|Mandate infeasible/.test(
       document.querySelector('#status')?.textContent ?? '',
     ),
     null,
@@ -1058,6 +1058,27 @@ describe('ColdRelay 4-origin E2E (local cluster)', () => {
   test('a 390x844 phone viewport never scrolls horizontally on the desk or peer sites', async () => {
     const { context, page, signals } = await openDesk({ viewport: { width: 390, height: 844 } });
     try {
+      await page.waitForSelector('#vault input', { timeout: 30000 });
+      const initialLayout = await page.evaluate(() => {
+        const stage = document.querySelector('.stage').getBoundingClientRect();
+        const vault = document.querySelector('#vault').getBoundingClientRect();
+        const cta = document.querySelector('#run-arbiter').getBoundingClientRect();
+        const taps = [...document.querySelectorAll('#presets button, #reset, #run-arbiter, #vault input, #vault select')]
+          .map((node) => node.getBoundingClientRect().height);
+        return {
+          stageTop: stage.top,
+          vaultTop: vault.top,
+          ctaTop: cta.top,
+          minTapHeight: Math.min(...taps),
+          tapCount: taps.length,
+        };
+      });
+      assert.ok(initialLayout.stageTop < initialLayout.vaultTop, 'mobile stage renders above the Mandate Vault');
+      assert.ok(initialLayout.ctaTop < 600, `mobile primary CTA sits near the top (top ${initialLayout.ctaTop})`);
+      assert.ok(
+        initialLayout.tapCount > 0 && initialLayout.minTapHeight >= 36,
+        `mobile tap targets are at least 36px (min ${initialLayout.minTapHeight})`,
+      );
       await page.evaluate(() => {
         window.__consentScrolls = [];
         window.__paretoScrolls = [];
@@ -1088,6 +1109,29 @@ describe('ColdRelay 4-origin E2E (local cluster)', () => {
         assert.deepEqual(options, { behavior: 'smooth', block: 'nearest' });
       }
       assert.deepEqual(widths.paretoScrolls, [{ behavior: 'smooth', block: 'start' }]);
+
+      const chartLayout = await page.evaluate(() => {
+        const svg = document.querySelector('#pareto svg');
+        const svgRect = svg.getBoundingClientRect();
+        const yLabel = [...svg.querySelectorAll('text.axis-label')]
+          .find((node) => (node.textContent ?? '').startsWith('Delivered shelf-life'));
+        const yTicks = [...svg.querySelectorAll('text.axis-tick')]
+          .filter((node) => /^\d+ d$/.test(node.textContent ?? ''));
+        const overlap = (a, b) => !(a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top);
+        const yLabelRect = yLabel.getBoundingClientRect();
+        const labels = [...svg.querySelectorAll('text.dot-label')].map((node) => ({
+          text: node.textContent,
+          left: node.getBoundingClientRect().left,
+          right: node.getBoundingClientRect().right,
+        }));
+        return {
+          tickOverlap: yTicks.some((tick) => overlap(yLabelRect, tick.getBoundingClientRect())),
+          clipped: labels.some((label) => label.right > svgRect.right + 0.5 || label.left < svgRect.left - 0.5),
+          labels,
+        };
+      });
+      assert.equal(chartLayout.tickOverlap, false, 'mobile Y-axis label does not collide with shelf-life tick labels');
+      assert.equal(chartLayout.clipped, false, `mobile Pareto labels stay inside the chart: ${JSON.stringify(chartLayout.labels)}`);
 
       for (const [role, origin] of [
         ['nordic', origins.nordic],
@@ -1230,6 +1274,17 @@ describe('ColdRelay 4-origin E2E (local cluster)', () => {
     const { context, page, signals } = await openDesk();
     try {
       await page.waitForFunction(() => document.documentElement.dataset.coldrelayKey === 'missing', null, { timeout: 30000 });
+      const badge = await page.evaluate(() => {
+        const node = document.querySelector('#agent-app .ns-llmbadge');
+        return {
+          text: node?.textContent ?? '',
+          after: node ? getComputedStyle(node, '::after').content : '',
+          fontSize: node ? getComputedStyle(node).fontSize : '',
+        };
+      });
+      assert.equal(badge.text, 'API key required', 'runtime DOM text stays intact');
+      assert.match(badge.after, /Optional BYOK/, 'Zero-Key badge visually reads Optional BYOK');
+      assert.equal(badge.fontSize, '0px', 'the alarming badge text is visually replaced in Zero-Key mode');
       assert.equal(
         (await page.locator('.stage-intro h2').textContent())?.trim(),
         'Four independent websites negotiate one cold-chain order in your browser.',
@@ -1238,7 +1293,8 @@ describe('ColdRelay 4-origin E2E (local cluster)', () => {
       assert.ok(await page.locator('.stage-intro .stepper li').first().isVisible(), 'the first step is visible');
       assert.equal(await page.locator('#assistant-details').evaluate((el) => el.open), false, 'Zero-Key assistant starts collapsed');
       assert.match((await page.locator('#scope-note').textContent()) ?? '', /not cryptographic secrecy/);
-      assert.match((await page.locator('#scope-note').textContent()) ?? '', /not peer countersignatures/);
+      assert.match((await page.locator('#scope-note').textContent()) ?? '', /local browser ECDSA P-256 coalition receipt/);
+      assert.match((await page.locator('#scope-note').textContent()) ?? '', /per-peer Ed25519 edge attestations verifying origin-signed hold\/dispatch terms/);
       assert.equal(await page.locator('.demo-controls[role="group"][aria-label="Demo controls"] #rogue-toggle').count(), 1);
       assert.equal(await page.locator('.demo-controls #reset').count(), 1);
 

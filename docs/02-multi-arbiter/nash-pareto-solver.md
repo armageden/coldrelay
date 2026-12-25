@@ -12,17 +12,22 @@ symbols:
   - COLDCHAIN_CATALOG
   - NASH_ALPHA
   - SOLVER_LIMITS
-last_verified: 2026-12-21
+last_verified: 2026-12-24
 ---
 
 **Back:** [00-overview](./00-overview.md)
 
 # Nash / Pareto Solver
 
-`solveCoalitions(mandate, suppliers, carriers)` enumerates single-hub and
+`solveCoalitions(mandate, suppliers, carriers, options?)` enumerates single-hub and
 split-lot coalitions, rejects infeasible ones, settles prices with a cost-weighted
 `(2·wCost):1` bilateral split, and ranks the Pareto candidates with a `1:1`
-aggregate buyer-vs-coalition Nash score across 1- and 2-hub deals. The score is
+aggregate buyer-vs-coalition Nash score across 1- and 2-hub deals. `options.catalog`
+accepts a custom prototype-safe `Record<string, CatalogSku>` keyed by generic
+string SKU ids; it defaults to `COLDCHAIN_CATALOG` when omitted. Custom entries
+require a non-empty string `tempBand`, finite `maxExcursionHours > 0`, and finite
+`minRemainingShelfLifeDays >= 0`; malformed/prototype-polluting catalogs fail
+closed with `INPUT_LIMIT_EXCEEDED`, and unknown SKUs with `THERMAL_BAND_MISMATCH`. The score is
 `buyerUtility^alpha * surplus` with `alpha = 1`; `partyUtilities` are equal and
 `betaK = 1 / activeCoalitionParties` is an internal equal-share indicator that is
 not multiplied into the score. It is a two-party buyer-vs-aggregate-coalition
@@ -76,10 +81,10 @@ call returns the 4D non-dominated frontier plus the Nash-optimal winner.
   `(1 - t / maxSurplus)^(2 * wCost) * (t / maxSurplus)` has the exact optimum
   `targetSurplus = maxSurplus / (1 + 2 * wCost)`. It is continuous at `wCost = 0`
   (`targetSurplus = maxSurplus`) and decreases as cost preference rises; other
-  buyer utilities still rank the settled Pareto candidates. With zero spread,
-  the reported party surplus is capped at
-  `min(uCost, 1 / (1 + 2 * wCost))`, where `uCost` is the buyer's normalized
-  budget headroom after settlement.
+  buyer utilities still rank the settled Pareto candidates. A zero-spread fixed
+  offer (`floorTotal === listTotal`) receives its full firm ask:
+  `surplus = 1 / (1 + 2 * wCost)` when `floorTotal < maxBudgetUsd`, and `surplus = 0`
+  exactly at the budget boundary.
 - **Duplicate pickup hubs.** Bundles sharing a `pickupHub` merge their offers;
   duplicate lot IDs use the offer associated with the highest bundle `version`,
   independently per lot within that hub, and the merged hub version is the
@@ -145,7 +150,9 @@ call returns the 4D non-dominated frontier plus the Nash-optimal winner.
   `nashProduct`, which is `buyerUtility * surplus`. This is a two-party
   buyer-vs-aggregate-coalition score, so a 2-supplier split is not diluted
   against a 1-supplier deal, but it does not implement a multi-party Nash product
-  over every party.
+  over every party. Ties on `nashProduct` break by higher `buyerUtility`, lower
+  settled `totalCostUsd`, higher `effectiveShelfLifeDays`, lower `transitHours`,
+  and finally lexicographic `coalitionId`.
 - **Sealed floors.** `floorUnitPrice` / `freightFloorUsd` are consumed by the solver
   only; `publicSummary` and signed receipts are floor-free. The desk browser's JS
   heap still holds values needed for solving and can be inspected with DevTools;
@@ -190,7 +197,7 @@ call returns the 4D non-dominated frontier plus the Nash-optimal winner.
   inside the receipt); anyone with state access can replace the payload and re-sign
   with a fresh key so verification still passes. It is not an authenticity proof, a
   peer countersignature, or proof of peer acceptance.
-- **Peer Ed25519 attestations & proof bundles.** `verifyPeerAttestation(attestation, publicKeyJwk, options?)` verifies server-issued Ed25519 attestations from each peer origin's `/.well-known/coldrelay-signing-key.json`, rejecting private JWK fields (`d`), sealed reserve keys, origin mismatch, tampered bytes, and expiry. `buildProofBundle(receipt, peerAttestations?, exportedAt?)` exports a portable, strictly floor-free `coldrelay-proof-bundle/v1` JSON artifact.
+- **Peer Ed25519 attestations & proof bundles.** `verifyPeerAttestation(attestation, publicKeyJwk, options?)` verifies server-issued Ed25519 attestations against `/.well-known/coldrelay-signing-key.json`, requiring `attestation.keyId` to equal `sha256(publicKeyJwk.x).slice(0, 12)` and enforcing optional expected origin, kind, reference, mandateHash, lot/leg, units, price, and total (integer-cent USD) terms; it rejects private JWK fields (`d`), sealed reserve keys, mismatches, tampered bytes, and expiry. `buildProofBundle(receipt, peerAttestations?, exportedAt?)` embeds each peer `publicKeyJwk` with `signingKeyUrl`, validates the receipt payload and each attestation's reference, mandateHash, and hold/dispatch write terms against the signed receipt (throwing on mismatch), and exports a strictly floor-free `coldrelay-proof-bundle/v1` JSON artifact.
 
 ## Verified preset integration numbers
 

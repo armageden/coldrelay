@@ -12,9 +12,10 @@ symbols:
   - renderTokensInTree
   - discoverApps
   - stripClientReserves
+  - stripReservesForApp
   - verifyRuntimeIntegrity
   - buildClusterSpecs
-last_verified: 2026-12-22
+last_verified: 2026-12-23
 ---
 
 **Back:** [00-overview](./00-overview.md)
@@ -54,7 +55,9 @@ Cloudflare Pages site and check it against the Open Agentic Web profile.
   strips numeric sealed reserve floors from peer client stores (`stripClientReserves`)
   when `--target prod` so production static bundles do not embed them; the matcher
   covers decimal, exponent, and `Infinity` forms, and it rewrites every peer `.js`
-  file under `dist` except `runtime`, `vendor`, and `node_modules`. The Cloudflare
+  file under `dist` except `runtime`, `vendor`, and `node_modules`.
+  `stripReservesForApp` gates this to `--target prod` and `role !== 'desk'`, so the
+  desk bundle keeps its numeric rogue-peer fixture floors. The Cloudflare
   edge supplies floors at runtime only to same-origin bridge fetches. This does not hide
   them from the desk browser after a sealed read returns. The build also writes
   `_headers` (including a real `default-src 'self'; script-src 'self'; …` CSP with
@@ -94,9 +97,12 @@ Cloudflare Pages site and check it against the Open Agentic Web profile.
   first-load check that the hero/stepper explains the flow and the Zero-Key
   assistant stays collapsed until a run opens it for consent.
 - `scripts/capture-screenshots.mjs` drives the real Insulin flow at 1440×900 and
-  390×844, asserts the verified grouped numbers (`$4,199.06` / `$1,388.92` /
-  `+20 d`) and zero console/page errors, waits for the peer confirmation
-  popup's stylesheet before capturing, and writes five exact-viewport PNGs into
+  390×844, verifies the `$4,199.06` / `$1,388.92` / `+20 d` outcome plus the
+  `$6.09 / ML` CMS NADAC benchmark, Best solo diamond, both split lots, and zero
+  console/page errors, frames each proof cleanly under Exact `EXPECTED_SCREENSHOTS`
+  sizes, confirms all three peer writes for bound Ed25519 badges (or local-only
+  ledger state under `--local`), captures the peer-origin strip in a tighter
+  1280×800@1.125 popup frame, and writes five exact-viewport PNGs into
   `assets/screenshots/`. `scripts/verify-submission.mjs` parses the Devpost
   paste block, validates PNG IHDR sizes, probes the demo video with `ffprobe`
   for audio and duration, and validates the Otari fields.

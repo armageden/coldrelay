@@ -235,6 +235,47 @@ test('identical holds are idempotent, floors are never persisted, and malformed 
   assert.equal(new HubStore(storage).getState().holds.length, 1, 'malformed hold rows are dropped');
 });
 
+test('idempotent hold retries require valid terms, floor, and version', () => {
+  const store = new HubStore();
+  const before = store.getState();
+  const args = {
+    lotId: 'NB-INS-01',
+    units: 50,
+    agreedUnitPrice: 8,
+    mandateHash: 'idem-guard-nordic',
+    expectedVersion: before.version,
+    expectedTotalUsd: 400,
+  };
+  const first = store.placeLotHold(args);
+  assert.equal(first.ok, true);
+  const currentVersion = store.getState().version;
+
+  const legitimate = store.placeLotHold({ ...args, expectedVersion: before.version });
+  assert.equal(legitimate.ok, true);
+  assert.equal(legitimate.idempotent, true);
+  const legitimateCurrent = store.placeLotHold({ ...args, expectedVersion: currentVersion });
+  assert.equal(legitimateCurrent.ok, true);
+  assert.equal(legitimateCurrent.idempotent, true);
+
+  const rejected = [
+    ['bogus version', { ...args, expectedVersion: 999 }],
+    ['bogus total', { ...args, expectedTotalUsd: 999999 }],
+    ['null resolved floor', { ...args, resolvedFloor: null }],
+    ['wrong lot', { ...args, lotId: 'NB-INS-02', expectedVersion: currentVersion, expectedTotalUsd: 400 }],
+    ['wrong units', { ...args, units: 25, expectedVersion: currentVersion, expectedTotalUsd: 200 }],
+    ['wrong price', { ...args, agreedUnitPrice: 9, expectedVersion: currentVersion, expectedTotalUsd: 450 }],
+  ];
+  for (const [label, retryArgs] of rejected) {
+    const outcome = store.placeLotHold(retryArgs);
+    assert.equal(outcome.ok, false, `${label} must not return ok:true`);
+    assert.notEqual(outcome.idempotent, true, `${label} must not be treated as an idempotent success`);
+    assert.equal(typeof outcome.reason, 'string');
+    assert.ok(outcome.reason.length > 0);
+  }
+  assert.equal(store.getState().version, currentVersion, 'rejected retries never change state');
+  assert.equal(store.getState().holds.length, 1, 'rejected retries never append holds');
+});
+
 test('place_lot_hold fails closed on a non-finite or negative price and total', () => {
   const store = new HubStore();
   const before = store.getState();

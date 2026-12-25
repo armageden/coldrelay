@@ -693,8 +693,8 @@ test('test_spread_zero_vs_flexible_and_monotonic_floor', () => {
   const rigidOnly = solveCoalitions(mandate, [suppliers[0]], [carriers[0]]).nashWinner;
   assert.ok(rigidOnly);
   assert.equal(rigidOnly.totalCostUsd, 5000);
-  assert.equal(rigidOnly.surplus, (mandate.maxBudgetUsd - rigidOnly.totalCostUsd) / mandate.maxBudgetUsd);
-  assert.notEqual(rigidOnly.surplus, 1, 'zero spread uses buyer cost utility, not a full price surplus');
+  assert.ok(Math.abs(rigidOnly.surplus - 1 / (1 + 2 * mandate.wCost)) < 1e-12);
+  assert.notEqual(rigidOnly.surplus, 1, 'zero spread gets the full firm-ask split surplus, not 100%');
 
   // Raising floor to list on an offer must never increase its Nash score.
   const flexBefore = solveCoalitions(mandate, [suppliers[1]], [carriers[1]]).nashWinner;
@@ -1007,6 +1007,7 @@ test('test_demo_presets_produce_split_lot_nash_winners', () => {
   assert.equal(insulin.nashWinner?.legId, 'CR-MILKRUN-28');
   assert.equal(insulin.nashWinner?.hubs.length, 2);
   assert.equal(insulin.nashWinner?.totalCostUsd, 4199.06);
+  assert.equal(insulin.nashWinner?.effectiveShelfLifeDays, 67);
   assert.equal(insulin.nashWinner?.surplus, 0.5553460490463218);
   assert.ok((insulin.nashWinner?.surplus ?? 0) > 0 && (insulin.nashWinner?.surplus ?? 1) < 1);
   assert.ok(insulin.paretoFrontier.some((candidate) => candidate.legId === 'CR-MILKRUN-ECON28' && candidate.totalCostUsd === 4099.06));

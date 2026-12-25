@@ -161,11 +161,30 @@ export class WriteWindow {
     document.head.append(sheet);
   }
 
-  /** The hub's header, so the visitor sees whose window this is. */
+  /** Live origin identity strip so screenshots prove this write executes on the peer host. */
+  static originIdentity() {
+    const origin = typeof window !== 'undefined' && window.location && typeof window.location.origin === 'string'
+      ? window.location.origin
+      : '';
+    const strip = WriteWindow.element('div', '', 'peer-origin-strip');
+    strip.setAttribute('data-peer-origin', origin);
+    strip.style.cssText = 'display:block;width:100%;margin-top:8px;padding:8px 10px;border-left:4px solid #f2c94c;border-radius:3px;background:#ffffff;color:#0d2224;box-sizing:border-box;';
+    const originLine = WriteWindow.element('strong', '', 'peer-origin-url');
+    originLine.textContent = `Supplier origin: ${origin || 'unknown'}`;
+    originLine.style.cssText = 'display:block;font:700 13px/1.3 system-ui,-apple-system,"Segoe UI",sans-serif;color:#0d2224;overflow-wrap:anywhere;';
+    const subline = WriteWindow.element('span', '', 'peer-origin-subline');
+    subline.textContent = 'Isolated peer origin — irreversible hold executes on this host, not the desk';
+    subline.style.cssText = 'display:block;margin-top:2px;font:400 11.5px/1.35 system-ui,-apple-system,"Segoe UI",sans-serif;color:#3d5458;';
+    strip.append(originLine, subline);
+    return strip;
+  }
+
+  /** The hub's header, so the visitor sees whose window this is and its live origin. */
   static header() {
     const header = document.createElement('header');
     header.className = 'topbar';
-    header.append(WriteWindow.element('span', WriteWindow.SITE_NAME, 'brand'));
+    header.style.cssText = 'flex-wrap:wrap;align-items:flex-start;';
+    header.append(WriteWindow.element('span', WriteWindow.SITE_NAME, 'brand'), WriteWindow.originIdentity());
     return header;
   }
 

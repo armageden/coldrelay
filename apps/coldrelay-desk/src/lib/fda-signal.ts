@@ -2,12 +2,13 @@
 //
 // Grounds each ColdRelay cold-chain SKU against real U.S. FDA records in the browser:
 // `INS-GLAR-100` queries `api.fda.gov/drug/shortages.json`; the other three SKUs query
-// `api.fda.gov/drug/ndc.json`. Fails gracefully to a verified baseline record offline so
-// local E2E runs and air-gapped demos never hang or throw console errors.
+// `api.fda.gov/drug/ndc.json`. Retries once on a timeout/abort/network failure and
+// falls back to a static FDA baseline so local E2E runs and air-gapped demos never
+// hang or throw console errors.
 
 export interface FdaSignal {
   sku: string;
-  source: 'openFDA live' | 'FDA baseline (offline)';
+  source: 'openFDA live' | 'Static FDA baseline';
   endpointLabel: string;
   sourceUrl: string;
   productName: string;
@@ -54,7 +55,7 @@ const SKU_QUERIES: Record<string, SkuQuery> = {
       genericName: 'Rabies Immune Globulin (Human)',
       detail: 'NDC 13533-318 · 2h max excursion',
       company: 'Manufacturer not specified',
-      updated: 'offline fixture',
+      updated: 'Static FDA baseline',
     },
   },
   'MRNA-RESP-20': {
@@ -65,7 +66,7 @@ const SKU_QUERIES: Record<string, SkuQuery> = {
       genericName: 'COVID-19 Vaccine, mRNA',
       detail: 'NDC 0069-2631 · -20°C frozen storage',
       company: 'Manufacturer not specified',
-      updated: 'offline fixture',
+      updated: 'Static FDA baseline',
     },
   },
 };
@@ -125,34 +126,63 @@ export function getCachedFdaSignal(sku: string): FdaSignal | null {
   if (!cfg) return null;
   return {
     sku,
-    source: 'FDA baseline (offline)',
+    source: 'Static FDA baseline',
     endpointLabel: cfg.endpointLabel,
     sourceUrl: cfg.url,
     ...cfg.fallback,
   };
 }
 
-/** Fetch the live openFDA record for `sku` (cached per SKU; falls back quietly on error). */
+/** Fetch the live openFDA record for `sku` (cached per SKU; retries once, then static baseline). */
 export async function fetchFdaSignal(sku: string, fetchImpl: typeof fetch = fetch): Promise<FdaSignal | null> {
   const existing = cache.get(sku);
   if (existing && existing.source === 'openFDA live') return existing;
   const cfg = SKU_QUERIES[sku];
   if (!cfg) return null;
-  try {
-    const response = await fetchImpl(cfg.url, {
-      signal: typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
-        ? AbortSignal.timeout(4000)
-        : undefined,
-    });
-    if (!response.ok) return getCachedFdaSignal(sku);
-    const data = await response.json();
-    const parsed = parseFdaResponse(sku, data);
-    if (parsed) {
-      cache.set(sku, parsed);
-      return parsed;
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      const response = await fetchImpl(cfg.url, {
+        signal: typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+          ? AbortSignal.timeout(8000)
+          : undefined,
+      });
+      if (!response.ok) return getCachedFdaSignal(sku);
+      const data = await response.json();
+      const parsed = parseFdaResponse(sku, data);
+      if (parsed) {
+        cache.set(sku, parsed);
+        return parsed;
+      }
+      return getCachedFdaSignal(sku);
+    } catch {
+      // Timeout/abort/network failure: retry once, then keep the static baseline.
     }
-  } catch {
-    // Offline or blocked network: keep the verified baseline signal.
   }
   return getCachedFdaSignal(sku);
+}
+
+/** Deduplicate in-flight refreshes and live hits while allowing retries after a fallback. */
+export function createFdaSignalRefresher(
+  fetchImpl: (sku: string) => Promise<FdaSignal | null> = (sku) => fetchFdaSignal(sku),
+) {
+  const inFlight = new Set<string>();
+  const liveSkus = new Set<string>();
+  return {
+    async refresh(sku: string, onSignal: (signal: FdaSignal) => void): Promise<void> {
+      if (inFlight.has(sku) || liveSkus.has(sku)) return;
+      inFlight.add(sku);
+      try {
+        const signal = await fetchImpl(sku);
+        if (!signal) return;
+        if (signal.source === 'openFDA live') liveSkus.add(sku);
+        onSignal(signal);
+      } catch {
+        // A failed fallback remains eligible for a later retry.
+      } finally {
+        inFlight.delete(sku);
+      }
+    },
+    isLive: (sku: string) => liveSkus.has(sku),
+    isInFlight: (sku: string) => inFlight.has(sku),
+  };
 }

@@ -4,10 +4,14 @@
  * Everything here is plain data so the solver and receipts stay 100% suitable
  * for the browser (no Node-only imports anywhere in `src/`).
  */
-/** The four WHO/CDC-grounded demonstration SKUs. */
-export type SkuId = 'INS-GLAR-100' | 'MCV4-CONJ-10' | 'RAB-IG-150' | 'MRNA-RESP-20';
-/** Cold-chain temperature band a SKU, lot, or carrier leg is rated for. */
-export type TempBand = '2-8C' | '-20C';
+/** Built-in ColdRelay demonstration SKUs. */
+export type ColdChainSkuId = 'INS-GLAR-100' | 'MCV4-CONJ-10' | 'RAB-IG-150' | 'MRNA-RESP-20';
+/** Built-in ColdRelay temperature bands. */
+export type ColdChainTempBand = '2-8C' | '-20C';
+/** Generic SKU identifier; custom catalogs can define any non-empty string SKU. */
+export type SkuId = string;
+/** Generic temperature band; custom catalogs can define any non-empty string band. */
+export type TempBand = string;
 /** Static catalog entry describing a SKU's thermal + shelf-life limits. */
 export interface CatalogSku {
     sku: SkuId;
@@ -17,6 +21,13 @@ export interface CatalogSku {
     maxExcursionHours: number;
     /** Clinic-usable floor for remaining shelf-life, in days. */
     minRemainingShelfLifeDays: number;
+}
+/** A prototype-safe custom SKU catalog keyed by SKU id. */
+export type SolveCatalog = Record<string, CatalogSku>;
+/** Optional solver configuration; omitted fields use the built-in ColdRelay catalog. */
+export interface SolveOptions {
+    /** Custom catalog keyed by SKU id; defaults to `COLDCHAIN_CATALOG`. */
+    catalog?: SolveCatalog;
 }
 /**
  * The buyer's private mandate. These fields are `sly_data` on `coldrelay-desk`
@@ -191,6 +202,22 @@ export interface PeerAttestation {
 export interface PeerAttestationOptions {
     /** Exact expected origin (`https://<peer>.pages.dev`); fails closed on mismatch. */
     expectedOrigin?: string;
+    /** Expected attestation kind (`hold` or `dispatch`). */
+    expectedKind?: 'hold' | 'dispatch';
+    /** Expected peer reference code (`HOLD-*` / `DISPATCH-*`). */
+    expectedReference?: string;
+    /** Expected receipt mandateHash. */
+    expectedMandateHash?: string;
+    /** Expected lot id for a hub hold attestation. */
+    expectedLotId?: string;
+    /** Expected carrier leg id for a dispatch attestation. */
+    expectedLegId?: string;
+    /** Expected whole positive unit count for a hub hold attestation. */
+    expectedUnits?: number;
+    /** Expected agreed unit price (hold) or agreed freight (dispatch), in USD. */
+    expectedPriceUsd?: number;
+    /** Expected total USD (whole-cent compared). */
+    expectedTotalUsd?: number;
     /** Verification clock override; useful for deterministic tests. */
     now?: number | string | Date;
     /** Whether an expired attestation is invalid. Defaults to true. */
@@ -205,6 +232,7 @@ export interface ColdRelayProofBundle {
         peerRole: string;
         reference: string;
         signingKeyUrl: string;
+        publicKeyJwk: JsonWebKey;
         attestation: PeerAttestation;
     }>;
 }

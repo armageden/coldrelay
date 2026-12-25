@@ -46,6 +46,47 @@ if (result.feasible) {
 }
 ```
 
+### Custom non-pharma catalog
+
+`solveCoalitions(mandate, suppliers, carriers, options?)` accepts
+`options.catalog?: Record<string, CatalogSku>` and defaults to `COLDCHAIN_CATALOG`
+when omitted. Custom catalog entries need a non-empty string `tempBand`, finite
+`maxExcursionHours > 0`, and finite `minRemainingShelfLifeDays >= 0`; malformed or
+prototype-polluting catalogs fail closed with `INPUT_LIMIT_EXCEEDED`, and unknown
+SKUs fail with `THERMAL_BAND_MISMATCH`. `SkuId` and `TempBand` are generic
+strings (`ColdChainSkuId` / `ColdChainTempBand` remain exported for the built-ins).
+
+```ts
+import { solveCoalitions } from '@open-agentic/multi-arbiter';
+
+const catalog = {
+  'SALMON-CHILL-01': {
+    sku: 'SALMON-CHILL-01', name: 'Chilled salmon portions', tempBand: '0-4C',
+    maxExcursionHours: 2, minRemainingShelfLifeDays: 5,
+  },
+};
+const result = solveCoalitions(
+  { sku: 'SALMON-CHILL-01', requiredUnits: 120, requiredTempBand: '0-4C',
+    maxBudgetUsd: 1800, minRemainingShelfLifeDays: 5, maxTransitHours: 48,
+    wCost: 0.4, wFreshness: 0.3, wSpeed: 0.2, wThermal: 0.1 },
+  [
+    { hubId: 'port-a', pickupHub: 'port-a', offers: [
+      { lotId: 'A1', sku: 'SALMON-CHILL-01', unitsAvailable: 80, listUnitPrice: 10, floorUnitPrice: 7,
+        remainingShelfLifeDays: 9, tempBand: '0-4C', pickupHub: 'port-a' },
+    ] },
+    { hubId: 'port-b', pickupHub: 'port-b', offers: [
+      { lotId: 'B1', sku: 'SALMON-CHILL-01', unitsAvailable: 70, listUnitPrice: 10.5, floorUnitPrice: 7.5,
+        remainingShelfLifeDays: 8, tempBand: '0-4C', pickupHub: 'port-b' },
+    ] },
+  ],
+  [{ legId: 'reefer-run', hubsCovered: ['port-a', 'port-b'], kind: 'consolidated',
+     freightListUsd: 120, freightFloorUsd: 100, transitHours: 12, tempBandSupported: ['0-4C'],
+     predictedExcursionHours: 1 }],
+  { catalog },
+);
+console.log(result.feasible, result.nashWinner?.coalitionId);
+```
+
 ## Solver contract
 
 - Invalid reserve prices remove the affected supplier lot or carrier leg from
@@ -67,10 +108,16 @@ if (result.feasible) {
   `THERMAL_BAND_MISMATCH`, `EXCURSION_EXCEEDED`, `SHELF_LIFE_EXPIRED`,
   `BUDGET_INSUFFICIENT`, and `CAPACITY_INSUFFICIENT`.
 - The price split is bilateral and cost-weighted `(2·wCost):1`: for positive
-  spread, it settles at `maxSurplus / (1 + 2 * wCost)`. This is distinct from
-  coalition ranking, which scores the buyer against the aggregate coalition with
-  1:1 bargaining power across 1- and 2-hub candidates; `partyUtilities` are equal
-  and `betaK` is an internal equal-share indicator, not a factor in the score.
+  spread, it settles at `maxSurplus / (1 + 2 * wCost)`. A zero-spread fixed offer
+  (`floorTotal === listTotal`) receives its full firm ask: `surplus = 1 / (1 + 2 * wCost)`
+  when `floorTotal < maxBudgetUsd`, and `surplus = 0` exactly at the budget boundary.
+  This is distinct from coalition ranking, which scores the buyer against the
+  aggregate coalition with 1:1 bargaining power across 1- and 2-hub candidates;
+  `partyUtilities` are equal and `betaK` is an internal equal-share indicator, not
+  a factor in the score.
+- Nash-winner ties on `nashProduct` break by higher `buyerUtility`, then lower
+  `totalCostUsd`, higher `effectiveShelfLifeDays`, lower `transitHours`, and only
+  then deterministic lexicographic `coalitionId`.
 - Lot, hub, leg, SKU, and temperature-band IDs use
   `^[A-Za-z0-9_-][A-Za-z0-9._:-]{0,63}$` across the solver and receipt paths;
   invalid IDs are rejected or skipped before allocation.
@@ -107,16 +154,16 @@ authenticity proof, peer countersignature, or proof that a peer accepted the wri
 
 ## Exports
 
-- `solveCoalitions(mandate, suppliers, carriers): SolverResult`
+- `solveCoalitions(mandate, suppliers, carriers, options?): SolverResult`
 - `sealCoalitionReceipt(payload): Promise<SignedReceipt>`
 - `verifyCoalitionReceipt(receipt, options?): Promise<{ valid: boolean; reason?: string }>`
 - `verifyPeerAttestation(attestation, publicKeyJwk, options?): Promise<{ valid: boolean; reason?: string }>`
 - `buildProofBundle(receipt, peerAttestations?, exportedAt?): ColdRelayProofBundle`
-- `COLDCHAIN_CATALOG: Record<SkuId, CatalogSku>` (4 WHO/CDC-grounded SKUs)
+- `COLDCHAIN_CATALOG: Record<string, CatalogSku>` (4 WHO/CDC-grounded built-ins)
 - `CATALOG_SKUS: SkuId[]`
 - `isCatalogSku(id: string): id is SkuId`
 - `canonicalJson`, `sha256Hex`, `hashMandate`, `weightsValid`, `NASH_ALPHA`, `SOLVER_LIMITS`
-- All types from `packages/multi-arbiter/src/types.ts`
+- Types: `SolveOptions`, `SolveCatalog`, `ColdChainSkuId`, `ColdChainTempBand`, and all types from `packages/multi-arbiter/src/types.ts`
 
 ## Privacy boundary
 

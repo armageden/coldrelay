@@ -44,7 +44,7 @@
         <ul id="run-log" class="run-log" aria-label="Run log"></ul>
         <details id="scope-note" class="scope-note">
           <summary>Demo scope &amp; limitations</summary>
-          <p>Inventories are demo fixtures; the openFDA signal is informational, not clinical guidance or available stock. Reserve floors are demo fixtures and “sealed” describes a browser boundary, not cryptographic secrecy. Receipts are local, self-signed integrity proofs, not peer countersignatures or proof of acceptance. Peer content is untrusted; deterministic gates check declared constraints, not supplier honesty.</p>
+          <p>Inventories are demo fixtures; the openFDA signal is informational, not clinical guidance or available stock. Reserve floors are demo fixtures and “sealed” describes a browser boundary, not cryptographic secrecy. Receipts have two layers: a local browser ECDSA P-256 coalition receipt (self-signed local integrity proof), and per-peer Ed25519 edge attestations verifying origin-signed hold/dispatch terms on live Cloudflare Pages. Peer content is untrusted; deterministic gates check declared constraints, not supplier honesty.</p>
         </details>
       </section>
 

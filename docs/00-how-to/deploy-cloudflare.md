@@ -7,7 +7,7 @@ covers:
   - scripts/capture-screenshots.mjs
   - scripts/verify-submission.mjs
   - scripts/setup-signing-keys.mjs
-last_verified: 2026-12-21
+last_verified: 2026-12-25
 ---
 
 **Back:** [00-overview](./00-overview.md)
@@ -18,14 +18,14 @@ Each of the four origins is its own Cloudflare Pages project, built from its own
 `apps/<dir>/dist`. The deploy build targets production explicitly, because
 `scripts/build-all.mjs` defaults to `local`.
 
-> **Current deployment.** All four Pages projects were rebuilt and deployed
-> from commit `9187455` on `master`, with the cold-chain manifest desk
-> workbench (Barlow + Barlow Semi Condensed + Plex Mono, cold-room ground,
-> cobalt frontier, safety-orange winner, storage-band gauge, chart grid/skyline/
-> winner guides, updated ledger copy) and the docs-check v3.2 sync. Post-deploy
-> checks passed: three partner checks `OK`, production screenshot capture
-> (`$4,199.06` / `$1,388.92` / `+20 d`, five exact-size PNGs), roots `200` /
-> unknown paths `404`, exact-peer CSP `frame-src`, `/mcp` `200`, sealed GET `403`.
+> **Current deployment.** Update this note with the final deployed commit SHA on
+> `master` after redeploying all four Pages projects with the Phase 1 and Phase 2
+> workbench changes (live openFDA + CMS Medicaid NADAC signals, two-layer ECDSA +
+> Ed25519 proofs, peer-origin identity strips, mobile stage-first layout, and
+> Best solo diamond). Post-deploy checks: three partner checks `OK`, production
+> screenshot capture (`$4,199.06` / `$1,388.92` / `+20 d`, five exact-size PNGs),
+> roots `200` / unknown paths `404`, exact-peer CSP `frame-src`, `/mcp` `200`,
+> and cross-origin sealed GET `403`.
 
 ## Contents
 
@@ -99,9 +99,11 @@ the live public origins. It is the post-deploy smoke test for the four-origin de
 
 After the deploy, run `node scripts/capture-screenshots.mjs` (default target is
 production; it drives the live Zero-Key flow, asserts the verified grouped
-numbers `$4,199.06` / `$1,388.92` / `+20 d` and zero console/page errors, and
-writes the five exact-size screenshots), then run the submission gate described
-in [Submit to the hackathon](./submit-hackathon.md).
+numbers `$4,199.06` / `$1,388.92` / `+20 d`, frames the KPI strip, Best solo
+diamond, split breakdown, CMS NADAC benchmark, clean consent card, peer-origin
+strip, bound Ed25519 badges, and mobile fold, and writes five exact-size PNGs),
+then run the submission gate described in
+[Submit to the hackathon](./submit-hackathon.md).
 
 ## Local rehearsal before the deploy
 
@@ -116,7 +118,8 @@ all three peer write windows (`HOLD-NB-*`, `HOLD-MP-*`, `DISPATCH-CR-*`),
 four-origin Reset Demo and repeat-run restoration, the Rabies IG (`$7,966.31`)
 and Ultra-Cold (`$7,930.00`) presets, 390×844 and 1440×900 zero-overflow
 checks, keyboard Pareto dots, first-load hero/stepper guidance with the
-Zero-Key assistant collapsed until a run opens it, the renamed Nash-style pick
+Zero-Key assistant collapsed until a run opens it, the two-layer local-ECDSA +
+peer-Ed25519 scope note, the renamed Nash-style pick
 and honest rogue-bid banner, the manifest ledger labels (`Confirmed: <ref>`,
 `Confirm hold on <peer>`, comma-separated breakdown), the `$100`
 `BUDGET_INSUFFICIENT` banner with `Clinic-Alpha-VIP` off the wire, stale

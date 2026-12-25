@@ -277,37 +277,103 @@ const PEER_LABEL_ROLES = Object.freeze({
   'cryoroute carrier': 'cryoroute',
 });
 
+// Exact origin allowlist. Build-time tokens are rendered per target; the
+// production and local literals keep source-mode tests and cross-target local
+// development working without substring matching.
+const PEER_ORIGIN_ALIASES = Object.freeze({
+  nordic: Object.freeze(['__ORIGIN_NORDIC__', 'https://nordic-biovault.pages.dev', 'http://localhost:8081']),
+  meridian: Object.freeze(['__ORIGIN_MERIDIAN__', 'https://meridian-pharmahub.pages.dev', 'http://[::1]:8082']),
+  cryoroute: Object.freeze(['__ORIGIN_CRYOROUTE__', 'https://cryoroute-carrier.pages.dev', 'http://127.0.0.1:8083']),
+});
+
+function normalizePeerOrigin(value) {
+  const raw = String(value ?? '').trim();
+  if (!raw) return null;
+  const parse = (candidate) => {
+    try {
+      const url = new URL(candidate);
+      return url.protocol === 'http:' || url.protocol === 'https:' ? url.origin : null;
+    } catch {
+      return null;
+    }
+  };
+  const direct = parse(raw);
+  if (direct) return direct;
+  if (!raw.includes('://') && !raw.includes('/') && !raw.includes('?') && !raw.includes('#')) {
+    return parse(`https://${raw}`) || parse(`http://${raw}`);
+  }
+  return null;
+}
+
+function peerRoleForExactOrigin(value) {
+  const raw = String(value ?? '').trim();
+  if (!raw) return null;
+  const candidates = new Set();
+  const direct = normalizePeerOrigin(raw);
+  if (direct) candidates.add(direct);
+  if (!raw.includes('://') && !raw.includes('/') && !raw.includes('?') && !raw.includes('#')) {
+    for (const scheme of ['https://', 'http://']) {
+      try {
+        const url = new URL(`${scheme}${raw}`);
+        if (url.protocol === 'http:' || url.protocol === 'https:') candidates.add(url.origin);
+      } catch {
+        // Ignore malformed bare hosts.
+      }
+    }
+  }
+  for (const [role, aliases] of Object.entries(PEER_ORIGIN_ALIASES)) {
+    for (const alias of aliases) {
+      if (raw === alias) return role;
+      const aliasOrigin = normalizePeerOrigin(alias);
+      if (aliasOrigin && candidates.has(aliasOrigin)) return role;
+    }
+  }
+  return null;
+}
+
+function isPeerRole(role) {
+  return role === 'nordic' || role === 'meridian' || role === 'cryoroute';
+}
+
+function writeKnownPeerVersion(versions, role, version) {
+  if (!isPeerRole(role) || !Number.isInteger(version) || version < 0) return false;
+  Object.defineProperty(versions, role, {
+    value: version,
+    configurable: true,
+    enumerable: true,
+    writable: true,
+  });
+  return true;
+}
+
 /** Map a peer origin, host:port, or display label to its ColdRelay role. */
 export function peerRoleForOrigin(originOrHost) {
   const raw = String(originOrHost || '').trim();
   if (!raw) return null;
-  const label = PEER_LABEL_ROLES[raw.toLowerCase()];
-  if (label) return label;
-  let host;
-  try {
-    host = new URL(raw).host.toLowerCase();
-  } catch {
-    host = raw.toLowerCase().replace(/^https?:\/\//, '').replace(/\/.*$/, '');
-  }
-  if (host.includes('nordic-biovault') || host === 'localhost:8081') return 'nordic';
-  if (host.includes('meridian-pharmahub') || host === '[::1]:8082' || host === '::1:8082') return 'meridian';
-  if (host.includes('cryoroute-carrier') || host === '127.0.0.1:8083') return 'cryoroute';
-  return null;
+  const lower = raw.toLowerCase();
+  if (Object.hasOwn(PEER_LABEL_ROLES, lower)) return PEER_LABEL_ROLES[lower];
+  return peerRoleForExactOrigin(raw);
 }
 
 /** Map a remote network ref like `<origin>/nordic_biovault` (or an origin) to its role. */
 export function peerRoleForNetworkRef(ref) {
   const raw = String(ref || '').trim();
   if (!raw) return null;
+  if (Object.hasOwn(PEER_NETWORK_ROLES, raw)) return PEER_NETWORK_ROLES[raw];
+  if (!raw.includes('://')) return null;
+  let url;
   try {
-    const path = new URL(raw).pathname;
-    const segment = path.split('/').filter(Boolean).pop()?.toLowerCase();
-    if (segment && PEER_NETWORK_ROLES[segment]) return PEER_NETWORK_ROLES[segment];
+    url = new URL(raw);
   } catch {
-    const segment = raw.split('/').filter(Boolean).pop()?.toLowerCase();
-    if (segment && PEER_NETWORK_ROLES[segment]) return PEER_NETWORK_ROLES[segment];
+    return null;
   }
-  return peerRoleForOrigin(raw);
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') return null;
+  const segments = url.pathname.split('/').filter(Boolean);
+  const segment = segments[segments.length - 1]?.toLowerCase();
+  if (!segment || !Object.hasOwn(PEER_NETWORK_ROLES, segment)) return null;
+  const pathRole = PEER_NETWORK_ROLES[segment];
+  const originRole = peerRoleForExactOrigin(url.origin);
+  return originRole === pathRole ? pathRole : null;
 }
 
 /** Build the fixed sanitized request for a peer origin/ref, or null for an unknown target. */
@@ -485,7 +551,8 @@ export class ColdRelayDesk {
   }
 
   knownPeerVersion(role) {
-    const version = this.knownPeerVersions?.[role];
+    if (!isPeerRole(role) || !Object.hasOwn(this.knownPeerVersions, role)) return 0;
+    const version = this.knownPeerVersions[role];
     return Number.isInteger(version) && version >= 0 ? version : 0;
   }
 
@@ -548,13 +615,8 @@ export class ColdRelayDesk {
     const outcomeUnknown = typeof result?.reason === 'string' && /outcome unknown/i.test(result.reason);
     if (!target) {
       const version = hasNewVersion ? result.newVersion : hasCurrentVersion ? result.currentVersion : undefined;
-      if (typeof write?.peerRole === 'string' && version !== undefined) {
-        Object.defineProperty(this.knownPeerVersions, write.peerRole, {
-          value: version,
-          configurable: true,
-          enumerable: true,
-          writable: true,
-        });
+      if (isPeerRole(write?.peerRole) && version !== undefined) {
+        writeKnownPeerVersion(this.knownPeerVersions, write.peerRole, version);
         this._persist();
       }
       return false;
@@ -575,8 +637,8 @@ export class ColdRelayDesk {
       ) {
         target.attestation = att;
       }
-      if (hasNewVersion && !outcomeUnknown && typeof target.peerRole === 'string') {
-        this.knownPeerVersions[target.peerRole] = result.newVersion;
+      if (hasNewVersion && !outcomeUnknown && isPeerRole(target.peerRole)) {
+        writeKnownPeerVersion(this.knownPeerVersions, target.peerRole, result.newVersion);
         for (const sibling of this.peerWrites) {
           if (
             sibling !== target
@@ -595,8 +657,8 @@ export class ColdRelayDesk {
       target.error = result && typeof result.reason === 'string' && result.reason
         ? result.reason
         : 'No confirmation';
-      if (hasCurrentVersion && typeof target.peerRole === 'string') {
-        this.knownPeerVersions[target.peerRole] = result.currentVersion;
+      if (hasCurrentVersion && isPeerRole(target.peerRole)) {
+        writeKnownPeerVersion(this.knownPeerVersions, target.peerRole, result.currentVersion);
         if (!outcomeUnknown && target.args) target.args.expectedVersion = result.currentVersion;
         for (const sibling of this.peerWrites) {
           if (outcomeUnknown) break;
@@ -735,9 +797,11 @@ export class ColdRelayDesk {
         if (parsed.knownPeerVersions && typeof parsed.knownPeerVersions === 'object' && !Array.isArray(parsed.knownPeerVersions)) {
           const versions = {};
           for (const [role, ver] of Object.entries(parsed.knownPeerVersions)) {
-            if (Number.isInteger(ver) && ver >= 0) versions[role] = ver;
+            if (isPeerRole(role)) writeKnownPeerVersion(versions, role, ver);
           }
           this.knownPeerVersions = versions;
+        } else {
+          this.knownPeerVersions = {};
         }
       }
     } catch {

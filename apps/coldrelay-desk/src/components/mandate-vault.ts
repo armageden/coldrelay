@@ -7,6 +7,7 @@
 
 import type { BuildSanitizedPeerRequest, DeskLike } from '../lib/types';
 import type { FdaSignal } from '../lib/fda-signal';
+import type { NadacBenchmark } from '../lib/nadac-benchmark';
 import { formatBand, formatUsd } from '../lib/format.ts';
 
 const SKUS = ['INS-GLAR-100', 'MCV4-CONJ-10', 'RAB-IG-150', 'MRNA-RESP-20'];
@@ -136,7 +137,7 @@ function fdaSignalElement(fdaSignal: FdaSignal, onApplyShortage?: () => void): H
   head.className = 'fda-signal-head';
   const pill = document.createElement('span');
   pill.className = `badge ${fdaSignal.source === 'openFDA live' ? 'verified' : 'selected'}`;
-  pill.textContent = fdaSignal.source === 'openFDA live' ? 'openFDA Live' : 'FDA baseline (offline)';
+  pill.textContent = fdaSignal.source === 'openFDA live' ? 'openFDA Live' : 'Static FDA baseline';
   const link = document.createElement('a');
   link.href = fdaSignal.sourceUrl;
   link.target = '_blank';
@@ -185,6 +186,65 @@ export function updateFdaSignal(root: HTMLElement, fdaSignal: FdaSignal, onApply
   return true;
 }
 
+function nadacBenchmarkElement(benchmark: NadacBenchmark): HTMLElement {
+  const box = document.createElement('div');
+  box.className = 'nadac-benchmark';
+  box.dataset.source = benchmark.source;
+  box.setAttribute('aria-label', 'CMS Medicaid NADAC federal price benchmark');
+  const head = document.createElement('div');
+  head.className = 'nadac-benchmark-head';
+  const dot = document.createElement('span');
+  dot.className = 'nadac-status-dot';
+  dot.setAttribute('aria-hidden', 'true');
+  const pill = document.createElement('span');
+  pill.className = `badge ${benchmark.source === 'live' ? 'verified' : 'selected'}`;
+  pill.textContent = benchmark.source === 'live'
+    ? 'CMS NADAC Live'
+    : benchmark.source === 'snapshot'
+      ? 'CMS NADAC Snapshot'
+      : 'Not listed in NADAC';
+  const link = document.createElement('a');
+  link.href = benchmark.sourceUrl;
+  link.target = '_blank';
+  link.rel = 'noopener noreferrer';
+  link.textContent = 'CMS Medicaid NADAC';
+  head.append(dot, pill, link);
+
+  const label = document.createElement('p');
+  label.className = 'nadac-benchmark-label';
+  label.textContent = benchmark.label;
+  box.append(head, label);
+
+  if (benchmark.ndcDescription) {
+    const product = document.createElement('p');
+    product.className = 'nadac-benchmark-product';
+    product.textContent = benchmark.ndc
+      ? `${benchmark.ndcDescription} · NDC ${benchmark.ndc}`
+      : benchmark.ndcDescription;
+    box.append(product);
+  }
+  if (benchmark.nadacPerUnit !== null && benchmark.pricingUnit && benchmark.effectiveDate) {
+    const meta = document.createElement('p');
+    meta.className = 'nadac-benchmark-meta';
+    meta.textContent = `${formatUsd(benchmark.nadacPerUnit)} / ${benchmark.pricingUnit} · effective ${benchmark.effectiveDate}`;
+    box.append(meta);
+  }
+  const note = document.createElement('p');
+  note.className = 'nadac-benchmark-note';
+  note.textContent = benchmark.note;
+  box.append(note);
+  return box;
+}
+
+export function updateNadacBenchmark(root: HTMLElement, benchmark: NadacBenchmark): boolean {
+  const current = root.querySelector<HTMLElement>('.nadac-benchmark');
+  if (!current) return false;
+  const updated = nadacBenchmarkElement(benchmark);
+  current.replaceChildren(...Array.from(updated.childNodes));
+  current.dataset.source = benchmark.source;
+  return true;
+}
+
 /** The raw vault snapshot, for the `sly_data` fields the solver mandate omits. */
 function vaultSnapshot(desk: DeskLike): Record<string, unknown> {
   const store = (desk as unknown as { mandateStore?: { snapshot(): Record<string, unknown> } }).mandateStore;
@@ -199,6 +259,8 @@ function vaultSnapshot(desk: DeskLike): Record<string, unknown> {
  * rather than `input`, so dragging a slider or typing the cohort note never
  * destroys the control. `onEdit` is the lightweight live-commit-state sync for
  * solver-affecting slider movement while the drag is still underway.
+ * `onApplyShortage` is the shared shortage action (main.ts applies the weights and
+ * updates `#status`); it falls back to a local weight patch when not supplied.
  */
 export function renderMandateVault(
   root: HTMLElement,
@@ -208,6 +270,8 @@ export function renderMandateVault(
   onChange?: () => void,
   fdaSignal?: FdaSignal | null,
   onEdit?: () => void,
+  onApplyShortage?: () => void,
+  nadacBenchmark?: NadacBenchmark | null,
 ): void {
   const mandate = desk.mandate();
   const vault = vaultSnapshot(desk);
@@ -266,7 +330,13 @@ export function renderMandateVault(
   root.append(grid);
 
   if (fdaSignal) {
-    root.append(fdaSignalElement(fdaSignal, () => commit({ wCost: 0.25, wFreshness: 0.35, wSpeed: 0.25, wThermal: 0.15 })));
+    root.append(fdaSignalElement(
+      fdaSignal,
+      onApplyShortage ?? (() => commit({ wCost: 0.25, wFreshness: 0.35, wSpeed: 0.25, wThermal: 0.15 })),
+    ));
+  }
+  if (nadacBenchmark) {
+    root.append(nadacBenchmarkElement(nadacBenchmark));
   }
 
   const weights = document.createElement('div');

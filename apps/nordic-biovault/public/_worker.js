@@ -392,6 +392,14 @@ async function handleSigningKey(request, url, env) {
 
 const HOLD_ATTESTATION_KEYS = new Set(['kind', 'reference', 'lotId', 'units', 'agreedUnitPrice', 'totalUsd', 'mandateHash', 'newVersion']);
 
+function wholeUsdCents(value) {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) return null;
+  const scaled = value * 100;
+  const rounded = Math.round(scaled);
+  if (!(Math.abs(scaled - rounded) < 1e-9)) return null;
+  return Number.isSafeInteger(rounded) ? rounded : null;
+}
+
 async function handleSignAttestation(request, url, env) {
   if (request.method !== 'POST') {
     return json({ ok: false, reason: 'Method not allowed.' }, 405, { ...SEALED_HEADERS, Allow: 'POST' });
@@ -443,8 +451,19 @@ async function handleSignAttestation(request, url, env) {
   if (!lot || !Number.isFinite(floor) || body.agreedUnitPrice < floor || body.agreedUnitPrice > lot.listUnitPrice) {
     return json({ ok: false, reason: 'Hold price is outside the authoritative lot bounds.' }, 400, SEALED_HEADERS);
   }
-  const expectedTotalCents = Math.round(body.units * Math.round(body.agreedUnitPrice * 100));
-  if (Math.round(body.totalUsd * 100) !== expectedTotalCents) {
+  if (body.units > lot.unitsAvailable) {
+    return json({ ok: false, reason: 'Hold units exceed available lot stock.' }, 400, SEALED_HEADERS);
+  }
+  const priceCents = wholeUsdCents(body.agreedUnitPrice);
+  if (priceCents === null) {
+    return json({ ok: false, reason: 'Hold price must be a whole-cent USD amount.' }, 400, SEALED_HEADERS);
+  }
+  if (body.units > Math.floor(Number.MAX_SAFE_INTEGER / Math.max(1, priceCents))) {
+    return json({ ok: false, reason: 'Hold total exceeds safe integer range.' }, 400, SEALED_HEADERS);
+  }
+  const expectedTotalCents = body.units * priceCents;
+  const totalCents = wholeUsdCents(body.totalUsd);
+  if (!Number.isSafeInteger(expectedTotalCents) || totalCents === null || totalCents !== expectedTotalCents) {
     return json({ ok: false, reason: 'Hold total does not match units × agreedUnitPrice.' }, 400, SEALED_HEADERS);
   }
   const now = Date.now();

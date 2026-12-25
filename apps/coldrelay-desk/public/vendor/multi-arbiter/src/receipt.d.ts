@@ -19,8 +19,9 @@ export declare function sealCoalitionReceipt(payload: ReceiptPayload): Promise<S
 export declare function verifyCoalitionReceipt(receipt: SignedReceipt, options?: ReceiptVerificationOptions): Promise<ReceiptVerification>;
 /**
  * Verify a peer origin's Ed25519-signed attestation against its published public JWK.
- * Fails closed on wrong algorithm, private JWK material, origin mismatch, sealed reserve
- * keys, tampered payload, expired `expiresAt`, or invalid WebCrypto signature.
+ * Fails closed on wrong algorithm, private JWK material, keyId mismatch, origin mismatch,
+ * sealed reserve keys, business-term mismatch, tampered payload, expired `expiresAt`, or
+ * invalid WebCrypto signature.
  */
 export declare function verifyPeerAttestation(attestation: PeerAttestation, publicKeyJwk: JsonWebKey, options?: PeerAttestationOptions): Promise<ReceiptVerification>;
 /**

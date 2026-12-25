@@ -71,6 +71,15 @@ export function round2(value) {
   return Math.round((Number(value) + Number.EPSILON) * 100) / 100;
 }
 
+/** Convert a non-negative whole-cent USD amount to safe integer cents, else null. */
+function usdCents(value) {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) return null;
+  const scaled = value * 100;
+  const rounded = Math.round(scaled);
+  if (!(Math.abs(scaled - rounded) < 1e-9)) return null;
+  return Number.isSafeInteger(rounded) ? rounded : null;
+}
+
 /** A short, deterministic, non-cryptographic code from a seed string. */
 function shortCode(seed) {
   let hash = 0x811c9dc5;
@@ -241,13 +250,32 @@ export class CarrierStore {
    * leaves the store exactly as it was.
    */
   bookColdDispatch({ legId, agreedFreightUsd, mandateHash, expectedVersion, expectedTotalUsd, resolvedFloor } = {}) {
-    // An identical retry is idempotent: return the existing dispatch without consuming another slot.
+    // An identical retry is idempotent only after validating the retry itself.
     const currentState = this.getState();
-    const existing = currentState.dispatches.find((dispatch) =>
-      dispatch.mandateHash === mandateHash
-      && dispatch.legId === legId
-      && dispatch.agreedFreightUsd === agreedFreightUsd);
+    const existing = currentState.dispatches.find((dispatch) => dispatch.mandateHash === mandateHash);
     if (existing) {
+      const leg = currentState.legs.find((candidate) => candidate.legId === existing.legId);
+      const floor = resolvedFloor !== undefined ? resolvedFloor : (leg ? leg.freightFloorUsd : null);
+      const requestedFreightCents = usdCents(agreedFreightUsd);
+      const existingFreightCents = usdCents(existing.agreedFreightUsd);
+      const requestedTotalCents = usdCents(expectedTotalUsd);
+      const preCommitVersion = Number.isInteger(existing.version) && existing.version > 0 ? existing.version - 1 : null;
+      const versionMatches = expectedVersion === currentState.version
+        || (preCommitVersion !== null && expectedVersion === preCommitVersion);
+      const termsMatch = Boolean(leg)
+        && typeof mandateHash === 'string' && mandateHash.trim().length > 0
+        && typeof legId === 'string' && legId === existing.legId
+        && Number.isFinite(floor) && floor >= 0
+        && Number.isFinite(agreedFreightUsd) && agreedFreightUsd >= floor && agreedFreightUsd <= leg.freightListUsd
+        && requestedFreightCents !== null && existingFreightCents !== null && requestedFreightCents === existingFreightCents
+        && requestedTotalCents !== null && existingFreightCents !== null && requestedTotalCents === existingFreightCents
+        && versionMatches;
+      if (!termsMatch) {
+        return {
+          ok: false,
+          reason: 'A dispatch with this mandateHash already exists with different terms, floor, or version. Ask for a fresh quote.',
+        };
+      }
       return {
         ok: true,
         dispatchCode: existing.dispatchCode,

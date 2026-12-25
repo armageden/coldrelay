@@ -43,7 +43,7 @@ symbols:
   - resetDemoState
   - BridgeActions
   - WriteWindow
-last_verified: 2026-12-21
+last_verified: 2026-12-24
 ---
 
 **Back:** [00-overview](./00-overview.md)
@@ -165,7 +165,9 @@ Registered by `BridgeActions.registerActions` in each hub's
   receipt's separate `digestHex` is the real SHA-256 digest.
 - **Fail-closed holds.** `checkLotHold` and `placeLotHold` run every check
   before any mutation; an identical `(mandateHash, lotId, units, price)` retry
-  returns the existing hold idempotently without a second deduction. Both refuse a non-finite or negative `agreedUnitPrice`,
+  returns the existing hold idempotently without a second deduction only when
+  `resolvedFloor` is valid, terms/total match in integer cents, and
+  `expectedVersion` is the commit's pre-commit or current version. Both refuse a non-finite or negative `agreedUnitPrice`,
   an `agreedUnitPrice` above the lot's `listUnitPrice`, and a non-finite or
   negative `expectedTotalUsd`, before they compare totals —
   so `NaN`, `undefined`, and `Infinity` can never slip past the `$0.01` gap
@@ -181,7 +183,9 @@ Registered by `BridgeActions.registerActions` in each hub's
   (matching `apps/nordic-biovault/app.js` and twins), and requests a same-origin
   Ed25519 attestation from `POST /api/sign-attestation` (`503` if
   `SIGNING_KEY_JWK` is unset, `403` cross-origin), verifiable against the public
-  key at `GET /.well-known/coldrelay-signing-key.json`. `.panel p` wraps long mandate hashes.
+  key at `GET /.well-known/coldrelay-signing-key.json`. Signing rejects holds
+  above `lot.unitsAvailable`, sub-cent or unsafe prices/totals, and unsafe
+  `units × priceCents` overflow with `400`. `.panel p` wraps long mandate hashes.
 
 ## Change Impact
 

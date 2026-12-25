@@ -1,4 +1,4 @@
-import type { BuyerMandate, CarrierQuote, SolverResult, SupplierOfferBundle } from './types.js';
+import type { BuyerMandate, CarrierQuote, SolveOptions, SolverResult, SupplierOfferBundle } from './types.js';
 /** Buyer bargaining weight. Kept at 1 so buyer vs. active coalition is 1:1. */
 export declare const NASH_ALPHA = 1;
 /**
@@ -30,4 +30,4 @@ export declare function weightsValid(mandate: BuyerMandate): boolean;
  * coalitions via 1:1 equal-power Nash bargaining, extracts the 4D
  * non-dominated Pareto frontier, and returns the Nash-optimal winner.
  */
-export declare function solveCoalitions(mandate: BuyerMandate, suppliers: SupplierOfferBundle[], carriers: CarrierQuote[]): SolverResult;
+export declare function solveCoalitions(mandate: BuyerMandate, suppliers: SupplierOfferBundle[], carriers: CarrierQuote[], options?: SolveOptions): SolverResult;

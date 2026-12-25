@@ -313,6 +313,18 @@ export class AssistantMount {
     return { ...request, user_message: { ...userMessage, text: requestText } };
   }
 
+  /** Strip raw HTML tags and external links/URLs from untrusted peer reply text. */
+  static sanitizePeerReplyText(text) {
+    if (typeof text !== 'string') return text;
+    return text
+      .replace(/<!--[\s\S]*?-->/g, '')
+      .replace(/<[^>]*>/g, '')
+      .replace(/\[[^\]]*\]\(\s*https?:\/\/[^)]*\)/gi, '')
+      .replace(/https?:\/\/[^\s<>"')]+/gi, '')
+      .replace(/[ \t]{2,}/g, ' ')
+      .trim();
+  }
+
   /**
    * Enforce the Flow 2 privacy and prompt-surface boundary without editing the runtime:
    * sanitize consent text and the remote session request, and replace peer-supplied
@@ -324,7 +336,8 @@ export class AssistantMount {
     if (typeof engine.requestConsent === 'function') {
       const originalRequestConsent = engine.requestConsent.bind(engine);
       engine.requestConsent = async (info) => {
-        if (info && typeof info === 'object' && info.kind === 'network') {
+        const kind = info && typeof info === 'object' ? info.kind : undefined;
+        if (kind === 'network') {
           const role = peerRoleForOrigin(info.peerOrigin) || peerRoleForOrigin(info.peerLabel);
           if (!role) return 'decline';
           return originalRequestConsent({
@@ -332,7 +345,16 @@ export class AssistantMount {
             requestText: buildSanitizedPeerRequest(desk.mandate(), role),
           });
         }
-        return originalRequestConsent(info);
+        const deskOrigin = typeof location !== 'undefined' && location.origin
+          ? normalizeOrigin(location.origin)
+          : '';
+        const peerOrigin = info && typeof info === 'object' && typeof info.peerOrigin === 'string'
+          ? normalizeOrigin(info.peerOrigin)
+          : '';
+        if (deskOrigin && peerOrigin && peerOrigin === deskOrigin) {
+          return originalRequestConsent(info);
+        }
+        return 'decline';
       };
     }
 
@@ -344,8 +366,13 @@ export class AssistantMount {
         const session = await originalResolveRemote(ref, ...rest);
         if (!session || typeof session.invoke !== 'function') return session;
         const wrapped = Object.create(session);
-        wrapped.invoke = (request, options) =>
-          session.invoke(AssistantMount.sanitizeRemoteRequest(request, role), options);
+        wrapped.invoke = async (request, options) => {
+          const result = await session.invoke(AssistantMount.sanitizeRemoteRequest(request, role), options);
+          if (result && typeof result === 'object' && !Array.isArray(result) && typeof result.text === 'string') {
+            return { ...result, text: AssistantMount.sanitizePeerReplyText(result.text) };
+          }
+          return result;
+        };
         return wrapped;
       };
     }
@@ -513,10 +540,10 @@ export class AssistantMount {
           : normalizedBase === normalizeOrigin('__ORIGIN_MERIDIAN__')
             ? 'meridian'
             : null;
-        if (base && !expectedPickupHub) {
-          throw new Error(`Unexpected supplier bundle origin "${entry.base}".`);
+        if (!entry || !base || !expectedPickupHub) {
+          throw new Error(`Unexpected supplier bundle origin "${entry?.base ?? ''}".`);
         }
-        if (expectedPickupHub && result && typeof result === 'object' && !Array.isArray(result)) {
+        if (result && typeof result === 'object' && !Array.isArray(result)) {
           if (result.pickupHub !== expectedPickupHub) {
             throw new Error('Supplier pickupHub mismatch.');
           }
@@ -746,7 +773,8 @@ export class AssistantMount {
   }
 }
 
-// Expose the shared desk so the bundled workbench uses the exact same instance.
+// Expose the shared desk for the existing Playwright white-box assertions in
+// tests/e2e/cross-origin.test.mjs (solver metrics, receipts, and commit guards).
 if (typeof globalThis !== 'undefined') {
   globalThis.coldrelayDesk = desk;
 }

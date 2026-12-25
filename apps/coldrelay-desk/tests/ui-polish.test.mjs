@@ -27,7 +27,8 @@ test('the first screen explains the product and the three-step flow', () => {
   assert.match(html, /bounded heuristic candidate set/);
   assert.match(html, /id="scope-note"/);
   assert.match(html, /not cryptographic secrecy/);
-  assert.match(html, /not peer countersignatures/);
+  assert.match(html, /local browser ECDSA P-256 coalition receipt \(self-signed local integrity proof\)/);
+  assert.match(html, /per-peer Ed25519 edge attestations verifying origin-signed hold\/dispatch terms/);
   assert.match(html, /role="group" aria-label="Demo controls"/);
   assert.match(html, /<details id="assistant-details" open>/);
 });

@@ -7,6 +7,10 @@ import { handleRequest as nordicWorker } from '../apps/nordic-biovault/public/_w
 import { handleRequest as meridianWorker } from '../apps/meridian-pharmahub/public/_worker.js';
 import { handleRequest as carrierWorker } from '../apps/cryoroute-carrier/public/_worker.js';
 import { verifyPeerAttestation } from '../packages/multi-arbiter/dist/index.js';
+import { createMiniDocument } from '../apps/coldrelay-desk/tests/mini-dom.mjs';
+import { WriteWindow as NordicWriteWindow } from '../apps/nordic-biovault/public/bridge/write-window.js';
+import { WriteWindow as MeridianWriteWindow } from '../apps/meridian-pharmahub/public/bridge/write-window.js';
+import { WriteWindow as CarrierWriteWindow } from '../apps/cryoroute-carrier/public/bridge/write-window.js';
 
 /**
  * Return the indented header lines belonging to the first rule block whose
@@ -426,4 +430,94 @@ test('peer workers publish Ed25519 public keys and sign valid same-origin attest
     }),
     { valid: true },
   );
+});
+
+test('peer worker signing rejects impossible stock, sub-cent prices, and overflow totals', async () => {
+  const keyPair = await crypto.subtle.generateKey({ name: 'Ed25519' }, true, ['sign', 'verify']);
+  const env = { SIGNING_KEY_JWK: JSON.stringify(await crypto.subtle.exportKey('jwk', keyPair.privateKey)) };
+  const postSign = (worker, origin, body) => worker(
+    new Request(`${origin}/api/sign-attestation`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-ColdRelay-Bridge': '1',
+        'Sec-Fetch-Site': 'same-origin',
+        Origin: origin,
+      },
+      body: JSON.stringify(body),
+    }),
+    env,
+  );
+
+  const nordicOrigin = 'https://nordic-biovault.pages.dev';
+  const meridianOrigin = 'https://meridian-pharmahub.pages.dev';
+  const carrierOrigin = 'https://cryoroute-carrier.pages.dev';
+
+  const impossibleStock = [
+    [nordicWorker, nordicOrigin, { kind: 'hold', reference: 'HOLD-NB-1234ABCD', lotId: 'NB-INS-01', units: 1_000_000_000, agreedUnitPrice: 8.59, totalUsd: 8_590_000_000, mandateHash: 'm', newVersion: 1 }],
+    [meridianWorker, meridianOrigin, { kind: 'hold', reference: 'HOLD-MP-1234ABCD', lotId: 'MP-INS-01', units: 1_000_000_000, agreedUnitPrice: 9.04, totalUsd: 9_040_000_000, mandateHash: 'm', newVersion: 1 }],
+  ];
+  for (const [worker, origin, body] of impossibleStock) {
+    const response = await postSign(worker, origin, body);
+    assert.equal(response.status, 400, `${origin} must reject units above lot stock`);
+  }
+
+  const subCent = [
+    [nordicWorker, nordicOrigin, { kind: 'hold', reference: 'HOLD-NB-1234ABCD', lotId: 'NB-INS-01', units: 250, agreedUnitPrice: 8.594, totalUsd: 2147.5, mandateHash: 'm', newVersion: 1 }],
+    [meridianWorker, meridianOrigin, { kind: 'hold', reference: 'HOLD-MP-1234ABCD', lotId: 'MP-INS-01', units: 150, agreedUnitPrice: 9.044, totalUsd: 1356.6, mandateHash: 'm', newVersion: 1 }],
+    [carrierWorker, carrierOrigin, { kind: 'dispatch', reference: 'DISPATCH-CR-1234ABCD', legId: 'CR-MILKRUN-28', agreedFreightUsd: 695.564, mandateHash: 'm', newVersion: 1 }],
+  ];
+  for (const [worker, origin, body] of subCent) {
+    const response = await postSign(worker, origin, body);
+    assert.equal(response.status, 400, `${origin} must reject sub-cent amounts`);
+  }
+
+  const overflowHolds = [
+    [nordicWorker, nordicOrigin, { kind: 'hold', reference: 'HOLD-NB-1234ABCD', lotId: 'NB-INS-01', units: 250, agreedUnitPrice: 8.59, totalUsd: 1e20, mandateHash: 'm', newVersion: 1 }],
+    [meridianWorker, meridianOrigin, { kind: 'hold', reference: 'HOLD-MP-1234ABCD', lotId: 'MP-INS-01', units: 150, agreedUnitPrice: 9.04, totalUsd: 1e20, mandateHash: 'm', newVersion: 1 }],
+    [carrierWorker, carrierOrigin, { kind: 'dispatch', reference: 'DISPATCH-CR-1234ABCD', legId: 'CR-MILKRUN-28', agreedFreightUsd: 695.56, totalUsd: 1e20, mandateHash: 'm', newVersion: 1 }],
+  ];
+  for (const [worker, origin, body] of overflowHolds) {
+    const response = await postSign(worker, origin, body);
+    assert.equal(response.status, 400, `${origin} must reject unsafe totals`);
+  }
+});
+
+test('all three peer write windows print their own origin in the header using textContent', () => {
+  const cases = [
+    ['nordic-biovault', NordicWriteWindow, 'https://nordic-biovault.pages.dev'],
+    ['meridian-pharmahub', MeridianWriteWindow, 'https://meridian-pharmahub.pages.dev'],
+    ['cryoroute-carrier', CarrierWriteWindow, 'https://cryoroute-carrier.pages.dev'],
+  ];
+  const originalDocument = Object.getOwnPropertyDescriptor(globalThis, 'document');
+  const originalWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  const originalLocation = Object.getOwnPropertyDescriptor(globalThis, 'location');
+  try {
+    for (const [app, WriteWindow, origin] of cases) {
+      const document = createMiniDocument();
+      Object.defineProperty(globalThis, 'document', { value: document, configurable: true, writable: true });
+      Object.defineProperty(globalThis, 'window', { value: { location: { origin } }, configurable: true, writable: true });
+      Object.defineProperty(globalThis, 'location', { value: { origin }, configurable: true, writable: true });
+      const header = WriteWindow.header();
+      assert.ok(header, `${app} header renders`);
+      assert.ok(header.querySelector('.peer-origin-strip'), `${app} header includes the origin identity strip`);
+      const text = header.textContent;
+      assert.match(text, /origin: /, `${app} header names the origin label`);
+      assert.ok(text.includes(origin), `${app} header prints its own live origin ${origin}`);
+      assert.ok(
+        text.includes('Isolated peer origin — irreversible hold executes on this host, not the desk'),
+        `${app} header explains why the origin is isolated`,
+      );
+      const source = readFileSync(new URL(`../apps/${app}/public/bridge/write-window.js`, import.meta.url), 'utf8');
+      assert.match(source, /window\.location\.origin/, `${app} uses window.location.origin`);
+      assert.doesNotMatch(source, /innerHTML/, `${app} must not use innerHTML`);
+    }
+  } finally {
+    if (originalDocument) Object.defineProperty(globalThis, 'document', originalDocument);
+    else delete globalThis.document;
+    if (originalWindow) Object.defineProperty(globalThis, 'window', originalWindow);
+    else delete globalThis.window;
+    if (originalLocation) Object.defineProperty(globalThis, 'location', originalLocation);
+    else delete globalThis.location;
+  }
 });

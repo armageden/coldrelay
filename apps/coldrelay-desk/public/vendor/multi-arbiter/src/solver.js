@@ -1,4 +1,4 @@
-import { COLDCHAIN_CATALOG, isCatalogSku } from './catalog.js';
+import { COLDCHAIN_CATALOG } from './catalog.js';
 /** Buyer bargaining weight. Kept at 1 so buyer vs. active coalition is 1:1. */
 export const NASH_ALPHA = 1;
 /**
@@ -22,6 +22,55 @@ function validEntityId(value) {
 }
 function compareStrings(a, b) {
     return a < b ? -1 : a > b ? 1 : 0;
+}
+function resolveCatalog(optionCatalog) {
+    const catalog = optionCatalog === undefined ? COLDCHAIN_CATALOG : optionCatalog;
+    if (!catalog || typeof catalog !== 'object' || Array.isArray(catalog))
+        return null;
+    let proto;
+    try {
+        proto = Object.getPrototypeOf(catalog);
+    }
+    catch {
+        return null;
+    }
+    if (proto !== Object.prototype && proto !== null)
+        return null;
+    for (const key of Object.keys(catalog)) {
+        if (!validEntityId(key))
+            return null;
+        const entry = catalog[key];
+        if (!entry || typeof entry !== 'object' || Array.isArray(entry))
+            return null;
+        const spec = entry;
+        if (typeof spec.tempBand !== 'string' || spec.tempBand.trim() === '')
+            return null;
+        if (typeof spec.maxExcursionHours !== 'number' ||
+            !Number.isFinite(spec.maxExcursionHours) ||
+            spec.maxExcursionHours <= 0) {
+            return null;
+        }
+        if (typeof spec.minRemainingShelfLifeDays !== 'number' ||
+            !Number.isFinite(spec.minRemainingShelfLifeDays) ||
+            spec.minRemainingShelfLifeDays < 0) {
+            return null;
+        }
+    }
+    return catalog;
+}
+function compareCandidates(a, b) {
+    if (a.nashProduct !== b.nashProduct)
+        return a.nashProduct > b.nashProduct ? -1 : 1;
+    if (a.buyerUtility !== b.buyerUtility)
+        return a.buyerUtility > b.buyerUtility ? -1 : 1;
+    if (a.totalCostUsd !== b.totalCostUsd)
+        return a.totalCostUsd < b.totalCostUsd ? -1 : 1;
+    if (a.effectiveShelfLifeDays !== b.effectiveShelfLifeDays) {
+        return a.effectiveShelfLifeDays > b.effectiveShelfLifeDays ? -1 : 1;
+    }
+    if (a.transitHours !== b.transitHours)
+        return a.transitHours < b.transitHours ? -1 : 1;
+    return compareStrings(a.coalitionId, b.coalitionId);
 }
 /**
  * Deterministic djb2 correlation id for public, non-secret mandate fields.
@@ -467,7 +516,7 @@ function centListCents(raw) {
  * coalitions via 1:1 equal-power Nash bargaining, extracts the 4D
  * non-dominated Pareto frontier, and returns the Nash-optimal winner.
  */
-export function solveCoalitions(mandate, suppliers, carriers) {
+export function solveCoalitions(mandate, suppliers, carriers, options) {
     const mandateHash = hashMandate(mandate);
     if (!Number.isSafeInteger(mandate.requiredUnits) || mandate.requiredUnits <= 0) {
         return infeasibleResult(mandateHash, ['CAPACITY_INSUFFICIENT']);
@@ -484,11 +533,16 @@ export function solveCoalitions(mandate, suppliers, carriers) {
     if (!weightsValid(mandate)) {
         return infeasibleResult(mandateHash, ['INVALID_WEIGHTS']);
     }
-    if (!isCatalogSku(mandate.sku)) {
+    const opts = options && typeof options === 'object' ? options : {};
+    const catalog = resolveCatalog(opts.catalog);
+    if (!catalog) {
+        return infeasibleResult(mandateHash, ['INPUT_LIMIT_EXCEEDED']);
+    }
+    if (!validEntityId(mandate.sku) || !Object.hasOwn(catalog, mandate.sku)) {
         return infeasibleResult(mandateHash, ['THERMAL_BAND_MISMATCH']);
     }
-    const sku = COLDCHAIN_CATALOG[mandate.sku];
-    if (mandate.requiredTempBand !== sku.tempBand) {
+    const sku = catalog[mandate.sku];
+    if (typeof mandate.requiredTempBand !== 'string' || mandate.requiredTempBand.trim() === '' || mandate.requiredTempBand !== sku.tempBand) {
         return infeasibleResult(mandateHash, ['THERMAL_BAND_MISMATCH']);
     }
     if (!Array.isArray(suppliers) || !Array.isArray(carriers)) {
@@ -611,10 +665,7 @@ export function solveCoalitions(mandate, suppliers, carriers) {
     }
     let nashWinner = null;
     for (const candidate of paretoFrontier) {
-        if (nashWinner === null ||
-            candidate.nashProduct > nashWinner.nashProduct ||
-            (candidate.nashProduct === nashWinner.nashProduct &&
-                compareStrings(candidate.coalitionId, nashWinner.coalitionId) < 0)) {
+        if (nashWinner === null || compareCandidates(candidate, nashWinner) < 0) {
             nashWinner = candidate;
         }
     }
@@ -715,6 +766,9 @@ function settle(mandate, sku, core, maxShelf, denom) {
             : 1;
         targetSurplus = maxSurplus > 0 ? maxSurplus / (1 + 2 * mandate.wCost) : 0;
     }
+    else if (core.floorTotal < mandate.maxBudgetUsd) {
+        targetSurplus = 1 / (1 + 2 * mandate.wCost);
+    }
     const pricing = pricesWithinBudget(core, targetSurplus, mandate.maxBudgetUsd);
     if (!pricing.lines)
         return null;
@@ -723,10 +777,11 @@ function settle(mandate, sku, core, maxShelf, denom) {
     const betaK = 1 / activeCoalitionParties;
     const uCost = clamp((mandate.maxBudgetUsd - totalCostUsd) / denom, 0, 1);
     const buyerUtility = fixedUtility + mandate.wCost * uCost;
-    // Keep the zero-spread party utility within the cost-weighted Nash split.
+    // Zero-spread offers receive their firm ask: use the full split surplus when
+    // there is budget headroom, and zero at the exact budget boundary.
     const surplus = core.centSpread > 0
         ? Math.min(targetSurplus, clamp((totalCostUsd - core.floorTotal) / spread, 0, 1))
-        : Math.min(uCost, 1 / (1 + 2 * mandate.wCost));
+        : (core.floorTotal < mandate.maxBudgetUsd ? targetSurplus : 0);
     const partyUtilities = new Array(activeCoalitionParties).fill(surplus);
     const partyProduct = surplus;
     const nashProduct = Math.pow(buyerUtility, NASH_ALPHA) * partyProduct;

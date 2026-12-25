@@ -7,6 +7,7 @@
 
 import type { Candidate, DeskLike, SolverResult } from '../lib/types';
 import type { RogueDefenseReport } from '../lib/rogue-peer';
+import type { NadacBenchmark } from '../lib/nadac-benchmark';
 import { formatBand, formatUsd } from '../lib/format.ts';
 
 const SVG = 'http://www.w3.org/2000/svg';
@@ -110,10 +111,39 @@ function selectedOf(result: SolverResult, selectedId?: string | null): Candidate
   return result.candidates.find((c) => c.coalitionId === selectedId) ?? null;
 }
 
-/**
- * The fail-closed banner: the solve ran and no coalition cleared the hard gates.
- * It names every rejection reason so the visitor sees why nothing was quoted.
- */
+/** Scroll `#pareto` back to the top after a solve when consents pushed it above the viewport. */
+export function maybeScrollParetoIntoView(
+  target: {
+    getBoundingClientRect(): { top: number };
+    scrollIntoView(options: { behavior: 'smooth'; block: 'start' }): void;
+  } | null,
+): boolean {
+  if (!target || typeof target.getBoundingClientRect !== 'function' || typeof target.scrollIntoView !== 'function') {
+    return false;
+  }
+  if (target.getBoundingClientRect().top >= 0) return false;
+  target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  return true;
+}
+
+/** Surface the mandate budget gate before lot-level capacity reasons. */
+export function orderRejections(rejections: string[]): string[] {
+  const budget = rejections.filter((reason) => reason === 'BUDGET_INSUFFICIENT');
+  if (budget.length === 0) return [...rejections];
+  return [...budget, ...rejections.filter((reason) => reason !== 'BUDGET_INSUFFICIENT')];
+}
+
+/** Distinct status copy for feasible, infeasible-with-peers, and zero-peer solves. */
+export function arbiterStatusMessage(result: SolverResult | null, connected: number): string {
+  if (result) {
+    if (result.feasible) {
+      return `Coalition feasible: ${result.nashWinner ? result.nashWinner.hubs.join(' + ') : 'no winner'}.`;
+    }
+    return 'Mandate infeasible — no coalition cleared the gates.';
+  }
+  return connected === 0 ? 'No peer offers collected.' : 'No coalition result returned — check the run log.';
+}
+
 function failClosedBanner(result: SolverResult): HTMLElement {
   const banner = document.createElement('div');
   banner.className = 'infeasible';
@@ -122,7 +152,8 @@ function failClosedBanner(result: SolverResult): HTMLElement {
   title.textContent = 'No coalition cleared the gates — nothing was quoted';
   const reasons = document.createElement('p');
   reasons.className = 'infeasible-reasons';
-  reasons.textContent = result.rejections.length > 0 ? result.rejections.join(', ') : 'No feasible coalition.';
+  const orderedReasons = orderRejections(result.rejections);
+  reasons.textContent = orderedReasons.length > 0 ? orderedReasons.join(', ') : 'No feasible coalition.';
   const why = document.createElement('p');
   why.textContent = 'Every hub quote and carrier lane was checked against the mandate gates '
     + '(thermal band, excursion limit, delivered shelf-life, budget). Ease the failing gate '
@@ -156,6 +187,26 @@ function renderRogueDefenseBanner(root: HTMLElement, rogueReport?: RogueDefenseR
   root.append(shield);
 }
 
+function paretoGeometry() {
+  const compact = typeof window !== 'undefined' && typeof window.innerWidth === 'number' && window.innerWidth <= 768;
+  if (compact) {
+    return { left: 64, right: 24, flipEdge: 190, labelRightMargin: 16, yLabelX: 12, yTickX: 56 };
+  }
+  return { left: PAD, right: PAD, flipEdge: EDGE_FLIP, labelRightMargin: 8, yLabelX: 14, yTickX: PAD - 12 };
+}
+
+function nadacComparisonLine(shown: Candidate, benchmark: NadacBenchmark): string | null {
+  if (benchmark.nadacPerUnit === null || !benchmark.pricingUnit || !benchmark.effectiveDate) return null;
+  const units = shown.allocations.reduce((total, allocation) => total + allocation.units, 0);
+  if (!Number.isFinite(units) || units <= 0) return null;
+  const landedPerUnit = shown.totalCostUsd / units;
+  if (!Number.isFinite(landedPerUnit)) return null;
+  const reference = benchmark.source === 'live'
+    ? 'Live CMS Medicaid NADAC retail reference'
+    : benchmark.label;
+  return `Settled ${formatUsd(landedPerUnit)} / unit landed · ${reference}: ${formatUsd(benchmark.nadacPerUnit)} / ${benchmark.pricingUnit}, effective ${benchmark.effectiveDate}.`;
+}
+
 /**
  * Render the plot into `root`; `onSelect` receives the clicked coalition id, and
  * `selectedId` (default: the Nash winner) drives whose split breakdown is shown.
@@ -166,6 +217,7 @@ export function renderParetoChart(
   onSelect?: (id: string) => void,
   selectedId?: string | null,
   rogueReport?: RogueDefenseReport | null,
+  nadacBenchmark?: NadacBenchmark | null,
 ): void {
   const result = desk.getLastResult();
   root.replaceChildren();
@@ -242,35 +294,37 @@ export function renderParetoChart(
   const maxCost = Math.max(...costs) || minCost + 1;
   const minShelf = Math.min(...shelves);
   const maxShelf = Math.max(...shelves) || minShelf + 1;
-  const sx = (cost: number) => PAD + ((cost - minCost) / (maxCost - minCost || 1)) * (W - 2 * PAD);
+  const geom = paretoGeometry();
+  const plotRight = W - geom.right;
+  const sx = (cost: number) => geom.left + ((cost - minCost) / (maxCost - minCost || 1)) * (plotRight - geom.left);
   const sy = (shelf: number) => H - PAD - ((shelf - minShelf) / (maxShelf - minShelf || 1)) * (H - 2 * PAD);
 
   const svg = svgEl('svg', { viewBox: `0 0 ${W} ${H}`, class: 'pareto-svg', role: 'group', 'aria-label': 'Pareto frontier of coalition options' });
   for (const fraction of [0.25, 0.5, 0.75]) {
-    const gx = PAD + fraction * (W - 2 * PAD);
+    const gx = geom.left + fraction * (plotRight - geom.left);
     const gy = PAD + fraction * (H - 2 * PAD);
     svg.append(
       svgEl('line', { x1: gx, y1: PAD, x2: gx, y2: H - PAD, class: 'grid-line' }),
-      svgEl('line', { x1: PAD, y1: gy, x2: W - PAD, y2: gy, class: 'grid-line' }),
+      svgEl('line', { x1: geom.left, y1: gy, x2: plotRight, y2: gy, class: 'grid-line' }),
     );
   }
   svg.append(
-    svgEl('line', { x1: PAD, y1: H - PAD, x2: W - PAD, y2: H - PAD, class: 'axis' }),
-    svgEl('line', { x1: PAD, y1: PAD, x2: PAD, y2: H - PAD, class: 'axis' }),
+    svgEl('line', { x1: geom.left, y1: H - PAD, x2: plotRight, y2: H - PAD, class: 'axis' }),
+    svgEl('line', { x1: geom.left, y1: PAD, x2: geom.left, y2: H - PAD, class: 'axis' }),
   );
-  const xLabel = svgEl('text', { x: W / 2, y: H - 8, class: 'axis-label', 'text-anchor': 'middle' });
+  const xLabel = svgEl('text', { x: (geom.left + plotRight) / 2, y: H - 8, class: 'axis-label', 'text-anchor': 'middle' });
   xLabel.textContent = 'Total landed cost (USD)';
-  const yLabel = svgEl('text', { x: 14, y: H / 2, class: 'axis-label', 'text-anchor': 'middle', transform: `rotate(-90 14 ${H / 2})` });
+  const yLabel = svgEl('text', { x: geom.yLabelX, y: H / 2, class: 'axis-label', 'text-anchor': 'middle', transform: `rotate(-90 ${geom.yLabelX} ${H / 2})` });
   yLabel.textContent = 'Delivered shelf-life (days)';
   svg.append(xLabel, yLabel);
 
   // Axis ticks: the cheapest and priciest landed cost on X, the shortest and longest
   // delivered shelf-life on Y. Four labels only, so nothing crowds the plot.
   const ticks = [
-    svgEl('text', { x: PAD, y: H - PAD + 14, class: 'axis-tick', 'text-anchor': 'middle' }),
-    svgEl('text', { x: W - PAD, y: H - PAD + 14, class: 'axis-tick', 'text-anchor': 'middle' }),
-    svgEl('text', { x: PAD - 12, y: H - PAD, class: 'axis-tick', 'text-anchor': 'end' }),
-    svgEl('text', { x: PAD - 12, y: PAD - 2, class: 'axis-tick', 'text-anchor': 'end' }),
+    svgEl('text', { x: geom.left, y: H - PAD + 14, class: 'axis-tick', 'text-anchor': 'middle' }),
+    svgEl('text', { x: plotRight, y: H - PAD + 14, class: 'axis-tick', 'text-anchor': 'middle' }),
+    svgEl('text', { x: geom.yTickX, y: H - PAD, class: 'axis-tick', 'text-anchor': 'end' }),
+    svgEl('text', { x: geom.yTickX, y: PAD - 2, class: 'axis-tick', 'text-anchor': 'end' }),
   ];
   ticks[0].textContent = formatUsd(minCost);
   ticks[1].textContent = formatUsd(maxCost);
@@ -289,7 +343,7 @@ export function renderParetoChart(
   // Keep the best solo's coordinate exact; offset other clustered dots by at most 16px.
   const coordsById = new Map<string, { bx: number; by: number; cx: number; cy: number }>();
   const placedDots: Array<{ cx: number; cy: number }> = [];
-  const clampX = (val: number) => Math.max(PAD + 10, Math.min(W - PAD - 10, val));
+  const clampX = (val: number) => Math.max(geom.left + 10, Math.min(plotRight - 10, val));
   const clampY = (val: number) => Math.max(PAD + 10, Math.min(H - PAD - 10, val));
   const minDistToPlaced = (px: number, py: number) =>
     placedDots.reduce((min, d) => Math.min(min, Math.hypot(px - d.cx, py - d.cy)), Infinity);
@@ -399,6 +453,7 @@ export function renderParetoChart(
     const isWinner = candidate.coalitionId === winnerId;
     const onFrontier = result.paretoFrontier.includes(candidate);
     const isSelected = selectedId === candidate.coalitionId;
+    const isSoloPoint = candidate.coalitionId === soloId && candidate.coalitionId !== winnerId;
     const coords = coordsById.get(candidate.coalitionId)!;
     const dot = svgEl('circle', {
       cx: coords.cx,
@@ -422,6 +477,14 @@ export function renderParetoChart(
     title.textContent = `${candidate.coalitionId}\n${candidate.hubs.join(' + ')}\n${formatUsd(candidate.totalCostUsd)}, ${candidate.effectiveShelfLifeDays} d`;
     dot.append(title);
     svg.append(dot);
+    if (isSoloPoint) {
+      svg.append(svgEl('polygon', {
+        points: `${coords.cx},${coords.cy - 11} ${coords.cx + 11},${coords.cy} ${coords.cx},${coords.cy + 11} ${coords.cx - 11},${coords.cy}`,
+        class: 'solo-marker solo-diamond',
+        'data-coalition-id': candidate.coalitionId,
+        'aria-hidden': 'true',
+      }));
+    }
   }
 
   // Permanent labels only on anchor dots: the Nash winner, the selected dot, and the best solo.
@@ -450,10 +513,10 @@ export function renderParetoChart(
     const isBottomDot = cy > H - PAD - 34;
     const estWidth = Math.max(54, anchor.text.length * 6.8);
     const candidates: Array<{ x: number; y: number; flip: boolean; left: number; right: number }> = [];
-    for (const flip of cx > W - EDGE_FLIP ? [true, false] : [false, true]) {
+    for (const flip of cx > W - geom.flipEdge ? [true, false] : [false, true]) {
       const x = flip
-        ? Math.max(PAD + estWidth + 4, Math.min(cx - 12, W - 8))
-        : Math.min(W - estWidth - 8, Math.max(cx + 12, PAD + 8));
+        ? Math.max(geom.left + estWidth + 4, Math.min(cx - 12, W - geom.labelRightMargin))
+        : Math.min(W - estWidth - geom.labelRightMargin, Math.max(cx + 12, geom.left + 8));
       const left = flip ? x - estWidth : x;
       const right = flip ? x : x + estWidth;
       const dys = isBottomDot ? [-20, -34, -48, -62, 4, -14, 16] : [4, -16, 18, -32, 34, -48];
@@ -496,11 +559,21 @@ export function renderParetoChart(
   // Legend under the plot, built with createElement and no innerHTML.
   const legend = document.createElement('div');
   legend.className = 'pareto-legend';
-  for (const [kind, label] of [
+  const legendItems: Array<[string, string]> = [
     ['winner', 'Nash-style pick'],
     ['frontier', 'Pareto frontier'],
     ['dominated', 'Dominated (click any dot to inspect)'],
-  ] as const) {
+  ];
+  if (solo && solo.coalitionId !== winnerId && result.nashWinner) {
+    const saved = solo.totalCostUsd - result.nashWinner.totalCostUsd;
+    const pct = solo.totalCostUsd > 0 ? ((saved / solo.totalCostUsd) * 100).toFixed(1) : '0.0';
+    const freshGain = result.nashWinner.effectiveShelfLifeDays - solo.effectiveShelfLifeDays;
+    legendItems.push([
+      'solo',
+      `Best solo → winner: ${saved >= 0 ? '−' : '+'}${pct}% cost / ${freshGain >= 0 ? '+' : ''}${freshGain} d shelf-life`,
+    ]);
+  }
+  for (const [kind, label] of legendItems) {
     const item = document.createElement('span');
     const swatch = document.createElement('i');
     swatch.className = `swatch ${kind}`;
@@ -573,6 +646,16 @@ export function renderParetoChart(
     }
     const metrics = text(`Landed cost ${formatUsd(shown.totalCostUsd)}, shelf-life ${shown.effectiveShelfLifeDays} d, transit ${shown.transitHours} h, thermal margin ${Number(shown.thermalSafetyMarginHours.toFixed(2))} h`, 'breakdown-line breakdown-metrics');
     panel.append(metrics);
+    if (isNash && nadacBenchmark) {
+      const comparison = nadacComparisonLine(shown, nadacBenchmark);
+      if (comparison) {
+        const benchmarkLine = document.createElement('p');
+        benchmarkLine.className = 'breakdown-line breakdown-benchmark';
+        benchmarkLine.dataset.benchmarkSource = nadacBenchmark.source;
+        benchmarkLine.textContent = comparison;
+        panel.append(benchmarkLine);
+      }
+    }
     if (!isNash && winner) {
       panel.append(text(
         `Nash-style pick: ${winner.hubs.join(' + ')} via ${winner.legId} (${formatUsd(winner.totalCostUsd)}, ${winner.effectiveShelfLifeDays} d)`,

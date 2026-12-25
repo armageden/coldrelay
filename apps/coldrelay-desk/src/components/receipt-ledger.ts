@@ -34,24 +34,45 @@ function peerOrigin(role: string): string | null {
   return PEERS.find((peer) => peer.role === role)?.origin ?? null;
 }
 
+async function sha256HexText(text: string): Promise<string> {
+  const digest = await globalThis.crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
+function isPublicEd25519Jwk(jwk: unknown): jwk is JsonWebKey {
+  if (!jwk || typeof jwk !== 'object' || Array.isArray(jwk)) return false;
+  const candidate = jwk as Record<string, unknown>;
+  if (candidate.kty !== 'OKP' || candidate.crv !== 'Ed25519') return false;
+  if (typeof candidate.x !== 'string' || candidate.x.length === 0) return false;
+  return !('d' in candidate);
+}
+
 function fetchPeerSigningKey(origin: string): Promise<JsonWebKey | null> {
   const cached = peerKeyCache.get(origin);
   if (cached) return cached;
   const promise = (async () => {
     try {
-      const response = await fetch(`${origin.replace(/\/$/, '')}/.well-known/coldrelay-signing-key.json`);
+      const expectedOrigin = new URL(origin).origin;
+      const response = await fetch(`${expectedOrigin}/.well-known/coldrelay-signing-key.json`);
       if (!response.ok) return null;
       const body = await response.json();
-      const jwk = body?.publicKeyJwk;
-      return jwk && typeof jwk === 'object' && jwk.kty === 'OKP' && jwk.crv === 'Ed25519' && typeof jwk.x === 'string'
-        ? (jwk as JsonWebKey)
-        : null;
+      if (!body || typeof body !== 'object' || body.origin !== expectedOrigin) return null;
+      const jwk = body.publicKeyJwk;
+      if (!isPublicEd25519Jwk(jwk)) return null;
+      if (typeof body.keyId !== 'string' || body.keyId.trim() === '') return null;
+      const expectedKeyId = (await sha256HexText(jwk.x)).slice(0, 12);
+      if (body.keyId !== expectedKeyId) return null;
+      return jwk;
     } catch {
       return null;
     }
   })();
-  peerKeyCache.set(origin, promise);
-  return promise;
+  const guarded = promise.then((key) => {
+    if (!key) peerKeyCache.delete(origin);
+    return key;
+  });
+  peerKeyCache.set(origin, guarded);
+  return guarded;
 }
 
 function tamperClone(receipt: ReceiptLike): ReceiptLike {
@@ -74,6 +95,12 @@ function downloadJsonFile(filename: string, data: unknown): void {
   link.click();
   link.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function reportProofExportError(message: string): void {
+  if (typeof document === 'undefined') return;
+  const status = document.getElementById('status');
+  if (status) status.textContent = message;
 }
 
 interface ReceiptLike {
@@ -303,9 +330,18 @@ function renderPeerWritesBlock(
     sigBadge.className = 'peer-sig-badge';
     sigBadge.hidden = true;
     const attachAttestationCheck = (att?: PeerAttestationLike) => {
-      if (!att) return;
       const origin = peerOrigin(write.peerRole);
       if (!origin) return;
+      if (!att) {
+        if (write.status === 'confirmed' && write.reference) {
+          sigBadge.hidden = false;
+          sigBadge.className = 'peer-sig-badge muted';
+          sigBadge.textContent = write.action === 'place_lot_hold'
+            ? 'Local hold only (no edge Ed25519 signature)'
+            : 'Local dispatch only (no edge Ed25519 signature)';
+        }
+        return;
+      }
       sigBadge.hidden = false;
       sigBadge.className = 'peer-sig-badge pending';
       sigBadge.textContent = 'Verifying Ed25519…';
@@ -316,7 +352,26 @@ function renderPeerWritesBlock(
           sigBadge.textContent = `Edge key unavailable (${att.keyId})`;
           return;
         }
-        const check = await verifyPeerAttestation(att, pubJwk, { expectedOrigin: origin });
+        const isDispatch = write.action === 'book_cold_dispatch';
+        const args = write.args as Record<string, unknown>;
+        const expectedPriceUsd = isDispatch ? args.agreedFreightUsd : args.agreedUnitPrice;
+        const options: Record<string, unknown> = {
+          expectedOrigin: origin,
+          expectedKind: isDispatch ? 'dispatch' : 'hold',
+          expectedReference: write.reference ?? '',
+          expectedMandateHash: typeof receipt?.payload?.mandateHash === 'string'
+            ? receipt.payload.mandateHash
+            : '',
+          expectedPriceUsd: typeof expectedPriceUsd === 'number' ? expectedPriceUsd : Number.NaN,
+          expectedTotalUsd: typeof args.expectedTotalUsd === 'number' ? args.expectedTotalUsd : Number.NaN,
+        };
+        if (isDispatch) {
+          options.expectedLegId = typeof args.legId === 'string' ? args.legId : '';
+        } else {
+          options.expectedLotId = typeof args.lotId === 'string' ? args.lotId : '';
+          options.expectedUnits = typeof args.units === 'number' ? args.units : Number.NaN;
+        }
+        const check = await verifyPeerAttestation(att, pubJwk, options as never);
         if (!sigBadge.isConnected) return;
         if (check.valid) {
           sigBadge.className = 'peer-sig-badge verified';
@@ -350,36 +405,49 @@ function renderPeerWritesBlock(
         paintVerificationBadge(badgeEl as HTMLElement, { valid: false, reason: 'receipt expired' }, card ?? undefined);
         return;
       }
-      try {
-        const liveVerification = await verifyCoalitionReceipt(receipt);
-        if (!liveVerification.valid) {
-          paintVerificationBadge(badgeEl as HTMLElement, liveVerification, card ?? undefined);
-          return;
-        }
-      } catch (error) {
-        paintVerificationBadge(badgeEl as HTMLElement, {
-          valid: false,
-          reason: error instanceof Error ? error.message : 'verification failed',
-        }, card ?? undefined);
-        return;
-      }
       const wasInFlight = hasInFlightWrites();
       inFlightWrites.add(key);
       button.disabled = true;
-      status.textContent = 'Waiting for confirmation…';
       dispatchInFlightChange(wasInFlight);
-      const stopScrollWatch = scrollActionWindowIntoView();
+      // The peer confirmation window renders inside the assistant disclosure; open it
+      // before the write so the visitor can see and confirm the popup.
+      const assistantDetails = typeof document !== 'undefined'
+        ? document.getElementById('assistant-details') as HTMLDetailsElement | null
+        : null;
+      if (assistantDetails) assistantDetails.open = true;
+      let stopScrollWatch = () => {};
+      let attemptedOpen = false;
       let result: { ok: boolean; reference?: string; reason?: string } | undefined;
       try {
-        result = await openWindow?.(write);
-      } catch (error) {
-        result = {
-          ok: false,
-          reason: error instanceof Error ? error.message : String(error),
-        };
+        try {
+          const liveVerification = await verifyCoalitionReceipt(receipt);
+          if (!liveVerification.valid) {
+            paintVerificationBadge(badgeEl as HTMLElement, liveVerification, card ?? undefined);
+            return;
+          }
+        } catch (error) {
+          paintVerificationBadge(badgeEl as HTMLElement, {
+            valid: false,
+            reason: error instanceof Error ? error.message : 'verification failed',
+          }, card ?? undefined);
+          return;
+        }
+        status.textContent = 'Waiting for confirmation…';
+        stopScrollWatch = scrollActionWindowIntoView();
+        attemptedOpen = true;
+        try {
+          result = await openWindow?.(write);
+        } catch (error) {
+          result = {
+            ok: false,
+            reason: error instanceof Error ? error.message : String(error),
+          };
+        }
       } finally {
         stopScrollWatch();
-        desk.recordPeerWriteResult?.(write, result ?? { ok: false, reason: 'No confirmation' });
+        if (attemptedOpen) {
+          desk.recordPeerWriteResult?.(write, result ?? { ok: false, reason: 'No confirmation' });
+        }
         const hadInFlightWrites = hasInFlightWrites();
         inFlightWrites.delete(key);
         dispatchInFlightChange(hadInFlightWrites);
@@ -388,9 +456,11 @@ function renderPeerWritesBlock(
           button.disabled = false;
         }
         if (write.status === 'confirmed') button.title = 'Already confirmed on peer site';
-        paintWriteStatus(status, write, result);
-        if (typeof globalThis.dispatchEvent === 'function' && typeof globalThis.Event === 'function') {
-          globalThis.dispatchEvent(new Event('coldrelay:update'));
+        if (attemptedOpen) {
+          paintWriteStatus(status, write, result);
+          if (typeof globalThis.dispatchEvent === 'function' && typeof globalThis.Event === 'function') {
+            globalThis.dispatchEvent(new Event('coldrelay:update'));
+          }
         }
       }
     });
@@ -498,20 +568,36 @@ export function renderReceiptLedger(
       exportBtn.className = 'ledger-mini-btn';
       exportBtn.dataset.action = 'download-proof';
       exportBtn.textContent = 'Download Proof JSON';
-      exportBtn.addEventListener('click', () => {
+      exportBtn.disabled = isTampered;
+      if (isTampered) exportBtn.title = 'Restore the receipt before exporting proof JSON';
+      exportBtn.addEventListener('click', async () => {
+        if (isTampered) {
+          reportProofExportError('Proof export blocked: restore the tampered receipt first.');
+          return;
+        }
         try {
-          const peerAttestations = receiptWrites
-            .filter((w) => w.status === 'confirmed' && w.reference && w.attestation)
-            .map((w) => ({
-              peerRole: w.peerRole,
-              reference: w.reference as string,
-              signingKeyUrl: `${peerOrigin(w.peerRole) ?? w.attestation!.origin}/.well-known/coldrelay-signing-key.json`,
-              attestation: w.attestation!,
-            }));
+          const confirmedWrites = receiptWrites
+            .filter((w) => w.status === 'confirmed' && w.reference && w.attestation);
+          const peerAttestations = [];
+          for (const write of confirmedWrites) {
+            const origin = peerOrigin(write.peerRole) ?? write.attestation!.origin;
+            const publicKeyJwk = await fetchPeerSigningKey(origin);
+            if (!publicKeyJwk) {
+              throw new Error(`peer signing key unavailable for ${write.peerRole}`);
+            }
+            peerAttestations.push({
+              peerRole: write.peerRole,
+              reference: write.reference as string,
+              signingKeyUrl: `${origin.replace(/\/$/, '')}/.well-known/coldrelay-signing-key.json`,
+              publicKeyJwk,
+              attestation: write.attestation!,
+            });
+          }
           const bundle = buildProofBundle(receipt, peerAttestations);
           downloadJsonFile(`coldrelay-proof-${receiptDigest.slice(0, 8)}.json`, bundle);
-        } catch {
-          // Invalid or tampered receipt cannot be exported as a valid proof bundle.
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          reportProofExportError(`Proof export failed: ${message}`);
         }
       });
       tools.append(tamperBtn, exportBtn);

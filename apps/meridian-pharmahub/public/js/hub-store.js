@@ -66,6 +66,15 @@ export function round2(value) {
   return Math.round((Number(value) + Number.EPSILON) * 100) / 100;
 }
 
+/** Convert a non-negative whole-cent USD amount to safe integer cents, else null. */
+function usdCents(value) {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) return null;
+  const scaled = value * 100;
+  const rounded = Math.round(scaled);
+  if (!(Math.abs(scaled - rounded) < 1e-9)) return null;
+  return Number.isSafeInteger(rounded) ? rounded : null;
+}
+
 /** A short, deterministic, non-cryptographic code from a seed string. */
 function shortCode(seed) {
   let hash = 0x811c9dc5;
@@ -234,14 +243,34 @@ export class HubStore {
    * leaves the store exactly as it was.
    */
   placeLotHold({ lotId, units, agreedUnitPrice, mandateHash, expectedVersion, expectedTotalUsd, resolvedFloor } = {}) {
-    // An identical retry is idempotent: return the existing hold without a second deduction.
+    // An identical retry is idempotent only after validating the retry itself.
     const currentState = this.getState();
-    const existing = currentState.holds.find((hold) =>
-      hold.mandateHash === mandateHash
-      && hold.lotId === lotId
-      && hold.units === units
-      && hold.agreedUnitPrice === agreedUnitPrice);
+    const existing = currentState.holds.find((hold) => hold.mandateHash === mandateHash);
     if (existing) {
+      const lot = currentState.lots.find((candidate) => candidate.lotId === existing.lotId);
+      const floor = resolvedFloor !== undefined ? resolvedFloor : (lot ? lot.floorUnitPrice : null);
+      const requestedPriceCents = usdCents(agreedUnitPrice);
+      const existingPriceCents = usdCents(existing.agreedUnitPrice);
+      const requestedTotalCents = usdCents(expectedTotalUsd);
+      const existingTotalCents = usdCents(existing.totalUsd);
+      const preCommitVersion = Number.isInteger(existing.version) && existing.version > 0 ? existing.version - 1 : null;
+      const versionMatches = expectedVersion === currentState.version
+        || (preCommitVersion !== null && expectedVersion === preCommitVersion);
+      const termsMatch = Boolean(lot)
+        && typeof mandateHash === 'string' && mandateHash.trim().length > 0
+        && typeof lotId === 'string' && lotId === existing.lotId
+        && Number.isInteger(units) && units > 0 && units === existing.units
+        && Number.isFinite(floor) && floor >= 0
+        && Number.isFinite(agreedUnitPrice) && agreedUnitPrice >= floor && agreedUnitPrice <= lot.listUnitPrice
+        && requestedPriceCents !== null && existingPriceCents !== null && requestedPriceCents === existingPriceCents
+        && requestedTotalCents !== null && existingTotalCents !== null && requestedTotalCents === existingTotalCents
+        && versionMatches;
+      if (!termsMatch) {
+        return {
+          ok: false,
+          reason: 'A hold with this mandateHash already exists with different terms, floor, or version. Ask for a fresh quote.',
+        };
+      }
       return {
         ok: true,
         holdCode: existing.holdCode,
